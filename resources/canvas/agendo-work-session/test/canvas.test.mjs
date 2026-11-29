@@ -513,6 +513,14 @@ describe('Settings button and page', () => {
   });
 });
 
+describe('Acceptance criteria layout', () => {
+  it('keeps criteria checkboxes a consistent size beside multiline text', () => {
+    const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+    assert.match(css, /\.criteria-list\s+label\s*\{[^}]*display:\s*flex/);
+    assert.match(css, /\.criteria-list\s+input\[type="checkbox"\]\s*\{[^}]*width:\s*18px[^}]*height:\s*18px[^}]*flex-shrink:\s*0/);
+  });
+});
+
 describe('Navigation and filter actions', () => {
   for (const scope of ['todos', 'code-scanning']) {
     it(`only shows a ${scope} return link for a todo opened from that board`, async () => {

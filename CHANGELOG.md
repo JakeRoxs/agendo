@@ -17,6 +17,7 @@ Includes Agendo skill **1.9.3** and work-session canvas **0.1.15**
 - Select a specific VS Code diagnostics bridge when multiple windows make automatic routing ambiguous
 - Guide agents to select diagnostics bridges explicitly when automatic window routing is ambiguous
 - Guide agents to open the target file in VS Code before querying diagnostics and treat empty results as inconclusive when analysis is unconfirmed
+- Keep acceptance-criteria checkboxes a consistent size beside multiline text in the canvas
 
 ## [0.3.4] - 2026-11-27
 Includes canvas **0.1.14**
