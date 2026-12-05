@@ -739,8 +739,7 @@ suite("scanning refresh command", () => {
         project: string,
         _token: string,
         _request: unknown,
-        _threshold: unknown,
-        branch?: string,
+        { branch }: Pick<NonNullable<Parameters<typeof import("../todos/codeScanningService").fetchSonarQube>[4]>, "branch">,
       ) => {
         capturedServer = server;
         capturedProject = project;

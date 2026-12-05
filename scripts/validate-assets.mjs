@@ -60,7 +60,7 @@ function validateSources() {
 }
 
 function validateArchive(archive) {
-  const entries = new Set(execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' }).split(/\r?\n/));
+  const entries = new Set(execFileSync('/usr/bin/unzip', ['-Z1', archive], { encoding: 'utf8' }).split(/\r?\n/));
   const missing = required.filter(file => !entries.has(`extension/${file}`));
   if (missing.length) throw new Error(`${archive}: missing packaged assets:\n${missing.join('\n')}`);
 }
