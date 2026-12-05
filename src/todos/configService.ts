@@ -11,6 +11,7 @@ import type { BoardReturnTarget } from "./workspaceNavigation";
 export const DEFAULT_TODOS_CONFIG = {
   root: "docs/todos",
   gitignored: true,
+  sessionsEnabled: true,
   backloggedFolder: "backlogged",
   cancelledFolder: "cancelled",
   completedFolder: "completed",
@@ -26,6 +27,7 @@ export const DEFAULT_TODOS_CONFIG = {
 export interface TodosConfig {
   root?: string;
   gitignored?: boolean;
+  sessionsEnabled?: boolean;
   backloggedFolder?: string;
   cancelledFolder?: string;
   completedFolder?: string;
@@ -328,13 +330,16 @@ export class ConfigService {
    * fields that match their default so the on-disk file only carries
    * non-default configuration.
    */
-  toTodosConfig(): TodosConfig {
+  toTodosConfig(root = this.root): TodosConfig {
     const config: TodosConfig = {};
-    if (this.root !== DEFAULT_TODOS_CONFIG.root) {
-      config.root = this.root;
+    if (root !== DEFAULT_TODOS_CONFIG.root) {
+      config.root = root;
     }
     if (this.gitignored !== DEFAULT_TODOS_CONFIG.gitignored) {
       config.gitignored = this.gitignored;
+    }
+    if (get<boolean>(Settings.SessionsEnabled) === false) {
+      config.sessionsEnabled = false;
     }
     if (this.backloggedFolder !== DEFAULT_TODOS_CONFIG.backloggedFolder) {
       config.backloggedFolder = this.backloggedFolder;
@@ -398,17 +403,28 @@ export class ConfigService {
    * is removed when every setting is at its default — the skill falls back to
    * the same defaults when the file is absent.
    */
-  async writeConfigFile(options: ProjectionOptions = {}): Promise<void> {
-    const rootUri = this.getRootUri();
+  async writeConfigFile(
+    options: ProjectionOptions = {},
+    targetRoot?: { uri: vscode.Uri; folder?: vscode.WorkspaceFolder },
+  ): Promise<void> {
+    const rootUri = targetRoot?.uri ?? this.getRootUri();
     if (!rootUri) {
       return;
     }
     const target = vscode.Uri.joinPath(rootUri, ".agendo-config.json");
     try {
-      if (!options.force && !(await this.shouldWriteProjection(rootUri))) {
+      let root: string;
+      if (!targetRoot) {
+        root = this.root;
+      } else if (targetRoot.folder) {
+        root = this.getRootValue(targetRoot.folder);
+      } else {
+        root = DEFAULT_TODOS_CONFIG.root;
+      }
+      const config = this.toTodosConfig(root);
+      if (!options.force && config.sessionsEnabled !== false && !(await this.shouldWriteProjection(rootUri))) {
         return;
       }
-      const config = this.toTodosConfig();
       if (Object.keys(config).length === 0) {
         await vscode.workspace.fs.delete(target);
         out`Removed ${target.fsPath} (all settings are defaults)`;

@@ -1456,9 +1456,7 @@ suite("native code scanning", () => {
         "org:project",
         "test-token",
         undefined,
-        undefined,
-        "feature/branch-selector",
-        (message) => progress.push([requests.length, message]),
+        { branch: "feature/branch-selector", reportProgress: (message) => progress.push([requests.length, message]) },
       );
       assert.deepStrictEqual(progress, [
         [0, "Fetching issues…"],
@@ -2439,7 +2437,7 @@ suite("native code scanning", () => {
       [{ duplications: [] }, true],
     ] as const) {
       duplicationResponse = response;
-      const scan = await fetchSonarQube(server, project, "", request, undefined, branch, undefined, stored);
+      const scan = await fetchSonarQube(server, project, "", request, { branch, trackedDuplications: stored });
       assert.strictEqual(scan.findings.length, expected === undefined ? 0 : 1);
       assert.strictEqual(scan.findings[0]?.resolved, expected);
       const result = await importScanningFindings(config, repository, "sonarqube", scope, scan.findings, "file", { branch });

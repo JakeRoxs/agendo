@@ -3,9 +3,12 @@
 All notable changes to the Agendo extension are documented here.
 
 ## [0.3.5] - Unreleased
-Includes Agendo skill **1.9.4** and work-session canvas **0.1.16**
+Includes Agendo skill **1.9.5** and work-session canvas **0.1.16**
 
 ### Added
+
+- Capture, list, retrieve, and archive session summaries through Agendo MCP with a file fallback in the Agendo skill
+- Validate bundled skill and canvas assets before packaging and check the resulting VSIX in CI and release workflows
 
 - Expand MCP todo context with the resolved file path and root, criteria progress, technical details, notes, and scanner provenance
 - Report when MCP todo context omits older work-log entries, with options to request more entries or retrieve the complete Markdown file

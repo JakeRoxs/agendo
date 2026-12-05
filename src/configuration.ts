@@ -26,6 +26,7 @@ export enum Settings {
   SonarQubeUrl = "codeScanning.sonarqube.url",
   SonarQubeProjectKey = "codeScanning.sonarqube.projectKey",
   CriteriaChangesEnabled = "criteriaChanges.enabled",
+  SessionsEnabled = "sessions.enabled",
   McpProblemsEnabled = "mcp.problems.enabled",
 }
 

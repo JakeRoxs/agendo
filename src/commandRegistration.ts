@@ -582,7 +582,7 @@ async function runScanningImport(
     async (progress, token) => {
       const scan = await loadScanningFindings(
         repository, workspace, source, sonar, branch.branch, grouping.grouping,
-        (message) => progress.report({ message }),
+        { reportProgress: (message) => progress.report({ message }) },
       );
       if (!scan) return;
       if (token.isCancellationRequested) {
@@ -639,8 +639,7 @@ async function loadScanningFindings(
   sonar: ScanningSelection["sonar"],
   branch: string | undefined,
   grouping: SavedScanningImport["grouping"],
-  reportProgress?: (message: string) => void,
-  target?: string,
+  { reportProgress, target }: { reportProgress?: (message: string) => void; target?: string } = {},
 ): Promise<Awaited<ReturnType<typeof fetchSonarQube>> | undefined> {
   if (source.source === "codeql") return fetchCodeQL(workspace.uri.fsPath, undefined, branch);
   if (!sonar) return undefined;
@@ -649,7 +648,7 @@ async function loadScanningFindings(
   );
   return sonar.cli
     ? fetchSonarQubeCli(workspace.uri.fsPath, sonar.server, sonar.project, undefined, branch, reportProgress, tracked)
-    : fetchSonarQube(sonar.server, sonar.project, sonar.token, undefined, undefined, branch, reportProgress, tracked);
+    : fetchSonarQube(sonar.server, sonar.project, sonar.token, undefined, { branch, reportProgress, trackedDuplications: tracked });
 }
 
 async function resolveSonarServerAndProject(
@@ -916,7 +915,7 @@ async function refreshSonarTodo(
     async () => {
       const scan = await loadScanningFindings(
         services.repository, workspace, { label: "SonarQube", source: "sonarqube" },
-        sonar, provenance.branch, provenance.grouping, undefined, provenance.target,
+        sonar, provenance.branch, provenance.grouping, { target: provenance.target },
       );
       if (!scan) return;
       if (scan.scope !== provenance.scope || scan.branch !== provenance.branch) {

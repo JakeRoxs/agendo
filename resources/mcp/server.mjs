@@ -10,6 +10,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { archiveSessions, captureSession, getSession, listSessions } from './sessions.mjs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -261,6 +262,49 @@ const server = new McpServer({
   name: 'agendo',
   version: '0.3.5',
 });
+
+const sessionTopic = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const sessionWorkspace = z.string().optional().describe('Registered todo root name or path');
+const sessionTodoId = z.string().regex(/^(?:sq-|cql-)?\d{3,}$/);
+
+registerRootTool(server, 'capture_session', {
+  description: 'Save a new Markdown session summary in the selected Agendo root and return its ID.',
+  inputSchema: {
+    title: z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
+    topic: sessionTopic.describe('Lowercase topic slug'),
+    todoIds: z.array(sessionTodoId).max(50).optional(),
+    summary: z.string().trim().min(1).max(24000).describe('Markdown summary of decisions, verification, and next steps'),
+    workspaceFolder: sessionWorkspace,
+  },
+}, captureSession);
+
+registerRootTool(server, 'list_sessions', {
+  description: 'List session summaries in the selected Agendo root, newest first. Filter by topic or todo ID.',
+  inputSchema: {
+    topic: sessionTopic.optional(),
+    todoId: sessionTodoId.optional(),
+    includeArchived: z.boolean().optional(),
+    offset: z.number().int().nonnegative().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    workspaceFolder: sessionWorkspace,
+  },
+}, listSessions);
+
+registerRootTool(server, 'get_session', {
+  description: 'Read a Markdown session summary by ID in the selected Agendo root.',
+  inputSchema: {
+    id: z.string().max(200),
+    workspaceFolder: sessionWorkspace,
+  },
+}, getSession);
+
+registerRootTool(server, 'archive_sessions', {
+  description: 'Move explicitly selected session IDs into the selected Agendo root’s archive. Returns an outcome for each ID.',
+  inputSchema: {
+    ids: z.array(z.string().max(200)).min(1).max(100),
+    workspaceFolder: sessionWorkspace,
+  },
+}, archiveSessions);
 
 registerRootTool(server, 'get_todo_context',
   {

@@ -4,7 +4,7 @@ description: Manage Agendo todos and imported CodeQL and SonarQube todos. Use co
 argument-hint: "[todo operation]"
 category: tracking
 user-invocable: true
-version: 1.9.4
+version: 1.9.5
 ---
 
 # Agendo — File-Based Todo Tracking Skill
@@ -22,6 +22,7 @@ This skill should be used when:
 - Reconciling or auditing todos against the current codebase
 - Converting PR comments or code findings into tracked work
 - Updating work logs during todo execution
+- Capturing or recapping a session when the user asks
 
 ## Use Agendo MCP first
 
@@ -188,6 +189,7 @@ defaults to any missing key — or to the whole configuration when the file is a
 | ----------------- | ------------ |
 | `root`            | `docs/todos` |
 | `gitignored`      | `true`       |
+| `sessionsEnabled` | `true`       |
 | `backloggedFolder`   | `backlogged` |
 | `cancelledFolder` | `cancelled`  |
 | `completedFolder`  | `completed`   |
@@ -635,6 +637,40 @@ blocked.
 ```
 
 Work logs provide historical record, durable context across sessions/agents, and reference for future similar work.
+
+### Capturing and Recapping a Session
+
+Use session notes for decisions or verification that span multiple todos, or work
+that has no todo yet. Resolve the Agendo root before any session operation.
+If its `.agendo-config.json` sets `sessionsEnabled` to `false`, stop and report
+that sessions are disabled. A `sessions_disabled` MCP response also disables
+the file fallback. Existing notes stay in place.
+
+- **Capture:** When the user asks, call `capture_session` with a title, lowercase
+  topic slug, related todo IDs when known, and a Markdown summary. Keep the
+  returned session ID for follow-up. If the tool is unavailable, save a new
+  file under the root's `sessions/` directory using `YYYY-MM-DD-topic-unique.md`.
+  Use exclusive creation and retry with a fresh suffix on a collision.
+- **Recap:** If the user identifies a session ID, use `get_session`. Otherwise use
+  `list_sessions` scoped by topic or todo ID when known, then retrieve the
+  matching note. If several unrelated notes are plausible, show their titles
+  and timestamps for selection. If MCP is unavailable, use the same selection
+  rules on local Markdown files under `sessions/`, excluding subfolders from
+  default recaps. Include archived notes when the user asks to search the
+  archive or when locating a specific older note. Use `includeArchived: true`
+  for MCP listings. An explicit session ID works for both active and archived
+  notes.
+- **Archive:** On request, select the matching active session IDs with
+  `list_sessions` and pass only those IDs to `archive_sessions`. For age-based
+  requests, filter by capture time, paging through the results as needed.
+  Collect IDs before moving files so pagination stays stable. If MCP is
+  unavailable, move matching notes to `sessions/archive/` without overwriting
+  existing files. Report conflicts and leave those notes in place.
+- **Content:** Include a title, capture timestamp with timezone, related todos,
+  decisions and rationale, observed verification results, and the next action
+  or blocker. Exclude credentials, raw prompts, and full tool outputs. On recap,
+  check the current status and Resume Context of linked todos where available.
+  Fall back to relevant todo Resume Context and Work Log if no session matches.
 
 ### Resuming and Pausing Work
 

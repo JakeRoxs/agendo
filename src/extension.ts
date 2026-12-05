@@ -354,13 +354,21 @@ export async function activate(context: vscode.ExtensionContext) {
   // Keep the on-disk config projection and gitignore in sync on activation and
   // whenever relevant settings change. Rapid config changes (e.g. quickly
   // toggling a setting) coalesce into a single debounced repository refresh.
-  await config.writeConfigFile();
+  const syncRootConfigProjections = async () => {
+    const roots = registry.getRoots();
+    if (roots.length === 0) {
+      await config.writeConfigFile();
+      return;
+    }
+    await Promise.all(roots.map(root => config.writeConfigFile({}, root)));
+  };
+  await syncRootConfigProjections();
   await config.applyGitignore();
   let refreshTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (event.affectsConfiguration(Settings.Identifier)) {
-        await config.writeConfigFile();
+        await syncRootConfigProjections();
         await config.applyGitignore();
         if (event.affectsConfiguration(`${Settings.Identifier}.${Settings.ViewMode}`)) {
           skillStatusTreeProvider.refresh();
@@ -400,9 +408,11 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeWorkspaceFolders(async () => {
       config.refreshActiveFolder();
       await repository.rebindRoot();
+      await syncRootConfigProjections();
       problemsBridge.refreshDiscoveryDirectories(computeDiscoveryDirectories(context, registry.getRoots()));
     }),
     registry.onDidChange(async () => {
+      await syncRootConfigProjections();
       problemsBridge.refreshDiscoveryDirectories(computeDiscoveryDirectories(context, registry.getRoots()));
     }),
   );
