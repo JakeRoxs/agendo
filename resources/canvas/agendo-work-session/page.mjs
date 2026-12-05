@@ -493,6 +493,7 @@ export function renderNavigation(nav, currentTodo) {
         ${nav.returnTo ? `<button type="button" data-return-board>Return to ${nav.returnTo.scope === 'code-scanning' ? 'Code Scanning Board' : 'Todos Board'}</button>` : ''}
         <button type="button" data-nav="back" aria-label="Back"${nav.canBack ? '' : ' disabled'}>&larr;</button>
         <button type="button" data-nav="forward" aria-label="Forward"${nav.canForward ? '' : ' disabled'}>&rarr;</button>
-        <div class="todo-title-area">${titleButton}${chips}${recentDropdown}</div>
+        <div class="todo-title-area">${titleButton}${recentDropdown}</div>
+        ${chips}
       </nav>`;
 }
