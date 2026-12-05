@@ -18,6 +18,7 @@ import {
   fetchSonarQubeBranches,
   fetchSonarQubeCli,
   fetchSonarQubeCliBranches,
+  getTrackedSonarDuplications,
   importScanningFindings,
   ScanningImportCancelledError,
   sonarQubeCliServer,
@@ -295,8 +296,10 @@ async function runCodeScanningImport(
 ): Promise<void> {
   const workspace = getCodeScanningWorkspace(services);
   if (!workspace) return;
-  const savedConfig = readSavedScanningImport(context, services, workspace);
-  const selection = await chooseScanningImport(context, workspace, savedConfig);
+  const source = await chooseScanningSource();
+  if (!source) return;
+  const savedConfig = readSavedScanningImport(context, services, workspace, source.source);
+  const selection = await chooseScanningImport(context, workspace, source, savedConfig.value);
   if (!selection) return;
   await runScanningImport(context, services, workspace, savedConfig.key, selection);
 }
@@ -351,6 +354,7 @@ function readSavedScanningImport(
   context: vscode.ExtensionContext,
   services: CommandServices,
   workspace: vscode.WorkspaceFolder,
+  source: SavedScanningImport["source"],
 ): { key: string; value?: SavedScanningImport } {
   const normalizedWorkspacePath = path.resolve(workspace.uri.fsPath).replace(/\\/g, "/");
   let normalizedRootId = normalizedWorkspacePath;
@@ -360,8 +364,12 @@ function readSavedScanningImport(
   const rootId =
     services.rootRegistry?.getActiveRoot()?.id ??
     (normalizedRootId || "/");
-  const key = `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
-  return { key, value: validateSavedScanningImport(context.workspaceState.get<unknown>(key)) };
+  const legacyKey = `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
+  const key = `agendo.codeScanningImportBySource.${encodeURIComponent(rootId)}.${source}`;
+  const saved = validateSavedScanningImport(context.workspaceState.get<unknown>(key));
+  const legacy = validateSavedScanningImport(context.workspaceState.get<unknown>(legacyKey));
+  if (saved?.source === source) return { key, value: saved };
+  return { key, value: legacy?.source === source ? legacy : undefined };
 }
 
 function validateSavedScanningImport(value: unknown): SavedScanningImport | undefined {
@@ -392,39 +400,34 @@ function isValidSavedSonarServer(server: string): boolean {
 async function chooseScanningImport(
   context: vscode.ExtensionContext,
   workspace: vscode.WorkspaceFolder,
-  savedConfig: { key: string; value?: SavedScanningImport },
+  source: ScanningImportSource,
+  saved?: SavedScanningImport,
 ): Promise<ScanningSelection | undefined> {
-  const saved = savedConfig.value;
-  const choice = await chooseScanningSource(saved);
-  if (!choice) return undefined;
-  const { source, reuse } = choice;
+  let reuse = false;
+  if (saved) {
+    const mode = await vscode.window.showQuickPick(
+      [
+        {
+          label: "Use last configuration",
+          description: `${saved.branch ?? "Default branch"} · by ${saved.grouping}`,
+          detail: saved.sonar ? `${saved.sonar.project} · ${saved.sonar.server}` : undefined,
+          reuse: true,
+        },
+        { label: "Choose configuration", reuse: false },
+      ],
+      { title: `${source.label} import configuration` },
+    );
+    if (!mode) return undefined;
+    reuse = mode.reuse;
+  }
   const sonar = await chooseScanningSonar(context, workspace, source, reuse, saved);
   if (source.source === "sonarqube" && !sonar) return undefined;
   const branches = await loadScanningBranches(workspace, source, sonar);
   return chooseScanningBranchAndGrouping(source, branches, reuse, saved, sonar);
 }
 
-async function chooseScanningSource(
-  saved?: SavedScanningImport,
-): Promise<{ source: ScanningImportSource; reuse: boolean } | undefined> {
-  const mode = saved
-    ? await vscode.window.showQuickPick(
-        [
-          { label: "Use last configuration", description: `${saved.source === "codeql" ? "CodeQL" : "SonarQube"} · ${saved.branch ?? "default branch"} · by ${saved.grouping}`, value: "reuse" as const },
-          { label: "Choose configuration", description: "Pick source, branch, and grouping again", value: "edit" as const },
-        ],
-        { placeHolder: "Repeat the previous code-scanning import?" },
-      )
-    : { value: "edit" as const };
-  if (!mode) return undefined;
-  const reuse = mode.value === "reuse" && !!saved;
-  let source: ScanningImportSource | undefined;
-  if (reuse && saved) {
-    source = saved.source === "codeql"
-      ? { label: "CodeQL", source: "codeql" }
-      : { label: "SonarQube", source: "sonarqube" };
-  } else {
-    source = await vscode.window.showQuickPick(
+async function chooseScanningSource(): Promise<ScanningImportSource | undefined> {
+  return vscode.window.showQuickPick(
     [
       {
         label: "CodeQL",
@@ -438,12 +441,7 @@ async function chooseScanningSource(
       },
     ],
     { placeHolder: "Import code-scanning todos from..." },
-    );
-  }
-  if (!source) {
-    return undefined;
-  }
-  return { source, reuse };
+  );
 }
 
 async function chooseScanningBranchAndGrouping(
@@ -582,8 +580,9 @@ async function runScanningImport(
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Importing ${source.label} todos...` },
     async (progress, token) => {
-      const scan = await loadScanningFindings(workspace, source, sonar, branch.branch, (message) =>
-        progress.report({ message }),
+      const scan = await loadScanningFindings(
+        repository, workspace, source, sonar, branch.branch, grouping.grouping,
+        (message) => progress.report({ message }),
       );
       if (!scan) return;
       if (token.isCancellationRequested) {
@@ -621,7 +620,7 @@ async function runScanningImport(
         return;
       }
       vscode.window.showInformationMessage(
-        `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings. Existing lifecycle and notes were preserved.`,
+        `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings. ${result.autoCompleted} completed, ${result.reopened} reopened, ${result.reviewRequired.length} need review.`,
       );
       await context.workspaceState.update(configKey, {
         source: source.source,
@@ -634,22 +633,23 @@ async function runScanningImport(
 }
 
 async function loadScanningFindings(
+  repository: TodoRepository,
   workspace: vscode.WorkspaceFolder,
   source: ScanningImportSource,
   sonar: ScanningSelection["sonar"],
   branch: string | undefined,
-  reportProgress: (message: string) => void,
+  grouping: SavedScanningImport["grouping"],
+  reportProgress?: (message: string) => void,
+  target?: string,
 ): Promise<Awaited<ReturnType<typeof fetchSonarQube>> | undefined> {
   if (source.source === "codeql") return fetchCodeQL(workspace.uri.fsPath, undefined, branch);
-  if (sonar?.cli) {
-    return fetchSonarQubeCli(workspace.uri.fsPath, sonar.server, sonar.project, undefined, branch, reportProgress);
-  }
-  if (sonar) {
-    return fetchSonarQube(
-      sonar.server, sonar.project, sonar.token, undefined, undefined, branch, reportProgress,
-    );
-  }
-  return undefined;
+  if (!sonar) return undefined;
+  const tracked = await getTrackedSonarDuplications(
+    repository, sonar.server, sonar.project, grouping, branch, target,
+  );
+  return sonar.cli
+    ? fetchSonarQubeCli(workspace.uri.fsPath, sonar.server, sonar.project, undefined, branch, reportProgress, tracked)
+    : fetchSonarQube(sonar.server, sonar.project, sonar.token, undefined, undefined, branch, reportProgress, tracked);
 }
 
 async function resolveSonarServerAndProject(
@@ -877,17 +877,6 @@ async function importAndReportScanningFindings(
   source: ScanningSource,
   displayLabel: string,
 ): Promise<void> {
-  const targetFindings = scan.findings.filter((f) => {
-    if (provenance.grouping === "finding") return f.id === provenance.target;
-    if (provenance.grouping === "file") return f.path === provenance.target;
-    return f.rule === provenance.target;
-  });
-  if (!targetFindings.length) {
-    vscode.window.showInformationMessage(
-      `Finding ${provenance.target} is no longer returned by the scanner; it may have been resolved.`,
-    );
-    return;
-  }
   const result = await importScanningFindings(
     services.config,
     services.repository,
@@ -925,22 +914,11 @@ async function refreshSonarTodo(
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Refreshing ${todo.id}…` },
     async () => {
-      const scan = sonar.cli
-        ? await fetchSonarQubeCli(
-            workspace.uri.fsPath,
-            sonar.server,
-            sonar.project,
-            undefined,
-            provenance.branch,
-          )
-        : await fetchSonarQube(
-            sonar.server,
-            sonar.project,
-            sonar.token,
-            undefined,
-            undefined,
-            provenance.branch,
-          );
+      const scan = await loadScanningFindings(
+        services.repository, workspace, { label: "SonarQube", source: "sonarqube" },
+        sonar, provenance.branch, provenance.grouping, undefined, provenance.target,
+      );
+      if (!scan) return;
       if (scan.scope !== provenance.scope || scan.branch !== provenance.branch) {
         throw new Error(
           `SonarQube target ${scan.scope} (${scan.branch || "default branch"}) does not match todo ${todo.id} (${provenance.scope}, ${provenance.branch || "default branch"}).`,
@@ -965,18 +943,20 @@ function showScanningImportResult(
     created: number;
     updated: number;
     refreshed: number;
+    autoCompleted: number;
+    reopened: number;
     changes: FindingChanges;
     reviewRequired: string[];
   },
 ): void {
   const parts = [
     `${source} refresh for ${todoId}:`,
-    `${result.created} created, ${result.updated} updated, ${result.refreshed} refreshed`,
+    `${result.created} created, ${result.updated} updated, ${result.refreshed} refreshed, ${result.autoCompleted} completed, ${result.reopened} reopened`,
     `findings: ${result.changes.added} added, ${result.changes.changed} changed, ${result.changes.unchanged} unchanged, ${result.changes.notReturned} no longer returned, ${result.changes.uncompared} uncompared`,
   ];
   if (result.reviewRequired.length) {
     parts.push(
-      `Requires review: ${result.reviewRequired.join(", ")}. These are not auto-marked; update status when you've addressed them.`,
+      `Requires review: ${result.reviewRequired.join(", ")}.`,
     );
   }
   parts.push("Import retrieves current scanner results; it does not trigger a new scan.");

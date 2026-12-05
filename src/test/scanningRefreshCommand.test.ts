@@ -5,7 +5,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { registerCommands } from "../commandRegistration";
 import { Command } from "../commands";
-import type { ScanningFinding } from "../todos/codeScanningService";
+import { importScanningFindings, type ScanningFinding } from "../todos/codeScanningService";
 import { ConfigService } from "../todos/configService";
 import { InMemoryMemento } from "../todos/inMemoryMemento";
 import { ROOT_REGISTRY_KEY, TodoRootRegistry } from "../todos/rootRegistry";
@@ -498,7 +498,12 @@ suite("scanning refresh command", () => {
   });
 
   test("CodeQL refresh handles finding no longer returned", async () => {
-    const { id } = await createScanningTodo("codeql", "src/test.ts", "file", "owner/repo");
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [codeqlFinding]);
+    const { id, uri } = repository.getTodos()[0];
+    const verified = (await fs.readFile(uri.fsPath, "utf8"))
+      .replace("- [ ] Review each finding", "- [x] Review each finding")
+      .replace("- [ ] Verify changes", "- [x] Verify changes");
+    await fs.writeFile(uri.fsPath, verified);
     const infoMessages: string[] = [];
     mock(
       require("../todos/codeScanningService"),
@@ -507,14 +512,6 @@ suite("scanning refresh command", () => {
         scope: "owner/repo",
         findings: [{ ...codeqlFinding, id: "999", path: "other.ts" }],
       }),
-      restore,
-    );
-    mock(
-      require("../todos/codeScanningService"),
-      "importScanningFindings",
-      async () => {
-        assert.fail("importScanningFindings called for missing finding");
-      },
       restore,
     );
     mock(vscode.window, "showErrorMessage", async () => undefined, restore);
@@ -545,16 +542,23 @@ suite("scanning refresh command", () => {
     registerCommands(
       { subscriptions } as never,
       {
-        config: { getWorkspaceFolder: () => ({ uri: root }) },
-        repository: { getTodos: () => repository.getTodos(), refresh: () => repository.refresh() },
+        config: Object.assign(config, { getWorkspaceFolder: () => ({ uri: root }) }),
+        repository,
       } as never,
     );
     const handler = callbacks.get(Command.RefreshScanningTodo) as any;
     await handler({ kind: "todo", todo: repository.getTodos().find((t) => t.id === id) as any });
     assert.ok(
-      infoMessages.some((m) => m.includes("no longer returned") && m.includes("src/test.ts")),
+      infoMessages.some((m) => m.includes("1 no longer returned") && m.includes(id)),
       "No-longer-returned message not shown",
     );
+    const refreshed = repository.getTodos().find((todo) => todo.id === id);
+    assert.ok(refreshed);
+    const content = await fs.readFile(refreshed.uri.fsPath, "utf8");
+    assert.strictEqual(refreshed.status, "completed");
+    assert.match(content, /- \[x\] \[100\].*\(not returned\)/);
+    assert.match(content, /1 cleared \(not returned\)/);
+    assert.match(content, /scan_review_required: false/);
   });
 
   test("missing scan_scope shows re-import diagnostic", async () => {
@@ -684,6 +688,10 @@ suite("scanning refresh command", () => {
     const refreshPromise = new Promise<void>((resolve) => {
       refreshResolve = resolve;
     });
+    let notifyRefreshStarted: () => void = () => {};
+    const refreshStarted = new Promise<void>((resolve) => {
+      notifyRefreshStarted = resolve;
+    });
     mock(
       vscode.commands,
       "registerCommand",
@@ -699,6 +707,7 @@ suite("scanning refresh command", () => {
         repository: {
           refresh: () => {
             refreshCount++;
+            notifyRefreshStarted();
             return refreshPromise;
           },
         },
@@ -707,7 +716,7 @@ suite("scanning refresh command", () => {
     const importHandler = callbacks.get(Command.ImportCodeScanning) as any;
     const refreshHandler = callbacks.get(Command.RefreshScanningTodo) as any;
     const first = importHandler();
-    await Promise.resolve();
+    await refreshStarted;
     await refreshHandler();
     assert.strictEqual(refreshCount, 1, "Second command ran while first held lock");
     refreshResolve?.();
@@ -973,7 +982,6 @@ suite("scanning refresh command", () => {
     await handler({ kind: "todo", todo: repository.getTodos().find((t) => t.id === id) as any });
     const msg = infoMessages.find((m) => m.includes("Requires review"));
     assert.ok(msg, "No review required message");
-    assert.ok(msg.includes("not auto-marked"));
     assert.ok(msg.includes("retrieves current scanner results"));
   });
 

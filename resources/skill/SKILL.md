@@ -1,10 +1,10 @@
 ---
 name: agendo
-description: This skill should be used when managing the file-based todo tracking system in the docs/todos/ directory. It provides workflows for creating todos, managing status and dependencies, conducting triage, reconciling/auditing todos against the current codebase, and integrating with slash commands and code review processes.
+description: Manage Agendo todos and imported CodeQL and SonarQube todos. Use connected Agendo MCP tools first for supported operations, including todo context, dependencies, status, and criteria.
 argument-hint: "[todo operation]"
 category: tracking
 user-invocable: true
-version: 1.9.3
+version: 1.9.4
 ---
 
 # Agendo — File-Based Todo Tracking Skill
@@ -22,6 +22,30 @@ This skill should be used when:
 - Reconciling or auditing todos against the current codebase
 - Converting PR comments or code findings into tracked work
 - Updating work logs during todo execution
+
+## Use Agendo MCP first
+
+For every Agendo request, including work on imported CodeQL and SonarQube todos, check the
+session's available tools before opening todo files or running todo helpers. Discover Agendo tools
+through the host's tool search when available. Match the server and tool name even if the host
+adds a prefix, for example `agendo_get_todo_context`.
+
+Once you identify the target root, call Agendo MCP for each operation it supports:
+
+- Start work on a known todo with `get_todo_context`. Pass its full ID, including any `cql-` or
+  `sq-` prefix, and use the returned path, acceptance criteria, work log, and Scanner Evidence.
+  If `workLogTruncated` is true and earlier history matters, request a larger `workLogLimit`.
+  Use `includeMarkdown: true` if you need custom sections or the complete todo file.
+- Use `get_dependencies` for dependency traversal, `list_groups` or `list_group_members` for
+  group queries, and `get_todo_file` when you only need the path.
+- Use `set_status`, `set_priority`, `set_group`, and `toggle_criterion` for those changes,
+  subject to the lifecycle and verification rules below. Verify the result before continuing.
+
+Use the filesystem workflows below for operations the server does not expose, such as creating a
+todo, enumerating all todos, and editing prose or work logs. For covered operations, use the
+filesystem fallback only if the tool is unavailable or cannot reach Agendo. Resolve a wrong or
+ambiguous root before proceeding. After an uncertain write failure, verify the current todo state
+before retrying or editing directly.
 
 ## Interpreting the Argument
 
@@ -46,7 +70,7 @@ directly — do not ask the user to repeat or rephrase what they already said.
 ## Default Behavior (no argument)
 
 When invoked as `/agendo` without a specific operation, show a concise status summary instead of
-asking questions. Read the todos directory and report:
+asking questions. List todos in the resolved root, including scanner todos, and report:
 
 1. **Counts by status** — pending, in-progress, ready, backlogged, completed, cancelled
 2. **Pending items needing triage** — list titles and priorities
@@ -229,10 +253,15 @@ context. New todos record `scan_grouping` and `scan_target`. Changing grouping c
 todos, not a migration; do not silently merge or remove the previous grouping. IDs share the
 same source-specific sequence across grouping choices.
 
-Scanner imports manage only the marked Scanner Evidence block and `scan_identity` is the stable
-import identity. Preserve these markers and metadata. Keep work logs, decisions, and notes outside
-the managed block. Importing findings does not authorize status changes; missing alerts do not prove
-completion. The lifecycle and verification rules below apply equally to scanner todos.
+Preserve `scan_identity` and the scanner evidence and resume markers. Imports update evidence,
+match finding checkboxes by stable ID, and record the retrieval time and outcome. An explicit
+resolution checks a finding. A successful refresh clears ordinary findings absent from the same
+scope. A successful SonarQube duplication response with no blocks clears the tracked duplication,
+including when the duplication list is omitted. An inconclusive check leaves it flagged for review.
+The importer can complete a todo after all findings are cleared and the
+remaining acceptance criteria are checked. A completed todo that no longer qualifies reopens
+in progress. Keep human work logs and verification outside managed blocks, and verify tests
+separately from scanner findings.
 
 #### SonarQube Diagnostics Source Selection
 
@@ -247,8 +276,9 @@ For a file-level SonarQube IDE check, use this order:
    editor or trigger analysis. If the analyzer exposes a file-analysis action or status, use it to
    run or confirm analysis for the current file contents before querying. An open editor alone
    does not prove analysis finished.
-3. **Query the same window and file.** Prefer the host-provided VS Code Problems tool. If it is
-   unavailable or cannot reach the editor, use Agendo MCP `get_problems`. Pass the selected
+3. **Query the same window and file.** Use Agendo MCP `get_problems` when available. Use the
+   host-provided VS Code Problems tool if Agendo MCP is unavailable or cannot reach the editor.
+   For Agendo MCP, pass the selected
    `bridgeId` when needed, `workspaceFolder` to select an open folder within that bridge (name,
    absolute path, or file URI), and `path` relative to that folder. The resolved folder may differ
    from the registration path. Verify `resolvedWorkspaceFolder` when present. If routing is

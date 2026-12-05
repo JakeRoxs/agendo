@@ -3,8 +3,8 @@
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Extension Version](https://img.shields.io/badge/extension-0.3.5-blue.svg)
-![Skill Version](https://img.shields.io/badge/skill-1.9.3-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.15-purple.svg)
+![Skill Version](https://img.shields.io/badge/skill-1.9.4-orange.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.16-purple.svg)
 
 Agendo is a VS Code extension for managing Markdown-backed engineering work. Todos stay as ordinary
 files in your workspace, while the Activity Bar tree, board, work-session canvas, and optional
@@ -178,13 +178,15 @@ update supported status, priority, group, and acceptance-criterion fields.
 
 Code scanning is optional. Run **Agendo: Import Code-Scanning Todos...** from the Command Palette or the **Code Scanning** view. Imports are manual; activation, normal refresh, and opening a canvas do not contact GitHub or SonarQube.
 
+Choose CodeQL or SonarQube first. **Use last configuration** repeats that scanner’s last successful import for the active todo root, including the branch, grouping, and SonarQube project when applicable.
+
 ### Choose source and branch
 
 - **CodeQL** uses the current workspace repository and the authenticated GitHub CLI (`gh auth login`). Your account needs permission to read code-scanning alerts
 - **SonarQube** lists project branches that have been analyzed and are available to your SonarQube edition or plan. Branch analysis may not be available on every server or plan
 - Both sources offer the default branch and available branches. A todo records its selected branch, and targeted refreshes query that same branch
 
-SonarQube authentication can use the active `sonar` CLI connection or a direct user token. The CLI path reuses `sonar auth login` without reading its stored token. Direct tokens are stored in VS Code SecretStorage, not todo files or settings. SonarQube imports unresolved issues, not Security Hotspots; the server must use HTTPS except for loopback.
+SonarQube authentication can use the active `sonar` CLI connection or a direct user token. The CLI path reuses `sonar auth login` without reading its stored token. Direct tokens are stored in VS Code SecretStorage, not todo files or settings. SonarQube imports unresolved issues as new work and uses closed issues to reconcile existing todos. Security Hotspots are outside this import. The server must use HTTPS except for loopback.
 
 ### Choose grouping
 
@@ -194,7 +196,9 @@ SonarQube authentication can use the active `sonar` CLI connection or a direct u
 | **By rule/type**        | One todo per rule across affected files                     |
 | **By individual issue** | One todo per scanner finding                                |
 
-Re-importing the same source, branch, and grouping refreshes its scanner evidence. Other branches or groupings create separate todos. Refresh preserves todo status, priority, notes, user criteria, and work logs; findings that are no longer returned are not automatically completed or deleted.
+Re-importing the same source, branch, and grouping refreshes the existing todos by stable finding ID. The importer checks findings explicitly reported as resolved and clears ordinary findings absent from a successful refresh of the same scope. Open or unknown findings stay unchecked. For tracked SonarQube duplications, it queries the file's duplication details on the selected branch. A successful response with no blocks clears the finding, including when the duplication list is omitted. Failed requests leave it flagged for review.
+
+An import can complete a todo when every finding is cleared and its remaining acceptance criteria are checked. A completed todo that no longer meets those conditions moves back to **In Progress**. The import updates Resume Context and records the observed results in the work log. Review and test verification require their own checks. Other branches and groupings use separate todos.
 
 ### Views and files
 

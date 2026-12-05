@@ -3,7 +3,19 @@
 All notable changes to the Agendo extension are documented here.
 
 ## [0.3.5] - Unreleased
-Includes Agendo skill **1.9.3** and work-session canvas **0.1.15**
+Includes Agendo skill **1.9.4** and work-session canvas **0.1.16**
+
+### Added
+
+- Expand MCP todo context with the resolved file path and root, criteria progress, technical details, notes, and scanner provenance
+- Report when MCP todo context omits older work-log entries, with options to request more entries or retrieve the complete Markdown file
+- Include paths for unambiguous related todos in MCP dependency results, status counts in group listings, and paths and criteria progress in group members
+
+### Changed
+
+- Use Agendo MCP first for supported operations on regular and code-scanning todos when the tools are available
+- Remember the last successful import configuration separately for CodeQL and SonarQube in each todo root
+- Put recent-todo chips on their own row in the canvas toolbar and give navigation controls and actions room to wrap at narrow widths
 
 ### Fixed
 
@@ -16,8 +28,14 @@ Includes Agendo skill **1.9.3** and work-session canvas **0.1.15**
 - Shut down canvas extensions cleanly on deactivation, closing lingering connections
 - Select a specific VS Code diagnostics bridge when multiple windows make automatic routing ambiguous
 - Guide agents to select diagnostics bridges explicitly when automatic window routing is ambiguous
-- Guide agents to open the target file in VS Code before querying diagnostics and treat empty results as inconclusive when analysis is unconfirmed
+- Clarify in the MCP tool description and skill that `get_problems` reads published VS Code diagnostics, and that an empty result is inconclusive until analysis is confirmed
 - Keep acceptance-criteria checkboxes a consistent size beside multiline text in the canvas
+- Clear ordinary findings absent from a successful refresh of the same scope, including single-todo refreshes with no matches
+- Clear tracked SonarQube duplications when the direct check succeeds and returns no blocks, including an omitted duplication list
+- Keep failed duplication checks flagged for review and require separate verification before completing scanner todos
+- Reopen completed scanner todos that have open or unknown findings or unfinished verification
+- Query tracked SonarQube duplications on the selected branch even when no ordinary issues are returned for the file
+- Refresh scanner Resume Context and record finding counts in a single Work Log while preserving human notes
 
 ## [0.3.4] - 2026-11-27
 Includes canvas **0.1.14**

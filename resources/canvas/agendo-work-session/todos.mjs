@@ -108,7 +108,7 @@ export function resolveWorkspaceRoot(installDir, cwd = process.cwd()) {
   }
 }
 
-function normalizeDependencies(value) {
+function frontmatterList(value) {
   let list;
   if (Array.isArray(value)) {
     list = value;
@@ -117,7 +117,11 @@ function normalizeDependencies(value) {
   } else {
     list = [];
   }
-  return [...new Set(list.map(String).filter(id => TODO_ID_RE.test(id)))];
+  return list;
+}
+
+function normalizeDependencies(value) {
+  return [...new Set(frontmatterList(value).map(String).filter(id => TODO_ID_RE.test(id)))];
 }
 
 function readJson(path) {
@@ -209,6 +213,7 @@ export function listTodoSummaries(workspaceRoot, rootMode = "workspace") {
     const { frontmatter, body } = parseFrontmatter(readFileSync(filePath, 'utf-8'));
     byId.set(nameMatch[1], {
       id: nameMatch[1],
+      filePath,
       title: frontmatter.title || body.match(/^#\s+(\S.*)$/m)?.[1].trim() || `Todo ${nameMatch[1]}`,
       status: nameMatch[2],
       priority: nameMatch[3],
@@ -236,6 +241,7 @@ export function getRelations(todoId, workspaceRoot, rootMode = "workspace") {
     const ambiguous = !!dep.ambiguous;
     return {
       id, title, status, priority,
+      filePath: ambiguous ? undefined : dep.filePath,
       satisfied: !ambiguous && TERMINAL_STATUSES.includes(status),
       ambiguous,
       circular: dep.dependencies.includes(todoId)
@@ -245,7 +251,11 @@ export function getRelations(todoId, workspaceRoot, rootMode = "workspace") {
   const dependents = [...all.values()]
     .filter(t => t.dependencies.includes(todoId))
     .sort((a, b) => a.id.localeCompare(b.id))
-    .map(({ id, title, status, priority }) => ({ id, title, status, priority, active: !TERMINAL_STATUSES.includes(status) && status !== 'backlogged' }));
+    .map(({ id, title, status, priority, filePath, ambiguous }) => ({
+      id, title, status, priority, ambiguous,
+      filePath: ambiguous ? undefined : filePath,
+      active: !TERMINAL_STATUSES.includes(status) && status !== 'backlogged'
+    }));
 
   return {
     blocked: dependencies.some(d => !d.satisfied),
@@ -413,11 +423,13 @@ function parseWorkLog(logText) {
     const heading = date.trim();
     const timestamp = heading.match(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})\b/);
     const day = heading.match(/\b\d{4}-\d{2}-\d{2}\b/);
-    const sortTime = timestamp ? Date.parse(timestamp[0]) : day ? Date.parse(`${day[0]}T00:00:00Z`) : Number.NEGATIVE_INFINITY;
+    let sortTime = Number.NEGATIVE_INFINITY;
+    if (timestamp) sortTime = Date.parse(timestamp[0]);
+    else if (day) sortTime = Date.parse(`${day[0]}T00:00:00Z`);
     workLog.push({ date: heading, content: rest.join('\n').trim(), sortTime, sourceOrder: sourceOrder++ });
   }
-  return workLog.sort((a, b) => b.sortTime - a.sortTime || a.sourceOrder - b.sourceOrder)
-    .map(({ date, content }) => ({ date, content }));
+  const sortedWorkLog = [...workLog].sort((a, b) => b.sortTime - a.sortTime || a.sourceOrder - b.sourceOrder);
+  return sortedWorkLog.map(({ date, content }) => ({ date, content }));
 }
 
 function computeValidation(ctx) {
@@ -465,14 +477,15 @@ function computeTitle(frontmatter, body, todoId) {
   return frontmatter.title || body.match(/^#\s+(\S.*)$/m)?.[1].trim() || `Todo ${todoId}`;
 }
 
-export function loadTodo(todoId, workspaceRoot, rootMode = "workspace") {
+export function loadTodo(todoId, workspaceRoot, rootMode = "workspace", { includeMarkdown = false } = {}) {
   assertTodoId(todoId);
   const filePath = findTodoFile(todoId, workspaceRoot, rootMode);
   if (!filePath) {
     throw new CanvasError('todo_not_found', `Todo ${todoId} not found`);
   }
 
-  const { frontmatter, body: rawBody } = parseFrontmatter(readFileSync(filePath, 'utf-8'));
+  const markdown = readFileSync(filePath, 'utf-8');
+  const { frontmatter, body: rawBody } = parseFrontmatter(markdown);
   const scannerBlock = rawBody.match(/<!-- agendo:scan-evidence:start -->([\s\S]*?)<!-- agendo:scan-evidence:end -->/);
   const scannerEvidence = extractScannerEvidenceFromBlock(scannerBlock);
   // Scanner explanations may contain headings and example checkboxes, not user-owned sections.
@@ -518,6 +531,7 @@ export function loadTodo(todoId, workspaceRoot, rootMode = "workspace") {
   return {
     id: todoId,
     filePath,
+    ...(includeMarkdown ? { markdown } : {}),
     criteria,
     workLog,
     description,
@@ -526,12 +540,24 @@ export function loadTodo(todoId, workspaceRoot, rootMode = "workspace") {
     triage: ['Findings', 'Proposed Solutions', 'Recommended Action']
       .map(heading => ({ heading, text: sectionText(heading) }))
       .filter(section => section.text),
+    technicalDetails: sectionText('Technical Details'),
+    resources: sectionText('Resources'),
+    notes: sectionText('Notes'),
+    relatedFileWork: sectionText('Related File Work'),
+    tags: frontmatterList(frontmatter.tags),
+    key: frontmatter.key || undefined,
+    parent: frontmatter.parent || undefined,
+    children: normalizeDependencies(frontmatter.children),
+    epic: frontmatter.epic === 'true',
+    supersededBy: frontmatter.superseded_by || undefined,
     title: computeTitle(frontmatter, body, todoId),
     status: filenameStatus || frontmatterStatus || 'pending',
     priority: filenamePriority || frontmatterPriority || 'p3',
     dependencies: normalizeDependencies(frontmatter.dependencies),
     group: frontmatter.group || undefined,
     validation,
+    scanIdentity: frontmatter.scan_identity || undefined,
+    scanBranch: frontmatter.scan_branch || undefined,
     scan: {
       source: frontmatter.scan_source || undefined,
       scope: frontmatter.scan_scope || undefined,

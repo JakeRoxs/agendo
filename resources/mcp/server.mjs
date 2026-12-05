@@ -184,48 +184,60 @@ function registerRootTool(server, name, options, handler) {
 // the MCP tool result. Kept small and focused on a single concern.
 
 function getTodoContextHandler(args, workspaceRoot, rootMode) {
-  const todo = loadTodo(args.todoId, workspaceRoot, rootMode);
+  const { scanIdentity, scanBranch, ...todo } = loadTodo(
+    args.todoId, workspaceRoot, rootMode, { includeMarkdown: args.includeMarkdown }
+  );
   const relations = getRelations(args.todoId, workspaceRoot, rootMode);
+  const workLog = todo.workLog.slice(0, args.workLogLimit ?? 5);
   return {
-    id: todo.id,
-    title: todo.title,
-    status: todo.status,
-    priority: todo.priority,
-    group: todo.group,
-    description: todo.description,
-    criteria: todo.criteria,
+    ...todo,
+    workspaceRoot,
+    rootMode,
+    criteriaProgress: criteriaProgress(todo),
+    scan: { ...todo.scan, identity: scanIdentity, branch: scanBranch },
     dependencies: relations.dependencies,
     blockedBy: relations.blocked,
     dependents: relations.dependents,
-    workLog: todo.workLog.slice(0, 5),
-    resumeContext: todo.resumeContext,
-    scannerEvidence: todo.scannerEvidence,
-    triage: todo.triage,
-    scan: todo.scan,
-    validation: todo.validation,
+    workLog,
+    workLogTotal: todo.workLog.length,
+    workLogTruncated: workLog.length < todo.workLog.length,
   };
+}
+
+function criteriaProgress(todo) {
+  return { met: todo.criteria.filter(criterion => criterion.met).length, total: todo.criteria.length };
 }
 
 function listGroupsHandler(_args, workspaceRoot, rootMode) {
   const groups = listGroups(workspaceRoot, rootMode);
-  return groups.map((g) => ({
-    name: g,
-    memberCount: loadGroupTodos(g, workspaceRoot, rootMode).length,
-  }));
+  return groups.map((name) => {
+    const members = loadGroupTodos(name, workspaceRoot, rootMode);
+    const statusCounts = Object.fromEntries(STATUSES.map(status => [status, 0]));
+    for (const member of members) statusCounts[member.status.toLowerCase()]++;
+    return { name, memberCount: members.length, statusCounts };
+  });
 }
 
 function listGroupMembersHandler(args, workspaceRoot, rootMode) {
   const members = loadGroupTodos(args.groupName, workspaceRoot, rootMode);
-  return members.map((m) => ({
-    id: m.id,
-    title: m.title,
-    status: m.status,
-    priority: m.priority,
+  return members.map((member) => ({
+    id: member.id,
+    title: member.title,
+    status: member.status,
+    priority: member.priority,
+    filePath: member.filePath,
+    tags: member.tags,
+    dependencies: member.dependencies,
+    criteriaProgress: criteriaProgress(member),
+    scanSource: member.scan.source,
   }));
 }
 
 function getDependenciesHandler(args, workspaceRoot, rootMode) {
-  return getRelations(args.todoId, workspaceRoot, rootMode);
+  // Resolve the subject with the same duplicate-ID checks as get_todo_context.
+  const filePath = findTodoFile(args.todoId, workspaceRoot, rootMode);
+  const relations = getRelations(args.todoId, workspaceRoot, rootMode);
+  return { ...relations, todoId: args.todoId, filePath, workspaceRoot, rootMode };
 }
 
 function setPriorityHandler(args, workspaceRoot, rootMode) {
@@ -252,9 +264,11 @@ const server = new McpServer({
 
 registerRootTool(server, 'get_todo_context',
   {
-    description: 'Get full context for a todo including criteria, dependencies, work log, and scanner evidence. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path.',
+    description: 'Get todo details including file path, acceptance criteria and progress, technical details, dependencies, recent work log, resume context, and scanner evidence. Set includeMarkdown for the complete source file, including custom sections. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path.',
     inputSchema: {
       todoId: z.string().describe('Todo ID, e.g. "001" or "sq-123"'),
+      includeMarkdown: z.boolean().optional().describe('Include the complete Markdown file, including frontmatter. Default false.'),
+      workLogLimit: z.number().int().min(0).max(100).optional().describe('Newest work log entries to return. Defaults to 5. Use 0 to omit entries.'),
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
     },
   },
@@ -263,7 +277,7 @@ registerRootTool(server, 'get_todo_context',
 
 registerRootTool(server, 'list_groups',
   {
-    description: 'List all todo groups with member counts. `workspaceFolder` selects a registered todo root by name or path.',
+    description: 'List all todo groups with member counts by status. `workspaceFolder` selects a registered todo root by name or path.',
     inputSchema: {
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
     },
@@ -273,7 +287,7 @@ registerRootTool(server, 'list_groups',
 
 registerRootTool(server, 'list_group_members',
   {
-    description: 'List all todos in a group. `workspaceFolder` selects a registered todo root by name or path.',
+    description: 'List all todos in a group with file paths, dependency IDs, criteria progress, and scanner source when applicable. `workspaceFolder` selects a registered todo root by name or path.',
     inputSchema: {
       groupName: z.string().describe('Group name'),
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
@@ -362,7 +376,7 @@ registerRootTool(server, 'get_todo_file',
 server.registerTool(
   'get_problems',
   {
-    description: 'Get diagnostics from the selected VS Code bridge. `workspaceFolder` selects an open workspace folder within that bridge (by name, absolute path, or file URI); it does not select a bridge and is not merely a path filter. The result identifies both the selected folder and the bridge registered workspace.',
+    description: 'Snapshot diagnostics already published in the selected VS Code window. This tool does not open files or start analysis. For a file-level SonarQube check, open the file in that window and confirm analysis before querying. An empty result before confirmed analysis is inconclusive. `workspaceFolder` selects an open workspace folder within that bridge (by name, absolute path, or file URI); it does not select a bridge and is not merely a path filter. The result identifies both the selected folder and the bridge registered workspace.',
     inputSchema: getProblemsInputSchema(),
     annotations: { readOnlyHint: true },
   },

@@ -28,6 +28,14 @@ export interface ScanningSnapshot extends ScanningProvenance {
   rules: Array<{ id: string; title?: string; description?: string }>;
 }
 
+export const DUPLICATION_RULE = "sonarqube:duplicated_lines";
+
+export function isFindingCleared(
+  finding: Pick<ScanningSnapshot["findings"][number], "returned" | "resolved" | "rule">,
+): boolean {
+  return finding.returned ? finding.resolved === true : finding.rule !== DUPLICATION_RULE;
+}
+
 const SNAPSHOT = /<!-- agendo:scan-snapshot\n([\s\S]*?)\n-->/;
 const ESCAPE_LT = String.raw`\u003c`;
 
@@ -57,6 +65,7 @@ export function validFinding(finding: ScanningFinding): boolean {
         finding.url,
       ].every((value) => typeof value === "string") &&
       Boolean(finding.id && finding.rule) &&
+      (finding.resolved === undefined || typeof finding.resolved === "boolean") &&
       ["http:", "https:"].includes(new URL(finding.url).protocol) &&
       (finding.line === undefined || (Number.isInteger(finding.line) && finding.line > 0))
     );
@@ -203,12 +212,9 @@ export function reconcileScanningSnapshot(
     return observation;
   });
   for (const missing of old.values()) {
-    if (missing.returned) {
-      current.push({ ...missing, returned: false });
-      changes.notReturned++;
-    } else {
-      current.push(missing);
-    }
+    const { resolved: _lastResolution, ...observation } = missing;
+    current.push({ ...observation, returned: false });
+    if (missing.returned) changes.notReturned++;
   }
   const usedRules = new Set(current.map((finding) => finding.rule));
   current.sort((a, b) => a.id.localeCompare(b.id));

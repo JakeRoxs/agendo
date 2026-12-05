@@ -206,7 +206,7 @@ export function sendListWorkspaceFoldersRequest(endpoint) {
  */
 export function getProblemsInputSchema() {
   return {
-    path: z.string().optional().describe('File or workspace path to diagnose'),
+    path: z.string().optional().describe('File or directory path used to filter published diagnostics'),
     workspaceFolder: z.string().optional().describe('Workspace folder path or URI'),
     severity: z.array(z.enum(['error', 'warning', 'information', 'hint'])).optional().describe(
       'Severity levels to include'
