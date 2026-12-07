@@ -1006,7 +1006,7 @@
     "mcp:compile": "tsc src/mcp/server.ts --outDir out/mcp --module commonjs --target es2020 --esModuleInterop"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
+    "@biomejs/biome": "^2.6.10",
     "@types/mocha": "^10.0.10",
     "@types/node": "26.x",
     "@types/turndown": "^5.0.6",
@@ -1014,9 +1014,9 @@
     "@vscode/test-electron": "^3.1.0",
     "c8": "^12.0.0",
     "esbuild": "^0.28.2",
-    "glob": "^14.0.6",
+    "glob": "^15.0.0",
     "mocha": "^12.0.3",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   },
   "dependencies": {
