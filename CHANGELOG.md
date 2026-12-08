@@ -2,7 +2,7 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.3.5] - Unreleased
+## [0.3.5] - 2026-12-08
 Includes Agendo skill **1.9.5** and work-session canvas **0.1.16**
 
 ### Added
