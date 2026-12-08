@@ -385,7 +385,7 @@ suite("root commands", () => {
     assert.strictEqual(rebindRootCalls.length, 1);
   });
 
-  test("ChooseRoot shows an information message when no roots are available", async () => {
+  test("ChooseRoot still offers the typed-path action when no roots are registered", async () => {
     const restoreFolders = mockWorkspaceFolders([]);
     restores.push(restoreFolders);
 
@@ -401,15 +401,25 @@ suite("root commands", () => {
     const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
     assert.ok(chooseRoot);
 
-    let message: string | undefined;
-    const restoreInfo = mock(vscode.window, "showInformationMessage", (msg: string) => {
-      message = msg;
+    let capturedItems: Array<Record<string, unknown>> = [];
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) => {
+      capturedItems = items;
+      return items.find((i) => i.enterPath === true);
     });
-    restores.push(restoreInfo);
+    restores.push(restorePick);
+    // Use a real temporary directory so the registry's fs check passes.
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-first-root-"));
+    restores.push(() => fs.rm(rootDir, { recursive: true, force: true }));
+    const restoreInput = mock(vscode.window, "showInputBox", async () => rootDir);
+    restores.push(restoreInput);
 
     await chooseRoot();
 
-    assert.strictEqual(message, "No roots available.");
+    // Regression: the typed-path action must be reachable with an empty root
+    // list so the first absolute/manual root can be added.
+    const pathItem = capturedItems.find((i) => i.enterPath === true);
+    assert.ok(pathItem, "ChooseRoot should offer 'Enter path…' even with no registered roots");
+    assert.strictEqual(capturedItems.length, 1, "Only the typed-path action should be offered");
   });
 
   test("ToggleTreeMode switches between single and multi and persists per workspace", async () => {

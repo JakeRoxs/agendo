@@ -1638,6 +1638,155 @@ suite("mcpProblems", () => {
     }
   });
 
+  test("IpcBridge truncates folders and availableWorkspaceFolders together on overflow", async () => {
+    // 100 folders with oversized names push the serialized response past the
+    // 1 MiB cap. The halving loop must shrink both arrays by the same factor
+    // so they never desynchronize on the wire.
+    const oversizedName = "x".repeat(10_000);
+    const folders: vscode.WorkspaceFolder[] = Array.from({ length: 100 }, (_, i) => ({
+      uri: makeUri(`/ws${i}/${oversizedName}`),
+      name: oversizedName,
+      index: i,
+    }));
+    const restore = [
+      mockWorkspaceName("Random Workspace"),
+      mockWorkspaceFolders(folders),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({ context: mockContext, diagnostics: new DiagnosticsService() });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 44,
+        method: "list_workspace_folders",
+        params: {},
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      const result = response.result as {
+        folders: unknown[];
+        availableWorkspaceFolders: unknown[];
+        truncated: boolean;
+      };
+      assert.strictEqual(result.truncated, true, "overflowing folder list must report truncation");
+      assert.ok(
+        result.folders.length < folders.length,
+        `expected folders to be truncated below ${folders.length}, got ${result.folders.length}`,
+      );
+      assert.strictEqual(
+        result.folders.length,
+        result.availableWorkspaceFolders.length,
+        "folders and availableWorkspaceFolders must be truncated in lockstep",
+      );
+      const body = Buffer.from(`${JSON.stringify(response)}\n`);
+      assert.ok(
+        Buffer.byteLength(body) <= 1024 * 1024,
+        `response body ${body.length} bytes exceeds 1 MiB response cap`,
+      );
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge last-resort fallback clears folders and availableWorkspaceFolders", async () => {
+    // An oversized workspace name keeps the payload above the cap even after
+    // the folder arrays are empty, forcing the fallback branch. It must clear
+    // both arrays and null the workspace name.
+    const hugeName = "y".repeat(2 * 1024 * 1024);
+    const restore = [
+      mockWorkspaceName(hugeName),
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({ context: mockContext, diagnostics: new DiagnosticsService() });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 45,
+        method: "list_workspace_folders",
+        params: {},
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      const result = response.result as {
+        workspaceName: string | null;
+        folders: unknown[];
+        availableWorkspaceFolders: unknown[];
+        truncated: boolean;
+      };
+      assert.strictEqual(result.workspaceName, null, "fallback must null the workspace name");
+      assert.deepStrictEqual(result.folders, []);
+      assert.deepStrictEqual(result.availableWorkspaceFolders, []);
+      assert.strictEqual(result.truncated, true);
+      const body = Buffer.from(`${JSON.stringify(response)}\n`);
+      assert.ok(
+        Buffer.byteLength(body) <= 1024 * 1024,
+        `response body ${body.length} bytes exceeds 1 MiB response cap`,
+      );
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge last-resort fallback nulls workspaceName for get_problems", async () => {
+    // An oversized workspace name keeps the payload above the cap even after
+    // the diagnostics array is empty, forcing the fallback branch.
+    const hugeName = "y".repeat(2 * 1024 * 1024);
+    const restore = [
+      mockWorkspaceName(hugeName),
+      mockWorkspaceFolders([{ uri: makeUri("/ws1"), name: "ws1", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({ context: mockContext, diagnostics: new DiagnosticsService() });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 46,
+        method: "get_problems",
+        params: { workspaceFolder: "ws1" },
+      });
+      socket.end();
+      assert.strictEqual(response.ok, true);
+      const result = response.result as {
+        workspaceName: string | null;
+        diagnostics: unknown[];
+        truncated: boolean;
+      };
+      assert.strictEqual(result.workspaceName, null, "fallback must null the workspace name");
+      assert.deepStrictEqual(result.diagnostics, []);
+      assert.strictEqual(result.truncated, true);
+      const body = Buffer.from(`${JSON.stringify(response)}\n`);
+      assert.ok(
+        Buffer.byteLength(body) <= 1024 * 1024,
+        `response body ${body.length} bytes exceeds 1 MiB response cap`,
+      );
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
   test("IpcBridge returns error response for unknown method", async () => {
     const restore = [
       mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),

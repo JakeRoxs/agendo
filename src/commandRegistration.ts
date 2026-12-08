@@ -356,7 +356,10 @@ function readSavedScanningImport(
   workspace: vscode.WorkspaceFolder,
   source: SavedScanningImport["source"],
 ): { key: string; value?: SavedScanningImport } {
-  const normalizedWorkspacePath = path.resolve(workspace.uri.fsPath).replace(/\\/g, "/");
+  const normalizedWorkspacePath = path
+    .resolve(workspace.uri.fsPath)
+    .split("\\")
+    .join("/");
   let normalizedRootId = normalizedWorkspacePath;
   while (normalizedRootId.endsWith("/") && normalizedRootId.length > 1) {
     normalizedRootId = normalizedRootId.slice(0, -1);
@@ -1643,10 +1646,6 @@ function registerConfigCommands(
 
   register(Command.ChooseRoot, async () => {
     const roots = registry.getRoots();
-    if (roots.length === 0) {
-      vscode.window.showInformationMessage("No roots available.");
-      return;
-    }
     const activeId = registry.getActiveRootId();
     const items: ChooseRootItem[] = [];
     for (const root of roots) {
@@ -1659,6 +1658,8 @@ function registerConfigCommands(
       });
     }
     // Additive action: type a specific path instead of picking a registered root.
+    // Always offered, including when no roots are registered yet, so the first
+    // absolute or manual root can be added through this flow.
     items.push({
       label: "$(pencil) Enter path…",
       description: "Workspace-relative or absolute todos root path",
@@ -2214,7 +2215,7 @@ function registerTreeCommands(register: Register, services: CommandServices): vo
 function resolveBoardTodo(arg: unknown, todos: readonly Todo[]): Todo | undefined {
   const todoId = (arg as { todoId?: unknown } | undefined)?.todoId;
   const matches = typeof todoId === "string" ? todos.filter((todo) => todo.id === todoId) : [];
-  if (matches.length > 1) {
+  if (matches.length > 1 && typeof todoId === "string") {
     vscode.window.showWarningMessage(
       `Duplicate todo ID ${todoId}: reconcile the conflicting files before opening by ID.`,
     );

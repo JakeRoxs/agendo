@@ -430,18 +430,33 @@ export class IpcBridge implements vscode.Disposable {
     const result = response.result;
     if ("folders" in result) {
       let folders = result.folders;
+      // `availableWorkspaceFolders` is an explicit alias for `folders` and must
+      // stay in lockstep: truncating one without the other would desynchronize
+      // the two arrays on the wire.
+      let available = result.availableWorkspaceFolders;
       let truncated = result.truncated;
       let payload = `${JSON.stringify(response)}\n`;
       while (Buffer.byteLength(payload) > MAX_RESPONSE && folders.length > 0) {
         folders = folders.slice(0, Math.floor(folders.length / 2));
+        available = available.slice(0, Math.floor(available.length / 2));
         truncated = true;
-        response = { ...response, result: { ...result, folders, truncated } };
+        response = {
+          ...response,
+          result: { ...result, folders, availableWorkspaceFolders: available, truncated },
+        };
         payload = `${JSON.stringify(response)}\n`;
       }
       if (Buffer.byteLength(payload) > MAX_RESPONSE) {
+        // Last resort: report an empty result so the reply always fits the frame.
         response = {
           ...response,
-          result: { ...result, workspaceName: null, folders: [], truncated: true },
+          result: {
+            ...result,
+            workspaceName: null,
+            folders: [],
+            availableWorkspaceFolders: [],
+            truncated: true,
+          },
         };
       }
       return response;
@@ -458,7 +473,10 @@ export class IpcBridge implements vscode.Disposable {
     }
     if (Buffer.byteLength(payload) > MAX_RESPONSE) {
       // Last resort: report an empty result so the reply always fits the frame.
-      response = { ...response, result: { ...result, diagnostics: [], total, truncated: true } };
+      response = {
+        ...response,
+        result: { ...result, workspaceName: null, diagnostics: [], total, truncated: true },
+      };
     }
     return response;
   }
