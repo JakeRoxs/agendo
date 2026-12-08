@@ -625,4 +625,249 @@ suite("root commands", () => {
     assert.strictEqual(canvasSettingsCalls[0][0], manualDir, "Settings should open against the manual root path");
     assert.strictEqual(canvasSettingsCalls[0][2], "manual", "Settings should open in manual root mode");
   });
+
+  test("ChooseRoot offers a typed-path action alongside registered roots", async () => {
+    const folder = makeFolder("folder-a", "/path/a");
+    mockWorkspaceFolders([folder]);
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => ({ workspaceFolderValue: "docs/todos" }),
+    }));
+
+    const memento = makeMemento();
+    const { captured } = await setupCommands(memento);
+    const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
+    assert.ok(chooseRoot);
+
+    let capturedItems: Array<Record<string, unknown>> = [];
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) => {
+      capturedItems = items;
+      return undefined; // cancel the pick
+    });
+    restores.push(restorePick);
+
+    await chooseRoot();
+
+    // The action is discriminated by a property, never by label collision.
+    const pathItem = capturedItems.find((i) => i.enterPath === true);
+    assert.ok(pathItem, "ChooseRoot should offer an 'Enter path…' action");
+    assert.ok(
+      capturedItems.some((i) => typeof i.rootId === "string" && i.rootId.length > 0),
+      "Registered roots should carry stable registry ids",
+    );
+    // Cancelling the quick pick is a no-op.
+    assert.strictEqual(capturedItems.length >= 2, true);
+  });
+
+  test("ChooseRoot Enter path sets the folder-scoped root for a relative path", async () => {
+    const folder = makeFolder("folder-a", "/path/a");
+    mockWorkspaceFolders([folder]);
+    const updates: unknown[][] = [];
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: (...args: unknown[]) => {
+        updates.push(args);
+        return Promise.resolve();
+      },
+      inspect: () => ({ workspaceFolderValue: "docs/todos" }),
+    }));
+
+    const memento = makeMemento();
+    const { captured, rebindRootCalls } = await setupCommands(memento);
+    const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
+    assert.ok(chooseRoot);
+
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) =>
+      items.find((i) => i.enterPath === true));
+    restores.push(restorePick);
+    const restoreInput = mock(vscode.window, "showInputBox", async () => "custom/todos");
+    restores.push(restoreInput);
+
+    await chooseRoot();
+
+    assert.deepStrictEqual(updates, [
+      ["root", "custom/todos", vscode.ConfigurationTarget.WorkspaceFolder],
+    ]);
+    assert.strictEqual(rebindRootCalls.length, 1, "repository.rebindRoot should be called");
+  });
+
+  test("ChooseRoot Enter path resets to the default root on blank input", async () => {
+    const folder = makeFolder("folder-a", "/path/a");
+    mockWorkspaceFolders([folder]);
+    const updates: unknown[][] = [];
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: (...args: unknown[]) => {
+        updates.push(args);
+        return Promise.resolve();
+      },
+      inspect: () => ({ workspaceFolderValue: "custom/todos" }),
+    }));
+
+    const memento = makeMemento();
+    const { captured, rebindRootCalls } = await setupCommands(memento);
+    const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
+    assert.ok(chooseRoot);
+
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) =>
+      items.find((i) => i.enterPath === true));
+    restores.push(restorePick);
+    const restoreInput = mock(vscode.window, "showInputBox", async () => "   ");
+    restores.push(restoreInput);
+
+    await chooseRoot();
+
+    // Historical contract: blank input restores the default root.
+    assert.deepStrictEqual(updates, [
+      ["root", "docs/todos", vscode.ConfigurationTarget.WorkspaceFolder],
+    ]);
+    assert.strictEqual(rebindRootCalls.length, 1);
+  });
+
+  test("ChooseRoot Enter path is a no-op when the input is cancelled", async () => {
+    const folder = makeFolder("folder-a", "/path/a");
+    mockWorkspaceFolders([folder]);
+    const updates: unknown[][] = [];
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: (...args: unknown[]) => {
+        updates.push(args);
+        return Promise.resolve();
+      },
+      inspect: () => ({ workspaceFolderValue: "docs/todos" }),
+    }));
+
+    const memento = makeMemento();
+    const { captured, rebindRootCalls } = await setupCommands(memento);
+    const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
+    assert.ok(chooseRoot);
+
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) =>
+      items.find((i) => i.enterPath === true));
+    restores.push(restorePick);
+    const restoreInput = mock(vscode.window, "showInputBox", async () => undefined);
+    restores.push(restoreInput);
+
+    await chooseRoot();
+
+    assert.deepStrictEqual(updates, []);
+    assert.strictEqual(rebindRootCalls.length, 0);
+  });
+
+  test("ChooseRoot Enter path rejects a relative path when no workspace folder is active", async () => {
+    mockWorkspaceFolders([]);
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => undefined,
+    }));
+
+    const memento = makeMemento();
+    const manualDir = "/path/manual/root";
+    memento.update(ROOT_REGISTRY_KEY, [{ uri: manualDir, label: "Manual Root" }]);
+    memento.update("agendo.activeRootId", manualDir);
+
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => undefined,
+    }));
+
+    const { captured, rebindRootCalls } = await setupCommands(memento);
+    const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
+    assert.ok(chooseRoot);
+
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) =>
+      items.find((i) => i.enterPath === true));
+    restores.push(restorePick);
+    const restoreInput = mock(vscode.window, "showInputBox", async () => "some/root");
+    restores.push(restoreInput);
+    let errorMessage: string | undefined;
+    const restoreError = mock(vscode.window, "showErrorMessage", (msg: string) => {
+      errorMessage = msg;
+    });
+    restores.push(restoreError);
+
+    await chooseRoot();
+
+    assert.ok(errorMessage, "An error should explain the missing workspace folder");
+    assert.strictEqual(rebindRootCalls.length, 0);
+  });
+
+  test("ChooseRoot Enter path registers and activates an absolute directory", async () => {
+    mockWorkspaceFolders([]);
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => undefined,
+    }));
+
+    const memento = makeMemento();
+    // Seed an existing manual root so the picker has entries to offer.
+    const existingDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-abs-existing-"));
+    restores.push(() => fs.rm(existingDir, { recursive: true, force: true }));
+    memento.update(ROOT_REGISTRY_KEY, [{ uri: existingDir, label: "Existing Root" }]);
+
+    const { captured, config, rebindRootCalls } = await setupCommands(memento);
+    const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
+    assert.ok(chooseRoot);
+
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) =>
+      items.find((i) => i.enterPath === true));
+    restores.push(restorePick);
+
+    // Use a real temporary directory so the registry's fs check passes.
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-abs-root-"));
+    restores.push(() => fs.rm(rootDir, { recursive: true, force: true }));
+    const restoreInput = mock(vscode.window, "showInputBox", async () => rootDir);
+    restores.push(restoreInput);
+
+    await chooseRoot();
+
+    assert.strictEqual(config.getManualRoot()?.fsPath, rootDir);
+    assert.strictEqual(rebindRootCalls.length, 1);
+    const records = memento.get(ROOT_REGISTRY_KEY) as Array<{ uri: string }>;
+    assert.ok(records.some((r) => r.uri === rootDir), "The absolute path should be persisted as a manual root");
+  });
+
+  test("ChooseRoot Enter path rejects an absolute path that is not a directory", async () => {
+    mockWorkspaceFolders([]);
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => undefined,
+    }));
+
+    const memento = makeMemento();
+    // Seed an existing manual root so the picker has entries to offer.
+    const existingDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-abs-existing2-"));
+    restores.push(() => fs.rm(existingDir, { recursive: true, force: true }));
+    memento.update(ROOT_REGISTRY_KEY, [{ uri: existingDir, label: "Existing Root" }]);
+
+    const { captured, config, rebindRootCalls } = await setupCommands(memento);
+    const chooseRoot = captured.find((c) => c.command === Command.ChooseRoot)?.callback;
+    assert.ok(chooseRoot);
+
+    const restorePick = mock(vscode.window, "showQuickPick", async (items: any[]) =>
+      items.find((i) => i.enterPath === true));
+    restores.push(restorePick);
+    const missing = path.join(os.tmpdir(), `agendo-abs-missing-${Date.now()}`);
+    const restoreInput = mock(vscode.window, "showInputBox", async () => missing);
+    restores.push(restoreInput);
+    let errorMessage: string | undefined;
+    const restoreError = mock(vscode.window, "showErrorMessage", (msg: string) => {
+      errorMessage = msg;
+    });
+    restores.push(restoreError);
+
+    await chooseRoot();
+
+    assert.ok(errorMessage, "Invalid absolute path should surface an error");
+    assert.strictEqual(config.getManualRoot(), undefined);
+    assert.strictEqual(rebindRootCalls.length, 0);
+    const records = (memento.get(ROOT_REGISTRY_KEY) as Array<{ uri: string }>) ?? [];
+    // Only the seeded root remains; nothing new was persisted for the invalid path.
+    assert.deepStrictEqual(records, [{ uri: existingDir, label: "Existing Root" }]);
+  });
 });

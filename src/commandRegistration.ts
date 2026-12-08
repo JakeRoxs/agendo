@@ -1507,6 +1507,121 @@ function registerTodoCommands(
   });
 }
 
+/** Choose Root quick-pick item. Root selections carry the stable registry
+ * id; the typed-path action is discriminated by the `enterPath` flag, so it
+ * never collides with a root label. */
+type ChooseRootItem = vscode.QuickPickItem & { rootId?: string; enterPath?: boolean };
+
+/**
+ * Restores the pre-multi-root "specify a specific root" flow inside Choose
+ * Root: prompts for a workspace-relative path (scoped to the active folder
+ * via `agendo.root`, matching the historical contract) or an absolute path
+ * (registered and activated as a manual root). Blank input resets the active
+ * folder's root to the historical default. Cancellation is a no-op.
+ */
+async function enterRootPath(
+  registry: TodoRootRegistry,
+  config: ConfigService,
+  repository: TodoRepository,
+): Promise<void> {
+  const activeFolder = config.getWorkspaceFolder();
+  const value = await vscode.window.showInputBox({
+    prompt: "Workspace-relative path to the todos root folder, or an absolute path",
+    value: activeFolder ? config.root : "",
+    placeHolder: "docs/todos",
+  });
+  if (value === undefined) {
+    return;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    if (!activeFolder) {
+      vscode.window.showErrorMessage(
+        "No active workspace folder; select a registered root or add a manual root.",
+      );
+      return;
+    }
+    await set(Settings.Root, "docs/todos", activeFolder);
+    refreshActiveRoot(registry, config, activeFolder);
+    await config.writeConfigFile();
+    await config.applyGitignore();
+    await repository.rebindRoot();
+    return;
+  }
+  if (path.isAbsolute(trimmed)) {
+    if (!activateAbsoluteRoot(registry, trimmed)) {
+      return;
+    }
+    await config.writeConfigFile();
+    await config.applyGitignore();
+    await repository.rebindRoot();
+    return;
+  }
+  if (!activeFolder) {
+    vscode.window.showErrorMessage(
+      "No active workspace folder for a relative path. Enter an absolute path or select a registered root.",
+    );
+    return;
+  }
+  await set(Settings.Root, trimmed, activeFolder);
+  refreshActiveRoot(registry, config, activeFolder);
+  await config.writeConfigFile();
+  await config.applyGitignore();
+  await repository.rebindRoot();
+}
+
+/** Re-point the registry's persisted active root at the descriptor matching
+ * the folder's current root URI after its `agendo.root` value changed. The
+ * descriptor id is the canonical root path, so a stale id would otherwise
+ * linger until the next fallback. */
+function refreshActiveRoot(
+  registry: TodoRootRegistry,
+  config: ConfigService,
+  folder: vscode.WorkspaceFolder,
+): void {
+  const rootUri = config.getRootUri(folder);
+  if (!rootUri) {
+    return;
+  }
+  const target = path.resolve(rootUri.fsPath);
+  const descriptor = registry.getRoots().find((root) => path.resolve(root.uri.fsPath) === target);
+  if (descriptor) {
+    registry.setActiveRoot(descriptor.id);
+  }
+}
+
+/** Activate an absolute path as a todo root: an existing registered root is
+ * simply activated; anything else is registered as a manual root (the
+ * registry rejects non-directories) and then activated. Returns false when
+ * the path could not be activated, so callers can skip the rebind. */
+function activateAbsoluteRoot(registry: TodoRootRegistry, input: string): boolean {
+  const uri = vscode.Uri.file(input);
+  const target = path.resolve(input);
+  const existing = registry
+    .getRoots()
+    .find((root) => path.resolve(root.uri.fsPath) === target);
+  if (existing) {
+    registry.setActiveRoot(existing.id);
+    return true;
+  }
+  try {
+    registry.addManualRoot(uri);
+  } catch (error) {
+    vscode.window.showErrorMessage(
+      `Cannot use "${input}" as a todo root: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  }
+  const added = registry.getRoots().find(
+    (root) => root.source === "manual" && path.resolve(root.uri.fsPath) === target,
+  );
+  if (!added) {
+    return false;
+  }
+  registry.setActiveRoot(added.id);
+  return true;
+}
+
 function registerConfigCommands(
   register: Register,
   services: CommandServices,
@@ -1533,24 +1648,34 @@ function registerConfigCommands(
       return;
     }
     const activeId = registry.getActiveRootId();
-    const items: vscode.QuickPickItem[] = [];
-    const dataMap = new Map<string, TodoRootDescriptor>();
+    const items: ChooseRootItem[] = [];
     for (const root of roots) {
       const isActive = root.id === activeId;
       items.push({
         label: root.label,
         description: `${root.source} · ${root.uri.fsPath}${isActive ? " (active)" : ""}${root.available ? "" : " (unavailable)"}`,
         picked: isActive,
+        rootId: root.id,
       });
-      dataMap.set(root.label, root);
     }
+    // Additive action: type a specific path instead of picking a registered root.
+    items.push({
+      label: "$(pencil) Enter path…",
+      description: "Workspace-relative or absolute todos root path",
+      enterPath: true,
+    });
     const picked = await vscode.window.showQuickPick(items, {
       placeHolder: "Select a todo root",
     });
     if (!picked) {
       return;
     }
-    const root = dataMap.get(picked.label);
+    if (picked.enterPath) {
+      await enterRootPath(registry, config, repository);
+      return;
+    }
+    // Discriminate by the stable registry id carried on the item, never by label.
+    const root = picked.rootId ? registry.getRoot(picked.rootId) : undefined;
     if (!root) {
       return;
     }

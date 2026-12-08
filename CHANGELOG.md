@@ -33,6 +33,7 @@ Includes Agendo skill **1.9.5** and work-session canvas **0.1.16**
 - Guide agents to select diagnostics bridges explicitly when automatic window routing is ambiguous
 - Clarify in the MCP tool description and skill that `get_problems` reads published VS Code diagnostics, and that an empty result is inconclusive until analysis is confirmed
 - Keep acceptance-criteria checkboxes a consistent size beside multiline text in the canvas
+- Restore direct workspace-relative path entry when choosing a todo root
 - Clear ordinary findings absent from a successful refresh of the same scope, including single-todo refreshes with no matches
 - Clear tracked SonarQube duplications when the direct check succeeds and returns no blocks, including an omitted duplication list
 - Keep failed duplication checks flagged for review and require separate verification before completing scanner todos
