@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { todoLocations } from '../canvas/agendo-work-session/todos.mjs';
+import { todoRootLocations } from '../canvas/agendo-work-session/todos.mjs';
 
 const sessionIdPattern = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const maxNoteBytes = 128 * 1024;
@@ -17,7 +17,15 @@ async function checkedDirectory(directory, create = false) {
 }
 
 async function sessionDirectory(workspaceRoot, rootMode, create = false) {
-  const { base } = todoLocations(workspaceRoot, rootMode)[0];
+  const roots = todoRootLocations(workspaceRoot, rootMode);
+  let base;
+  for (const candidate of roots) {
+    if (await checkedDirectory(candidate)) {
+      base = candidate;
+      break;
+    }
+  }
+  base ??= roots[0];
   const settings = await readFile(join(base, '.agendo-config.json'), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '{}';
     throw error;

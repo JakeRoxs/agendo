@@ -675,6 +675,32 @@ suite("mcpProblems", () => {
     }
   });
 
+  test("getProblems does not infer a root from a relative path in multi-root mode", async () => {
+    const restore = [
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([]),
+      // A relative hint must not be interpreted against the extension host CWD.
+      mockGetWorkspaceFolder({ uri: makeUri("/ws1"), name: "ws1", index: 0 }),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      await assert.rejects(service.getProblems({ path: "src/app.ts" }), (error) => {
+        assert.ok(
+          error instanceof Error &&
+            (error as { code?: string }).code === ProblemErrorCode.MULTIPLE_ROOTS_REQUIRED,
+        );
+        return true;
+      });
+    } finally {
+      for (const r of restore) {
+        r();
+      }
+    }
+  });
+
   test("getProblems accepts absolute paths contained by the workspace", async () => {
     const restore = [
       mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),

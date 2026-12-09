@@ -206,4 +206,57 @@ suite("root config projection sync", () => {
     );
     assert.strictEqual(gitignoreExists, true, ".gitignore should persist while gitignoreTodos is enabled");
   });
+
+  test("concurrent projection syncs apply in invocation order", async () => {
+    const root = { id: "root" };
+    const events: string[] = [];
+    let currentValue = "old";
+    let releaseFirst!: () => void;
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const config = {
+      writeConfigFile: async () => {
+        const value = currentValue;
+        events.push(`write:start:${value}`);
+        if (value === "old") {
+          markFirstStarted();
+          await firstGate;
+        }
+        events.push(`write:end:${value}`);
+      },
+    };
+    const registry = {
+      getRoots: () => [root],
+      getContexts: () => [
+        {
+          config: {
+            applyGitignore: async () => {
+              events.push(`gitignore:${currentValue}`);
+            },
+          },
+        },
+      ],
+    };
+
+    const first = syncAllRootConfigProjections(registry as never, config as never);
+    await firstStarted;
+    currentValue = "new";
+    const second = syncAllRootConfigProjections(registry as never, config as never);
+    releaseFirst();
+    await Promise.all([first, second]);
+
+    assert.deepStrictEqual(events, [
+      "write:start:old",
+      "write:end:old",
+      "gitignore:new",
+      "write:start:new",
+      "write:end:new",
+      "gitignore:new",
+    ]);
+  });
 });

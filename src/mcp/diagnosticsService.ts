@@ -333,7 +333,7 @@ export class DiagnosticsService {
     }
 
     // Infer the selected folder from an absolute path when no folder is named.
-    if (!workspaceFolder && pathHint) {
+    if (!workspaceFolder && pathHint && path.isAbsolute(pathHint)) {
       const inferred = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(pathHint));
       if (inferred) {
         const match = folders.find((f) => f.uri.toString() === inferred.uri.toString());

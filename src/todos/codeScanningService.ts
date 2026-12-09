@@ -554,7 +554,16 @@ export async function fetchCodeQL(
     return pages.flat().map((alert) => {
       const url = new URL(`https://github.com/${scope}/security/code-scanning/${alert.number}`);
       if (branch) url.searchParams.set("ref", `refs/heads/${branch}`);
-      const unresolved = alert.state === "open" ? false : undefined;
+      let resolved: boolean | undefined;
+      if (
+        alert.state === "closed" ||
+        alert.state === "dismissed" ||
+        alert.state === "fixed"
+      ) {
+        resolved = true;
+      } else if (alert.state === "open") {
+        resolved = false;
+      }
       return {
         id: String(alert.number),
         rule: alert.rule.id,
@@ -563,22 +572,19 @@ export async function fetchCodeQL(
         path: alert.most_recent_instance.location.path,
         line: alert.most_recent_instance.location.start_line,
         url: url.toString(),
-        /** A finding is resolved when the scanner reports it as closed or fixed. */
-        resolved: alert.state === "closed" || alert.state === "fixed"
-          ? true
-          : unresolved,
+        /** Every non-open CodeQL state means the alert is no longer active. */
+        resolved,
       };
     });
   };
 
-  const [openFindings, closedFindings] = await Promise.all([
-    fetchAlerts("open"),
-    fetchAlerts("closed"),
-  ]);
+  const findingsByState = await Promise.all(
+    ["open", "closed", "dismissed", "fixed"].map((state) => fetchAlerts(state)),
+  );
 
-  // Merge and deduplicate by alert number; closed/fixed alerts override open ones.
+  // Merge and deduplicate by alert number across every supported state.
   const findingsById = new Map<string, ScanningFinding>();
-  for (const finding of [...openFindings, ...closedFindings]) {
+  for (const finding of findingsByState.flat()) {
     findingsById.set(finding.id, finding);
   }
 

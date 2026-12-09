@@ -142,6 +142,14 @@ function configuredRoot(workspaceRoot) {
   }
 }
 
+/** Resolve the primary todo roots without their scanner subdirectories. */
+export function todoRootLocations(workspaceRoot, rootMode = "workspace") {
+  if (rootMode === "manual") return [workspaceRoot];
+  const custom = configuredRoot(workspaceRoot);
+  const roots = [...new Set([...(custom ? [custom] : []), ...TODO_DIRS])];
+  return roots.map(dir => resolve(workspaceRoot, dir));
+}
+
 /** Resolve the state-folder names from a `.agendo-config.json` projection, falling back to defaults. */
 function folderNames(config) {
   const name = (value, fallback) => (typeof value === 'string' && /^[\w.-]+$/.test(value) ? value : fallback);
@@ -172,10 +180,7 @@ export function todoLocations(workspaceRoot, rootMode = "workspace") {
       dirs: ['', ...Object.values(folders)].map(sub => join(sourceBase, sub)),
     }));
   }
-  const custom = configuredRoot(workspaceRoot);
-  const roots = [...new Set([...(custom ? [custom] : []), ...TODO_DIRS])];
-  return roots.flatMap(dir => {
-    const base = resolve(workspaceRoot, dir);
+  return todoRootLocations(workspaceRoot, rootMode).flatMap(base => {
     const config = readJson(join(base, '.agendo-config.json')) ?? {};
     const folders = folderNames(config);
     return [base, join(base, 'code-scanning', 'codeql'), join(base, 'code-scanning', 'sonarqube')]

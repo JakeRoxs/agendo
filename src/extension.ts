@@ -95,7 +95,20 @@ function computeDiscoveryDirectories(
  * through each root's registry-bound config context so no root is left with a
  * stale `.gitignore` when settings change or roots are added/removed.
  */
-export async function syncAllRootConfigProjections(
+let rootConfigProjectionQueue: Promise<void> = Promise.resolve();
+
+export function syncAllRootConfigProjections(
+  registry: TodoRootRegistry,
+  config: ConfigService,
+): Promise<void> {
+  const sync = rootConfigProjectionQueue.then(() =>
+    applyAllRootConfigProjections(registry, config),
+  );
+  rootConfigProjectionQueue = sync.catch(() => {});
+  return sync;
+}
+
+async function applyAllRootConfigProjections(
   registry: TodoRootRegistry,
   config: ConfigService,
 ): Promise<void> {

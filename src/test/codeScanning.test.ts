@@ -1342,6 +1342,40 @@ suite("native code scanning", () => {
     );
   });
 
+  test("CodeQL adapter fetches and resolves every inactive alert state", async () => {
+    const requestedStates: string[] = [];
+    const states = ["open", "closed", "dismissed", "fixed"] as const;
+    const scan = await fetchCodeQL(root.fsPath, async (args) => {
+      if (args[0] === "repo") {
+        return { stdout: "owner/repo\n" };
+      }
+      const request = new URL(`https://api.github.com/${args[1]}`);
+      const state = request.searchParams.get("state") ?? "";
+      requestedStates.push(state);
+      return {
+        stdout: JSON.stringify([
+          [
+            {
+              number: states.indexOf(state as (typeof states)[number]) + 1,
+              state,
+              rule: { id: "js/rule" },
+              most_recent_instance: {
+                location: { path: "src/example.ts" },
+                message: { text: `Issue is ${state}` },
+              },
+            },
+          ],
+        ]),
+      };
+    });
+
+    assert.deepStrictEqual(requestedStates.sort(), [...states].sort());
+    assert.deepStrictEqual(
+      scan.findings.map(({ resolved }) => resolved),
+      [false, true, true, true],
+    );
+  });
+
   test("CodeQL branch discovery returns the repository default branch", async () => {
     const calls: string[][] = [];
     const branches = await fetchCodeQLBranches(root.fsPath, async (args) => {
