@@ -314,14 +314,12 @@ export class SettingsService {
       throw new Error(`Invalid component: ${component}`);
     }
     const skill = component === "skill";
-    const command =
-      action === "install-bundled"
-        ? skill
-          ? Command.EnableSkill
-          : Command.InstallCanvas
-        : skill
-          ? Command.UpdateSkill
-          : Command.UpdateCanvas;
+    let command: Command;
+    if (action === "install-bundled") {
+      command = skill ? Command.EnableSkill : Command.InstallCanvas;
+    } else {
+      command = skill ? Command.UpdateSkill : Command.UpdateCanvas;
+    }
     await this.executeCommand(command);
     return { success: true };
   }

@@ -321,8 +321,6 @@ export async function activate(context: vscode.ExtensionContext) {
           : undefined;
       }
     }),
-  );
-  context.subscriptions.push(
     treeView.onDidCollapseElement(async (event) => {
       const node = event.element;
       if (node) {
