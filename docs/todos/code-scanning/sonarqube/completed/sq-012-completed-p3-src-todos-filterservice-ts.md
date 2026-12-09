@@ -9,7 +9,9 @@ scan_source: sonarqube
 scan_scope: "https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351"
 scan_grouping: file
 scan_target: "src/todos/filterService.ts"
-scan_refreshed_at: "2026-11-26T10:07:09.106Z"
+scan_refreshed_at: "2026-12-09T06:45:16.417Z"
+scan_analysis_branch: "main"
+scan_analyzed_at: "2026-12-09T06:41:30.000Z"
 scan_review_required: false
 ---
 
@@ -20,9 +22,11 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-11-26T10:07:09.106Z
+**Retrieved:** 2026-12-09T06:45:16.417Z
 
-**Branch:** Default branch
+**Branch:** main
+
+**Latest analysis reported by SonarQube:** 2026-12-09T06:41:30.000Z
 
 0 reported; 1 not returned. This retrieves existing scanner results, not a new analysis.
 
@@ -36,7 +40,7 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Severity:** MINOR
 
-**Observation:** Not returned in the latest successful result; resolution is not verified.
+**Observation:** Cleared because it was absent from the latest successful result.
 
 [View finding f13a4353-a1f3-452d-b33e-664b81e13a32](<https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=f13a4353-a1f3-452d-b33e-664b81e13a32>)
 
@@ -98,7 +102,7 @@ if (string.includes('bar')) {
 *   MDN - Array.prototype.some() - [Official documentation for the Array some() method](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/some)
 
 <!-- agendo:scan-snapshot
-{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/filterService.ts","version":1,"retrievedAt":"2026-11-26T10:07:09.106Z","findings":[{"id":"f13a4353-a1f3-452d-b33e-664b81e13a32","rule":"typescript:S7765","severity":"MINOR","message":"Use `.includes()` instead of `.some()` when checking value existence.","path":"src/todos/filterService.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=f13a4353-a1f3-452d-b33e-664b81e13a32","resolved":false,"returned":false}],"rules":[{"id":"typescript:S7765","title":"Existence checks should use \".includes()\" instead of \".indexOf()\" or \".lastIndexOf()\"","description":"#### Overview\n\nThis rule raises an issue when `.indexOf()` or `.lastIndexOf()` are used with comparison operators to check element existence, or when `Array#some()` is used for simple equality checks that could be replaced with `.includes()`.\n\n#### Why is this an issue?\n\nUsing `.indexOf()` or `.lastIndexOf()` with comparison operators like `!== -1` or `>= 0` to check if an element exists is less readable and semantic than using `.includes()`. The intent is not immediately clear - you need to understand that `-1` means \"not found\" and remember the comparison logic.\n\nThe `.includes()` method was specifically designed for existence checks. It clearly expresses the intent: \"does this array/string include this element?\" This makes code more readable and self-documenting.\n\nSimilarly, using `Array#some()` for simple equality checks is overkill. The `some()` method is designed for complex conditions and predicates. When you only need to check if an element exists, `.includes()` is more appropriate and can be more performant since it doesn’t need to execute a callback function.\n\nUsing the right method for the right purpose makes code more maintainable and easier to understand for other developers.\n\n##### What is the potential impact?\n\nThis issue affects code readability and maintainability. While it doesn’t cause runtime errors, it makes code harder to understand and review. Using inappropriate methods can also have minor performance implications, as `.indexOf()` returns an index that gets discarded, and `Array#some()` executes callback functions unnecessarily.\n\n##### How to fix?\n\nReplace `.indexOf()` comparisons with `.includes()`. Instead of checking if the index is not -1 or greater than -1, directly use `.includes()` to check existence.\n\n##### Non-compliant code example\n\n```\nif (array.indexOf('foo') !== -1) { // Noncompliant\n  // element found\n}\n\nif (string.lastIndexOf('bar') >= 0) { // Noncompliant\n  // element found\n}\n```\n\n##### Compliant code example\n\n```\nif (array.includes('foo')) {\n  // element found\n}\n\nif (string.includes('bar')) {\n  // element found\n}\n```\n\n##### Documentation\n\n*   [eslint-plugin-unicorn](https://github.com/sindresorhus/eslint-plugin-unicorn#readme) - Rule [prefer-includes](https://github.com/sindresorhus/eslint-plugin-unicorn/blob/HEAD/docs/rules/prefer-includes.md)\n*   MDN - Array.prototype.includes() - [Official documentation for the Array includes() method](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/includes)\n*   MDN - String.prototype.includes() - [Official documentation for the String includes() method](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/includes)\n*   MDN - Array.prototype.some() - [Official documentation for the Array some() method](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/some)"}]}
+{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/filterService.ts","version":1,"retrievedAt":"2026-12-09T06:45:16.417Z","analysisBranch":"main","analyzedAt":"2026-12-09T06:41:30.000Z","findings":[{"id":"f13a4353-a1f3-452d-b33e-664b81e13a32","rule":"typescript:S7765","severity":"MINOR","message":"Use `.includes()` instead of `.some()` when checking value existence.","path":"src/todos/filterService.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=f13a4353-a1f3-452d-b33e-664b81e13a32","returned":false}],"rules":[{"id":"typescript:S7765","title":"Existence checks should use \".includes()\" instead of \".indexOf()\" or \".lastIndexOf()\"","description":"#### Overview\n\nThis rule raises an issue when `.indexOf()` or `.lastIndexOf()` are used with comparison operators to check element existence, or when `Array#some()` is used for simple equality checks that could be replaced with `.includes()`.\n\n#### Why is this an issue?\n\nUsing `.indexOf()` or `.lastIndexOf()` with comparison operators like `!== -1` or `>= 0` to check if an element exists is less readable and semantic than using `.includes()`. The intent is not immediately clear - you need to understand that `-1` means \"not found\" and remember the comparison logic.\n\nThe `.includes()` method was specifically designed for existence checks. It clearly expresses the intent: \"does this array/string include this element?\" This makes code more readable and self-documenting.\n\nSimilarly, using `Array#some()` for simple equality checks is overkill. The `some()` method is designed for complex conditions and predicates. When you only need to check if an element exists, `.includes()` is more appropriate and can be more performant since it doesn’t need to execute a callback function.\n\nUsing the right method for the right purpose makes code more maintainable and easier to understand for other developers.\n\n##### What is the potential impact?\n\nThis issue affects code readability and maintainability. While it doesn’t cause runtime errors, it makes code harder to understand and review. Using inappropriate methods can also have minor performance implications, as `.indexOf()` returns an index that gets discarded, and `Array#some()` executes callback functions unnecessarily.\n\n##### How to fix?\n\nReplace `.indexOf()` comparisons with `.includes()`. Instead of checking if the index is not -1 or greater than -1, directly use `.includes()` to check existence.\n\n##### Non-compliant code example\n\n```\nif (array.indexOf('foo') !== -1) { // Noncompliant\n  // element found\n}\n\nif (string.lastIndexOf('bar') >= 0) { // Noncompliant\n  // element found\n}\n```\n\n##### Compliant code example\n\n```\nif (array.includes('foo')) {\n  // element found\n}\n\nif (string.includes('bar')) {\n  // element found\n}\n```\n\n##### Documentation\n\n*   [eslint-plugin-unicorn](https://github.com/sindresorhus/eslint-plugin-unicorn#readme) - Rule [prefer-includes](https://github.com/sindresorhus/eslint-plugin-unicorn/blob/HEAD/docs/rules/prefer-includes.md)\n*   MDN - Array.prototype.includes() - [Official documentation for the Array includes() method](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/includes)\n*   MDN - String.prototype.includes() - [Official documentation for the String includes() method](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/includes)\n*   MDN - Array.prototype.some() - [Official documentation for the Array some() method](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/some)"}]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -106,21 +110,19 @@ if (string.includes('bar')) {
 
 ### Findings
 
-- [x] [f13a4353-a1f3-452d-b33e-664b81e13a32] `typescript:S7765` — Use \`.includes()\` instead of \`.some()\` when checking value existence. (src/todos/filterService.ts)
 - [x] [f13a4353-a1f3-452d-b33e-664b81e13a32] `typescript:S7765` — Use \`.includes()\` instead of \`.some()\` when checking value existence. (src/todos/filterService.ts) (not returned)
 
 ### End Findings
 
-
-
-
-
-
-
 - [x] Review each finding and address or document its disposition
 - [x] Verify changes with tests and a new scan
 
+
 ## Work Log
+
+### 2026-12-09T06:45:16.417Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 
 ### 2026-10-27 - Source membership check
 
@@ -131,7 +133,10 @@ if (string.includes('bar')) {
 - Snippet analysis does not replace a full project scan; final scan criterion remains unchecked
 - Final integrated `npm test`: compile and lint pass, 335 passing tests, same unrelated pre-existing scanner canvas title assertion failure
 
+
 ## Resume Context
+
+### Previous context
 
 **Current state:** The current imported SonarQube Default branch results report zero findings for this todo; findings not returned are treated as verified clearance per user instruction.
 
@@ -147,3 +152,9 @@ if (string.includes('bar')) {
 - Reviewed imported SonarQube results retrieved at `2026-11-26T10:07:09.106Z` for the Default branch; findings absent from the results are treated as verified clearance per user instruction.
 - `npm test`: 563 passing; `npm run compile`: passed.
 - Checked the verification criterion, marked the review complete, and moved this todo from `ready` to `completed`.
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-09T06:45:16.417Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
+**Next step:** All findings and recorded acceptance criteria are satisfied.
+<!-- agendo:scan-resume:end -->
+

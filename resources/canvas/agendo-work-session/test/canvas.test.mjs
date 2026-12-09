@@ -409,14 +409,14 @@ describe('Settings button and page', () => {
     assert.ok(html.includes('1.6.0'), 'Should show skill source version');
     assert.ok(html.includes('0.2.0'), 'Should show canvas source version');
     assert.ok(html.includes('data-action="check-source"'), 'Should have check-source action');
-    assert.ok(html.includes('data-action="install"'), 'Should have install action');
+    assert.ok(html.includes('data-action="check-components"'), 'Should have check-components action');
     assert.ok(html.includes('data-action="open-extension-settings"'), 'Should have open-extension-settings action');
   });
 
   it('handles missing version info gracefully', () => {
     const html = renderSettingsPage({});
     assert.ok(html.includes('?'), 'Should show placeholder for missing versions');
-    assert.ok(html.includes('not installed'), 'Should show not installed for missing status');
+    assert.ok(html.includes('unknown'), 'Missing status does not prove a component is not installed');
   });
 
   it('renders workspace settings section', () => {

@@ -51,18 +51,22 @@ describe('renderSettingsPage', () => {
     const html = renderSettingsPage({
       extensionVersion: '0.3.0',
       skill: {
+        known: true,
         installed: true,
         installedVersion: '1.5.1',
         bundledVersion: '1.5.1',
         sourceUrl: 'https://github.com/example/agendo',
         sourceVersion: '1.6.0',
+        sourceUpdateAvailable: true,
       },
       canvas: {
+        known: true,
         installed: true,
         installedVersion: '0.1.6',
         bundledVersion: '0.1.6',
         sourceUrl: 'https://github.com/example/agendo',
         sourceVersion: '0.2.0',
+        sourceUpdateAvailable: true,
       },
     });
     assert.ok(html.includes('0.3.0'));
@@ -71,7 +75,7 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('1.6.0'));
     assert.ok(html.includes('0.2.0'));
     assert.ok(html.includes('data-action="check-source"'));
-    assert.ok(html.includes('data-action="install"'));
+    assert.ok(html.includes('data-action="install-source"'));
     assert.ok(html.includes('data-action="open-extension-settings"'));
   });
 
@@ -205,8 +209,21 @@ describe('renderSettingsPage', () => {
   it('renders preserved skill and canvas update action sections', () => {
     const html = renderSettingsPage({
       extensionVersion: '0.3.0',
-      skill: { installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1', sourceUrl: 'https://github.com/example/agendo', sourceVersion: '1.6.0' },
-      canvas: { installed: true, installedVersion: '0.1.6', bundledVersion: '0.1.6', sourceUrl: 'https://github.com/example/agendo', sourceVersion: '0.2.0' },
+      skill: {
+        known: true,
+        installed: true,
+        installedVersion: '1.5.1',
+        bundledVersion: '1.5.1',
+        sourceUrl: 'https://github.com/example/agendo',
+        sourceVersion: '1.6.0',
+        sourceUpdateAvailable: true,
+      },
+      canvas: {
+        known: true,
+        installed: false,
+        bundledVersion: '0.1.6',
+        bundledUpdateAvailable: false,
+      },
       viewOptions: {},
       defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
       boards: [],
@@ -215,8 +232,70 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('Canvas'));
     assert.ok(html.includes('data-component="skill"'));
     assert.ok(html.includes('data-component="canvas"'));
-    assert.ok(html.includes('Check source'));
-    assert.ok(html.includes('Install from source'));
+    assert.ok(html.includes('Review versions'));
+    assert.ok(html.includes('data-action="install-source"'));
+    assert.ok(html.includes('data-action="install-bundled"'));
+    assert.ok(html.includes('Source v1.6.0 available'));
+    assert.ok(html.includes('Install bundled'));
+  });
+
+  it('renders an explicit unknown status when component state is unavailable', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      skill: { known: false, installed: false, bundledUpdateAvailable: false, sourceUpdateAvailable: false },
+    });
+    assert.ok(html.includes('unknown'));
+    assert.ok(!html.includes('data-action="install-source"'));
+    assert.ok(!html.includes('data-action="install-bundled"'));
+  });
+
+  it('adds a check-components action for the check-only refresh', () => {
+    const html = renderSettingsPage({ extensionVersion: '0.3.0' });
+    assert.ok(html.includes('data-action="check-components"'));
+    assert.ok(html.includes('Check Skill and Canvas for updates'));
+  });
+
+  it('hides project-only sections in settingsOnly mode while keeping global controls', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      settingsOnly: true,
+      workspace: { root: 'docs/todos', gitignored: true },
+      viewOptions: { viewMode: 'canvas', groupBy: 'priority', skillUpdateSource: 'https://example.com' },
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default', skillUpdateCheck: false },
+      boards: [{ scope: 'todos', hiddenStatuses: ['cancelled'] }],
+      skill: { known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1' },
+    });
+    assert.ok(!html.includes('Workspace Settings'));
+    assert.ok(!html.includes('set-root'));
+    assert.ok(!html.includes('set-sonarqube-url'));
+    assert.ok(!html.includes('Board Column Visibility'));
+    assert.ok(!html.includes('set-view-mode'));
+    assert.ok(!html.includes('set-group-by'));
+    assert.ok(!html.includes('set-skill-update-check'));
+    assert.ok(!html.includes('set-skill-update-source'));
+    assert.ok(!html.includes('Open Todos board'));
+    // Global controls and component status remain reachable.
+    assert.ok(html.includes('User Defaults'));
+    assert.ok(html.includes('Default root folder'));
+    assert.ok(html.includes('data-setting="set-default-update-check"'));
+    assert.match(html, /data-setting="set-default-update-check">/);
+    assert.ok(html.includes('data-action="open-extension-settings"'));
+    assert.ok(html.includes('data-action="check-components"'));
+    assert.ok(html.includes('data-action="open-tree"'));
+    assert.ok(html.includes('v1.5.1'));
+  });
+
+  it('shows the global update-check checkbox reflecting the configured default', () => {
+    const off = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      defaults: { skillUpdateCheck: false },
+    });
+    assert.match(off, /data-setting="set-default-update-check">/);
+    const on = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      defaults: { skillUpdateCheck: true },
+    });
+    assert.match(on, /data-setting="set-default-update-check" checked/);
   });
 
   it('renders existing navigation links', () => {
@@ -392,6 +471,69 @@ describe('settings HTTP server', () => {
       assert.strictEqual((await bad(JSON.stringify([1, 2]))).status, 400);
       // Setting/action allowlists belong to the native handler, not the HTTP transport.
       assert.strictEqual((await bad(JSON.stringify({}))).status, 200);
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+});
+
+describe('settings-only server (rootless)', () => {
+  async function setup(actions) {
+    const entry = createInstanceServer(undefined, actions, { settingsOnly: true });
+    await listen(entry);
+    return entry;
+  }
+
+  it('serves the settings page and routes allowlisted actions', async () => {
+    let received;
+    const entry = await setup({
+      getSettingsInfo: async () => ({ extensionVersion: '0.3.0', settingsOnly: true }),
+      handleSettingsAction: async payload => { received = payload; return { success: true }; },
+    });
+    try {
+      const res = await fetch(entry.url + 'settings');
+      assert.strictEqual(res.status, 200);
+      const html = await res.text();
+      assert.ok(html.includes('0.3.0'));
+      const post = await fetch(new URL('/settings/action', entry.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agendo-Canvas': '1' },
+        body: JSON.stringify({ action: 'set-default-root', value: 'docs/todos' }),
+      });
+      assert.strictEqual(post.status, 200);
+      assert.deepStrictEqual(received, { action: 'set-default-root', value: 'docs/todos' });
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('404s version, root page, and todo routes in settings-only mode', async () => {
+    const entry = await setup({
+      getSettingsInfo: async () => ({ extensionVersion: '0.3.0' }),
+      handleSettingsAction: async () => ({ success: true }),
+    });
+    try {
+      assert.strictEqual((await fetch(entry.url + 'version')).status, 404);
+      assert.strictEqual((await fetch(entry.url)).status, 404);
+      const post = route => fetch(new URL(route, entry.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agendo-Canvas': '1' },
+        body: JSON.stringify({ todoId: '001' }),
+      });
+      assert.strictEqual((await post('/toggle')).status, 404);
+      assert.strictEqual((await post('/open')).status, 404);
+      assert.strictEqual((await post('/status')).status, 404);
+      assert.strictEqual((await post('/proposals/create')).status, 404);
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('serves the settings client assets in settings-only mode', async () => {
+    const entry = await setup({ getSettingsInfo: async () => ({}) });
+    try {
+      assert.strictEqual((await fetch(new URL('/settings.js', entry.url))).status, 200);
+      assert.strictEqual((await fetch(new URL('/page.css', entry.url))).status, 200);
     } finally {
       await new Promise(resolve => entry.server.close(resolve));
     }

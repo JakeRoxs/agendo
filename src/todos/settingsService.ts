@@ -3,13 +3,13 @@ import { Command } from "../commands";
 import { Settings } from "../configuration";
 import type { BoardViewProvider } from "./boardViewProvider";
 import { validateSonarUrl } from "./codeScanningService";
+import { compareVersions, isValidComponentVersion } from "./componentVersions";
 import {
   type ConfigService,
   DEFAULT_TODOS_CONFIG,
   isViewMode,
   type ViewMode,
 } from "./configService";
-import type { SkillStatusTreeProvider } from "./skillStatusTreeProvider";
 import { TODO_STATUSES, type TodoStatus } from "./todoModel";
 import type { TodoRepository } from "./todoRepository";
 
@@ -38,6 +38,70 @@ function isValidSourceUrl(value: string): boolean {
   }
 }
 
+/** Normalized component status for the settings canvas; versions are
+ * validity-gated so malformed metadata reads as unknown, never as an update. */
+export interface ComponentSettingsStatus {
+  known: boolean;
+  installed: boolean;
+  installedVersion?: string;
+  bundledVersion?: string;
+  sourceUrl?: string;
+  sourceVersion?: string;
+  sourceError?: string;
+  bundledUpdateAvailable: boolean;
+  sourceUpdateAvailable: boolean;
+}
+
+/** Derive the canvas-facing component status from a manager snapshot. */
+function normalizeComponentStatus(status: unknown): ComponentSettingsStatus {
+  if (!status || typeof status !== "object") {
+    return {
+      known: false,
+      installed: false,
+      bundledUpdateAvailable: false,
+      sourceUpdateAvailable: false,
+    };
+  }
+  const raw = status as {
+    installed?: unknown;
+    installedVersion?: unknown;
+    bundledVersion?: unknown;
+    sourceUrl?: unknown;
+    sourceVersion?: unknown;
+    sourceError?: unknown;
+  };
+  const installed = raw.installed === true;
+  const installedVersion = isValidComponentVersion(raw.installedVersion)
+    ? raw.installedVersion
+    : undefined;
+  const bundledVersion = isValidComponentVersion(raw.bundledVersion)
+    ? raw.bundledVersion
+    : undefined;
+  const sourceVersion = isValidComponentVersion(raw.sourceVersion) ? raw.sourceVersion : undefined;
+  const bundledUpdateAvailable =
+    installed &&
+    installedVersion !== undefined &&
+    bundledVersion !== undefined &&
+    compareVersions(bundledVersion, installedVersion) > 0;
+  const sourceUpdateAvailable =
+    installed &&
+    installedVersion !== undefined &&
+    sourceVersion !== undefined &&
+    compareVersions(sourceVersion, installedVersion) > 0;
+  const result: ComponentSettingsStatus = {
+    known: true,
+    installed,
+    bundledUpdateAvailable,
+    sourceUpdateAvailable,
+  };
+  if (installedVersion !== undefined) result.installedVersion = installedVersion;
+  if (bundledVersion !== undefined) result.bundledVersion = bundledVersion;
+  if (typeof raw.sourceUrl === "string") result.sourceUrl = raw.sourceUrl;
+  if (sourceVersion !== undefined) result.sourceVersion = sourceVersion;
+  if (typeof raw.sourceError === "string") result.sourceError = raw.sourceError;
+  return result;
+}
+
 /**
  * Validated settings actions for the consolidated settings canvas.
  *
@@ -51,7 +115,11 @@ function isValidSourceUrl(value: string): boolean {
  */
 export class SettingsService {
   private readonly get: <T>(key: Settings) => T;
-  private readonly set: (key: Settings, value: unknown, folder?: vscode.WorkspaceFolder) => PromiseLike<void>;
+  private readonly set: (
+    key: Settings,
+    value: unknown,
+    folder?: vscode.WorkspaceFolder,
+  ) => PromiseLike<void>;
   private readonly setDefault: (key: Settings, value: unknown) => PromiseLike<void>;
   private readonly executeCommand: (command: string, ...args: unknown[]) => Promise<unknown>;
   private readonly config: ConfigService;
@@ -60,7 +128,6 @@ export class SettingsService {
   private readonly repository: TodoRepository;
   private readonly treeProvider: RefreshableTreeProvider;
   private readonly scanningTreeProvider: RefreshableTreeProvider;
-  private readonly skillStatusTreeProvider: SkillStatusTreeProvider;
   private readonly extensionVersion: string;
   private readonly getSkillStatus: () => Promise<unknown>;
   private readonly getCanvasStatus: () => Promise<unknown>;
@@ -76,7 +143,6 @@ export class SettingsService {
     repository: TodoRepository;
     treeProvider: RefreshableTreeProvider;
     scanningTreeProvider: RefreshableTreeProvider;
-    skillStatusTreeProvider: SkillStatusTreeProvider;
     extensionVersion: string;
     getSkillStatus: () => Promise<unknown>;
     getCanvasStatus: () => Promise<unknown>;
@@ -91,7 +157,6 @@ export class SettingsService {
     this.repository = context.repository;
     this.treeProvider = context.treeProvider;
     this.scanningTreeProvider = context.scanningTreeProvider;
-    this.skillStatusTreeProvider = context.skillStatusTreeProvider;
     this.extensionVersion = context.extensionVersion;
     this.getSkillStatus = context.getSkillStatus;
     this.getCanvasStatus = context.getCanvasStatus;
@@ -103,8 +168,8 @@ export class SettingsService {
     const canvasStatus = await this.getCanvasStatus();
     return {
       extensionVersion: this.extensionVersion,
-      skill: skillStatus,
-      canvas: canvasStatus,
+      skill: normalizeComponentStatus(skillStatus),
+      canvas: normalizeComponentStatus(canvasStatus),
       workspace: {
         root: this.config.root,
         gitignored: this.config.gitignored,
@@ -129,6 +194,7 @@ export class SettingsService {
         root: this.globalValue(Settings.Root) ?? DEFAULT_TODOS_CONFIG.root,
         priority: this.globalValue<"p1" | "p2" | "p3">(Settings.DefaultPriority) ?? "p3",
         viewMode: this.globalValue<ViewMode>(Settings.ViewMode) ?? "default",
+        skillUpdateCheck: this.globalValue<boolean>(Settings.SkillUpdateCheck) ?? true,
       },
       boards: [
         {
@@ -154,7 +220,11 @@ export class SettingsService {
       case "open-tree":
       case "check-source":
       case "install":
+      case "check-components":
         return this.handleCommandAction(action, component, scope);
+      case "install-bundled":
+      case "install-source":
+        return this.handleExplicitComponentAction(action, component);
       case "set-group-by":
         return this.handleGroupByAction(payload);
       case "toggle-criteria-changes":
@@ -178,6 +248,7 @@ export class SettingsService {
       case "set-default-root":
       case "set-default-priority":
       case "set-default-preview":
+      case "set-default-update-check":
         return this.handleDefaultSetting(action, payload);
       case "set-skill-update-check":
         return this.handleSkillUpdateCheckAction(payload);
@@ -223,9 +294,34 @@ export class SettingsService {
         );
         return { success: true };
       }
+      case "check-components":
+        // Check-only refresh: reports available versions and installs nothing.
+        await this.executeCommand(Command.RefreshComponents);
+        return { success: true };
       default:
         throw new Error(`Unknown settings action: ${action}`);
     }
+  }
+
+  /** Explicit bundled/source install for one component; no quick pick. */
+  private async handleExplicitComponentAction(
+    action: string,
+    component: string | undefined,
+  ): Promise<SettingsActionResult> {
+    if (component !== "skill" && component !== "canvas") {
+      throw new Error(`Invalid component: ${component}`);
+    }
+    const skill = component === "skill";
+    const command =
+      action === "install-bundled"
+        ? skill
+          ? Command.EnableSkill
+          : Command.InstallCanvas
+        : skill
+          ? Command.UpdateSkill
+          : Command.UpdateCanvas;
+    await this.executeCommand(command);
+    return { success: true };
   }
 
   private async handleGroupByAction(payload: unknown): Promise<SettingsActionResult> {
@@ -263,7 +359,6 @@ export class SettingsService {
       throw new Error(`Invalid view mode: ${mode}`);
     }
     await this.set(Settings.ViewMode, mode);
-    this.skillStatusTreeProvider.refresh();
     return { success: true };
   }
 
@@ -357,6 +452,11 @@ export class SettingsService {
         throw new Error(`Invalid default priority: ${value}`);
       }
       await this.setDefault(Settings.DefaultPriority, value);
+      return { success: true };
+    }
+    if (action === "set-default-update-check") {
+      const enabled = this.requireBoolean(payload, "value");
+      await this.setDefault(Settings.SkillUpdateCheck, enabled);
       return { success: true };
     }
     const mode = this.requireString(payload, "value");
@@ -505,8 +605,8 @@ export class SettingsService {
 
 export interface SettingsInfo {
   extensionVersion: string;
-  skill: unknown;
-  canvas: unknown;
+  skill: ComponentSettingsStatus;
+  canvas: ComponentSettingsStatus;
   workspace: {
     root: string;
     gitignored: boolean;
@@ -531,6 +631,7 @@ export interface SettingsInfo {
     root: string;
     priority: string;
     viewMode: string;
+    skillUpdateCheck: boolean;
   };
   boards: Array<{
     scope: "todos" | "code-scanning";

@@ -182,19 +182,25 @@ function send(res, status, type, body, extraHeaders = {}) {
  * todo file on every request, so reopening an instance always shows live state.
  */
 export function createInstanceServer(workspaceRoot, actions = {}, options = {}) {
+  const settingsOnly = options.settingsOnly === true;
   const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], historyReturnTargets: [], pos: -1, url: '', server: null, filters: {}, workspaceRoot, rootMode: options.rootMode ?? "workspace" };
   const hasBoard = typeof actions.getBoardSnapshot === 'function' && typeof actions.handleBoardMessage === 'function';
   entry.hasBoard = hasBoard;
   const hasDigest = typeof actions.getDigest === 'function';
   entry.hasDigest = hasDigest;
-  entry.proposals = createProposalStore(workspaceRoot);
-  entry.approval = createApprovalController({
-    proposals: entry.proposals, workspaceRoot, getView: () => entry.view,
-    assertWritable: actions.assertWritable
-  });
-  entry.resetApproval = () => entry.approval.setPolicy({ mode: 'manual' });
-  entry.disposeProposals = () => entry.approval.dispose();
-  const proposalVersion = () => JSON.stringify({
+  // Rootless settings-only mode skips the proposal store and approval
+  // controller entirely: there is no todo root to read or write, so no
+  // project projection is ever created.
+  if (!settingsOnly) {
+    entry.proposals = createProposalStore(workspaceRoot);
+    entry.approval = createApprovalController({
+      proposals: entry.proposals, workspaceRoot, getView: () => entry.view,
+      assertWritable: actions.assertWritable
+    });
+    entry.resetApproval = () => entry.approval.setPolicy({ mode: 'manual' });
+    entry.disposeProposals = () => entry.approval.dispose();
+  }
+  const proposalVersion = () => settingsOnly ? '' : JSON.stringify({
     policy: entry.approval.getPolicy(),
     proposals: entry.todoId ? entry.approval.list(entry.todoId).map(proposal =>
       [proposal.id, proposal.state, proposal.changes.map(change => change.state), proposal.approval]) : []
@@ -228,6 +234,13 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
 
     const path = (req.url || '/').split('?')[0];
     try {
+      // settings-only mode serves just the settings page, its action endpoint,
+      // and the static assets those need; every other route 404s so the
+      // rootless canvas never exposes todo, board, or proposal state.
+      if (settingsOnly && !['/settings', '/settings/action', '/settings.js', '/page.css'].includes(path)) {
+        send(res, 404, 'text/plain', 'Not found');
+        return;
+      }
       if (req.method === 'GET' && ASSETS[path]) {
         send(res, 200, ASSETS[path].type, readFileSync(join(assetsDir, ASSETS[path].file)));
       } else if (req.method === 'GET' && path === '/version') {
@@ -242,7 +255,9 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
       } else if (req.method === 'GET' && path === '/settings') {
         let info = {};
         try { info = await actions.getSettingsInfo?.() ?? {}; } catch { /* ignore */ }
-        send(res, 200, 'text/html; charset=utf-8', renderSettingsPage(info), { 'Content-Security-Policy': CSP });
+        send(res, 200, 'text/html; charset=utf-8', renderSettingsPage(
+          settingsOnly ? { ...info, settingsOnly: true } : info,
+        ), { 'Content-Security-Policy': CSP });
       } else if (req.method === 'POST' && path === '/settings/action') {
         if (req.headers['x-agendo-canvas'] !== '1') {
           send(res, 403, 'text/plain', 'Forbidden');
@@ -481,7 +496,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     }
   });
 
-  entry.server.once('close', entry.disposeProposals);
+  entry.server.once('close', () => entry.disposeProposals?.());
   return entry;
 }
 

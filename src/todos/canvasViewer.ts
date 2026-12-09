@@ -30,7 +30,7 @@ interface InstanceServer {
 
 interface CanvasServerModule {
   createInstanceServer(
-    workspaceRoot: string,
+    workspaceRoot: string | undefined,
     actions?: Partial<CanvasHostActions> & {
       edit?: (filePath: string) => Promise<void>;
       returnToBoard?: (scope: "todos" | "code-scanning") => Promise<void>;
@@ -40,7 +40,7 @@ interface CanvasServerModule {
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
     },
-    options?: { rootMode?: "workspace" | "manual" },
+    options?: { rootMode?: "workspace" | "manual"; settingsOnly?: boolean },
   ): InstanceServer;
   listen(entry: InstanceServer): Promise<void>;
   navigate(
@@ -49,6 +49,22 @@ interface CanvasServerModule {
     returnTo?: BoardReturnTarget | null,
   ): void;
 }
+
+/** Settings actions reachable without a todo root: global defaults, update
+ * checks/installs, and navigation. Everything project-scoped is filtered out. */
+const ROOTLESS_SETTINGS_ALLOWLIST = new Set([
+  "check-components",
+  "check-source",
+  "install-bundled",
+  "install-source",
+  "install",
+  "set-default-update-check",
+  "set-default-root",
+  "set-default-priority",
+  "set-default-preview",
+  "open-extension-settings",
+  "open-tree",
+]);
 
 // The extension compiles to CommonJS, where a plain import() becomes require() and cannot load .mjs.
 const importModule = new Function("specifier", "return import(specifier)") as (
@@ -65,6 +81,8 @@ export class CanvasViewer implements vscode.Disposable {
   private entry?: InstanceServer;
   private root?: string;
   private rootMode: "workspace" | "manual" = "workspace";
+  /** True while the open server is the rootless settings-only instance. */
+  private settingsOnly = false;
   private panel?: vscode.WebviewPanel;
   /** Root registry used to resolve root-scoped host actions for the opened root. */
   private registry?: TodoRootRegistry;
@@ -107,10 +125,14 @@ export class CanvasViewer implements vscode.Disposable {
   }
 
   async openSettings(
-    workspaceRoot: string,
+    workspaceRoot: string | undefined,
     returnView?: WorkspaceView,
     rootMode: "workspace" | "manual" = "workspace",
   ): Promise<void> {
+    if (workspaceRoot === undefined) {
+      await this.openRootlessSettings();
+      return;
+    }
     const actions = this.registry ? this.rootActions(workspaceRoot) : this.actions;
     const server = await this.ensureServer(workspaceRoot, rootMode, actions);
     if (returnView) {
@@ -120,6 +142,65 @@ export class CanvasViewer implements vscode.Disposable {
       vscode.Uri.parse(new URL("/settings", server.url).href),
     );
     this.show(external.toString());
+  }
+
+  /** Open the settings canvas without a todo root: a settings-only server
+   * that exposes just the settings page and allowlisted global actions. */
+  private async openRootlessSettings(): Promise<void> {
+    if (this.entry && this.settingsOnly) {
+      const external = await vscode.env.asExternalUri(
+        vscode.Uri.parse(new URL("/settings", this.entry.url).href),
+      );
+      this.show(external.toString());
+      return;
+    }
+    await this.stopServer();
+    this.module ??= await importModule(
+      pathToFileURL(
+        join(this.extensionUri.fsPath, "resources", "canvas", CANVAS_NAME, "server.mjs"),
+      ).href,
+    );
+    const entry = this.module.createInstanceServer(undefined, this.rootlessActions(), {
+      settingsOnly: true,
+    });
+    await this.module.listen(entry);
+    this.entry = entry;
+    this.root = undefined;
+    this.settingsOnly = true;
+    out`Work-session canvas server listening at ${entry.url}`;
+    const external = await vscode.env.asExternalUri(
+      vscode.Uri.parse(new URL("/settings", entry.url).href),
+    );
+    this.show(external.toString());
+  }
+
+  /** Wrap the base settings actions for the rootless canvas: flag the info
+   * with `settingsOnly` and allowlist the actions reachable without a root. */
+  private rootlessActions(): {
+    getSettingsInfo?: () => Promise<unknown>;
+    handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+  } {
+    return {
+      getSettingsInfo: async () => {
+        const info = (await this.actions.getSettingsInfo?.()) ?? {};
+        return { ...(info as Record<string, unknown>), settingsOnly: true };
+      },
+      handleSettingsAction: async (payload: unknown) => {
+        const action =
+          payload && typeof payload === "object" && !Array.isArray(payload)
+            ? (payload as { action?: unknown }).action
+            : undefined;
+        if (typeof action !== "string" || !ROOTLESS_SETTINGS_ALLOWLIST.has(action)) {
+          throw new Error(
+            `Settings action "${String(action)}" is not available without a todo root`,
+          );
+        }
+        if (!this.actions.handleSettingsAction) {
+          throw new Error("Settings actions are not available in this host");
+        }
+        return this.actions.handleSettingsAction(payload);
+      },
+    };
   }
 
   private async ensureServer(
@@ -133,7 +214,12 @@ export class CanvasViewer implements vscode.Disposable {
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
     },
   ): Promise<InstanceServer> {
-    if (this.entry && this.root === workspaceRoot && this.rootMode === rootMode) {
+    if (
+      this.entry &&
+      !this.settingsOnly &&
+      this.root === workspaceRoot &&
+      this.rootMode === rootMode
+    ) {
       return this.entry;
     }
     await this.stopServer();
@@ -330,6 +416,7 @@ window.addEventListener('message', event => {
   private async stopServer(): Promise<void> {
     const entry = this.entry;
     this.entry = undefined;
+    this.settingsOnly = false;
     if (entry) {
       entry.disposeProposals?.();
       await new Promise<void>((resolve) => entry.server.close(() => resolve()));

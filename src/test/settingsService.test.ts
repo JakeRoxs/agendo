@@ -4,7 +4,6 @@ import { Command } from "../commands";
 import type { BoardViewProvider } from "../todos/boardViewProvider";
 import type { ConfigService } from "../todos/configService";
 import { SettingsService } from "../todos/settingsService";
-import type { SkillStatusTreeProvider } from "../todos/skillStatusTreeProvider";
 import type { TodoRepository } from "../todos/todoRepository";
 import type { TodoTreeProvider } from "../todos/todoTreeProvider";
 
@@ -104,20 +103,6 @@ function treeProviderFake(): TreeProviderFake {
   return provider as unknown as TreeProviderFake;
 }
 
-type SkillTreeProviderFake = SkillStatusTreeProvider & { refreshCalls: number };
-function skillTreeProviderFake(): SkillTreeProviderFake {
-  let refreshCalls = 0;
-  const provider: any = {
-    get refreshCalls() {
-      return refreshCalls;
-    },
-    refresh: () => {
-      refreshCalls++;
-    },
-  };
-  return provider as unknown as SkillTreeProviderFake;
-}
-
 interface ServiceHarness {
   service: SettingsService;
   config: ConfigFake;
@@ -126,7 +111,6 @@ interface ServiceHarness {
   repository: RepositoryFake;
   treeProvider: TreeProviderFake;
   scanningTreeProvider: TreeProviderFake;
-  skillStatusTreeProvider: SkillTreeProviderFake;
   setCalls: Array<{ key: string; value: unknown }>;
   setDefaultCalls: Array<{ key: string; value: unknown }>;
   executeCommandCalls: Array<{ command: string; args: unknown[] }>;
@@ -140,9 +124,10 @@ function makeService(
     repository: RepositoryFake;
     treeProvider: TreeProviderFake;
     scanningTreeProvider: TreeProviderFake;
-    skillStatusTreeProvider: SkillTreeProviderFake;
     globalValues: Record<string, unknown>;
     beforeSet: () => PromiseLike<void>;
+    getSkillStatus: () => Promise<unknown>;
+    getCanvasStatus: () => Promise<unknown>;
   }> = {},
 ): ServiceHarness {
   const config = overrides.config ?? configFake();
@@ -151,7 +136,6 @@ function makeService(
   const repository = overrides.repository ?? repositoryFake();
   const treeProvider = overrides.treeProvider ?? treeProviderFake();
   const scanningTreeProvider = overrides.scanningTreeProvider ?? treeProviderFake();
-  const skillStatusTreeProvider = overrides.skillStatusTreeProvider ?? skillTreeProviderFake();
   const setCalls: Array<{ key: string; value: unknown }> = [];
   const setDefaultCalls: Array<{ key: string; value: unknown }> = [];
   const executeCommandCalls: Array<{ command: string; args: unknown[] }> = [];
@@ -189,10 +173,9 @@ function makeService(
     repository,
     treeProvider,
     scanningTreeProvider,
-    skillStatusTreeProvider,
     extensionVersion: "0.3.0",
-    getSkillStatus: async () => ({ installed: true }),
-    getCanvasStatus: async () => ({ installed: true }),
+    getSkillStatus: overrides.getSkillStatus ?? (async () => ({ installed: true }) as unknown),
+    getCanvasStatus: overrides.getCanvasStatus ?? (async () => ({ installed: true }) as unknown),
   });
 
   return {
@@ -203,7 +186,6 @@ function makeService(
     repository,
     treeProvider,
     scanningTreeProvider,
-    skillStatusTreeProvider,
     setCalls,
     setDefaultCalls,
     executeCommandCalls,
@@ -378,6 +360,53 @@ suite("settings service", () => {
       service.handleSettingsAction({ action: "check-source", component: "bogus" }),
     );
     assert.strictEqual(executeCommandCalls.length, 2);
+  });
+
+  test("check-components checks versions and lets Settings reload the status", async () => {
+    const { service, executeCommandCalls } = makeService();
+    assert.deepStrictEqual(await service.handleSettingsAction({ action: "check-components" }), {
+      success: true,
+    });
+    assert.deepStrictEqual(executeCommandCalls, [{ command: Command.RefreshComponents, args: [] }]);
+  });
+
+  test("install-bundled routes to EnableSkill/InstallCanvas and validates component", async () => {
+    const { service, executeCommandCalls } = makeService();
+    await service.handleSettingsAction({ action: "install-bundled", component: "skill" });
+    await service.handleSettingsAction({ action: "install-bundled", component: "canvas" });
+    assert.deepStrictEqual(executeCommandCalls, [
+      { command: Command.EnableSkill, args: [] },
+      { command: Command.InstallCanvas, args: [] },
+    ]);
+    await assert.rejects(service.handleSettingsAction({ action: "install-bundled" }));
+    await assert.rejects(
+      service.handleSettingsAction({ action: "install-bundled", component: "bogus" }),
+    );
+    assert.strictEqual(executeCommandCalls.length, 2);
+  });
+
+  test("install-source routes to UpdateSkill/UpdateCanvas and validates component", async () => {
+    const { service, executeCommandCalls } = makeService();
+    await service.handleSettingsAction({ action: "install-source", component: "skill" });
+    await service.handleSettingsAction({ action: "install-source", component: "canvas" });
+    assert.deepStrictEqual(executeCommandCalls, [
+      { command: Command.UpdateSkill, args: [] },
+      { command: Command.UpdateCanvas, args: [] },
+    ]);
+    await assert.rejects(service.handleSettingsAction({ action: "install-source" }));
+    assert.strictEqual(executeCommandCalls.length, 2);
+  });
+
+  test("set-default-update-check requires boolean and writes the global setting", async () => {
+    const { service, setCalls, setDefaultCalls } = makeService();
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-default-update-check", value: "yes" }),
+    );
+    assert.strictEqual(setDefaultCalls.length, 0);
+
+    await service.handleSettingsAction({ action: "set-default-update-check", value: false });
+    assert.deepStrictEqual(setDefaultCalls, [{ key: "skillUpdateCheck", value: false }]);
+    assert.strictEqual(setCalls.length, 0);
   });
 
   test("set-view-mode validates enum and writes workspace setting", async () => {
@@ -569,6 +598,7 @@ suite("settings service", () => {
       root: "custom/root",
       priority: "p1",
       viewMode: "editor",
+      skillUpdateCheck: true,
     });
   });
 
@@ -579,6 +609,81 @@ suite("settings service", () => {
       root: "docs/todos",
       priority: "p3",
       viewMode: "default",
+      skillUpdateCheck: true,
+    });
+  });
+
+  test("defaults surface a configured global update-check value", async () => {
+    const { service } = makeService({
+      globalValues: { skillUpdateCheck: false },
+    });
+    const info = await service.getSettingsInfo();
+    assert.strictEqual(info.defaults.skillUpdateCheck, false);
+  });
+
+  test("component status normalizes unknown, versions, and derived availability", async () => {
+    const { service } = makeService({
+      getSkillStatus: async () => undefined,
+      getCanvasStatus: async () => ({
+        installed: true,
+        installedVersion: "0.1.6",
+        bundledVersion: "not-a-version",
+        updateAvailable: true,
+      }),
+    });
+    const info = await service.getSettingsInfo();
+    assert.deepStrictEqual(info.skill, {
+      known: false,
+      installed: false,
+      bundledUpdateAvailable: false,
+      sourceUpdateAvailable: false,
+    });
+    assert.deepStrictEqual(info.canvas, {
+      known: true,
+      installed: true,
+      installedVersion: "0.1.6",
+      bundledUpdateAvailable: false,
+      sourceUpdateAvailable: false,
+    });
+  });
+
+  test("component status derives update availability from valid versions only", async () => {
+    const { service } = makeService({
+      getSkillStatus: async () => ({
+        installed: true,
+        installedVersion: "1.5.1",
+        bundledVersion: "1.5.0",
+        sourceUrl: "https://example.com/skill",
+        sourceVersion: "1.6.0",
+      }),
+    });
+    const info = await service.getSettingsInfo();
+    assert.deepStrictEqual(info.skill, {
+      known: true,
+      installed: true,
+      installedVersion: "1.5.1",
+      bundledVersion: "1.5.0",
+      sourceUrl: "https://example.com/skill",
+      sourceVersion: "1.6.0",
+      bundledUpdateAvailable: false,
+      sourceUpdateAvailable: true,
+    });
+  });
+
+  test("malformed versions read as unknown, never as an available update", async () => {
+    const { service } = makeService({
+      getSkillStatus: async () => ({
+        installed: true,
+        installedVersion: "1.5",
+        bundledVersion: "1.6",
+      }),
+    });
+    const info = await service.getSettingsInfo();
+    assert.deepStrictEqual(info.skill, {
+      known: true,
+      installed: true,
+      bundledUpdateAvailable: false,
+      sourceUpdateAvailable: false,
     });
   });
 
@@ -594,6 +699,7 @@ suite("settings service", () => {
       root: "global/root",
       priority: "p1",
       viewMode: "canvas",
+      skillUpdateCheck: true,
     });
   });
 

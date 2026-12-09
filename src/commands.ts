@@ -5,7 +5,6 @@
  */
 export enum Command {
   RefreshComponents = "agendo.refreshComponents",
-  RefreshComponentsLoading = "agendo.refreshComponents.loading",
   ManageSkill = "agendo.manageSkill",
   ManageCanvas = "agendo.manageCanvas",
   CopyAccomplishmentsContext = "agendo.copyAccomplishmentsContext",
@@ -63,10 +62,6 @@ export enum Command {
   ToggleSkillUpdateCheck = "agendo.toggleSkillUpdateCheck",
   ToggleSortDate = "agendo.toggleSortDate",
   SetGroupBy = "agendo.setGroupBy",
-  EnableSkillLoading = "agendo.enableSkill.loading",
-  InstallCanvasLoading = "agendo.installCanvas.loading",
-  UpdateSkillLoading = "agendo.updateSkill.loading",
-  UpdateCanvasLoading = "agendo.updateCanvas.loading",
   CollapseNode = "agendo.collapseNode",
   ExpandNode = "agendo.expandNode",
   ImportFromClipboard = "agendo.importFromClipboard",

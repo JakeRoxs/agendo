@@ -28,7 +28,6 @@ import { readText } from "../todos/fileSystem";
 import { FilterService } from "../todos/filterService";
 import { LinkService } from "../todos/linkService";
 import { SkillManager } from "../todos/skillManager";
-import { SkillStatusTreeProvider } from "../todos/skillStatusTreeProvider";
 import { StatusService } from "../todos/statusService";
 import {
   ACTIVE_STATUSES,
@@ -1373,7 +1372,6 @@ suite("todoModel", () => {
         } as never,
         treeProvider: { refresh: async () => undefined } as never,
         boardViewProvider: { refresh: async () => undefined } as never,
-        refreshSkillStatus: () => undefined,
         rootRegistry: registry,
       } as never);
 
@@ -1624,7 +1622,6 @@ suite("todoModel", () => {
         } as never,
         treeProvider: { refresh: async () => undefined } as never,
         boardViewProvider: { refresh: async () => undefined } as never,
-        refreshSkillStatus: () => undefined,
         rootRegistry: registry,
       } as never);
 
@@ -1742,7 +1739,6 @@ suite("todoModel", () => {
         } as never,
         treeProvider: { refresh: async () => undefined } as never,
         boardViewProvider: { refresh: async () => undefined } as never,
-        refreshSkillStatus: () => undefined,
         rootRegistry: registry,
       } as never);
 
@@ -1990,166 +1986,6 @@ suite("todoModel", () => {
     }
   });
 
-  test("skill status tree provider renders installed and update states", async () => {
-    let status = {
-      installed: true,
-      installedVersion: "1.1.0",
-      bundledVersion: "1.2.0",
-      updateAvailable: true,
-    };
-    let canvasStatus = {
-      installed: true,
-      installedVersion: "0.1.0",
-      bundledVersion: "0.2.0",
-      updateAvailable: true,
-    };
-    const provider = new SkillStatusTreeProvider(
-      { getStatus: async () => status } as never,
-      { viewMode: "preview" } as never,
-      { getStatus: async () => canvasStatus } as never,
-    );
-
-    const [updateNode, canvasNode, viewModeNode] = await provider.getChildren();
-    const updateItem = provider.getTreeItem(updateNode);
-    assert.strictEqual(updateItem.label, "Skill v1.1.0");
-    assert.strictEqual(updateItem.description, "Bundled v1.2.0 available");
-    assert.strictEqual(updateItem.command?.command, Command.ManageSkill);
-    assert.match(String(updateItem.tooltip), /Installed version: 1\.1\.0/);
-    assert.match(String(updateItem.tooltip), /Bundled version \(included in extension\): 1\.2\.0/);
-    assert.match(String(updateItem.tooltip), /Source: GitHub main by default/);
-    assert.match(String(updateItem.tooltip), /source version not checked/);
-    assert.match(
-      String(updateItem.tooltip),
-      /Click to review versions and actions without installing/,
-    );
-
-    const canvasItem = provider.getTreeItem(canvasNode);
-    assert.strictEqual(canvasItem.label, "Canvas v0.1.0");
-    assert.strictEqual(canvasItem.description, "Bundled v0.2.0 available");
-    assert.strictEqual(canvasItem.command?.command, Command.ManageCanvas);
-    assert.match(String(canvasItem.tooltip), /Installed version: 0\.1\.0/);
-    assert.match(String(canvasItem.tooltip), /Bundled version \(included in extension\): 0\.2\.0/);
-
-    canvasStatus = { ...canvasStatus, installed: false, installedVersion: undefined as never };
-    const missingCanvas = provider.getTreeItem((await provider.getChildren())[1]);
-    assert.strictEqual(missingCanvas.label, "Install work-session canvas");
-    assert.strictEqual(missingCanvas.command?.command, Command.ManageCanvas);
-
-    const viewModeItem = provider.getTreeItem(viewModeNode);
-    assert.strictEqual(viewModeItem.label, "View");
-    assert.strictEqual(viewModeItem.description, "Preview");
-    assert.strictEqual(viewModeItem.command?.command, Command.SetViewMode);
-
-    status = { ...status, installedVersion: "1.2.0", updateAvailable: false };
-    const [installedNode] = await provider.getChildren();
-    const installedItem = provider.getTreeItem(installedNode);
-    assert.strictEqual(installedItem.label, "Skill v1.2.0");
-    assert.strictEqual(installedItem.description, "v1.2.0");
-    assert.strictEqual(installedItem.command?.command, Command.ManageSkill);
-  });
-
-  test("skill status tree provider shows newer-than-bundled without update icon", async () => {
-    const status = {
-      installed: true,
-      installedVersion: "2.0.0",
-      bundledVersion: "1.0.0",
-      updateAvailable: false,
-    };
-    const provider = new SkillStatusTreeProvider(
-      { getStatus: async () => status } as never,
-      { viewMode: "preview" } as never,
-      { getStatus: async () => ({ ...status }) } as never,
-    );
-
-    const [skillNode, canvasNode] = await provider.getChildren();
-    const skillItem = provider.getTreeItem(skillNode);
-    assert.strictEqual(skillItem.label, "Skill v2.0.0");
-    assert.strictEqual(skillItem.description, "Installed v2.0.0 newer than bundled v1.0.0");
-    assert.strictEqual(skillItem.command?.command, Command.ManageSkill);
-    const skillIcon = skillItem.iconPath as vscode.ThemeIcon;
-    assert.strictEqual(skillIcon.id, "pass-filled");
-
-    const canvasItem = provider.getTreeItem(canvasNode);
-    assert.strictEqual(canvasItem.label, "Canvas v2.0.0");
-    assert.strictEqual(canvasItem.description, "Installed v2.0.0 newer than bundled v1.0.0");
-    assert.strictEqual(canvasItem.command?.command, Command.ManageCanvas);
-    const canvasIcon = canvasItem.iconPath as vscode.ThemeIcon;
-    assert.strictEqual(canvasIcon.id, "pass-filled");
-  });
-
-  test("skill status tree provider does not misattribute source for version mismatches", async () => {
-    const status = {
-      installed: true,
-      installedVersion: "1.5.0",
-      bundledVersion: "1.0.0",
-      updateAvailable: false,
-      sourceUrl: "https://raw.githubusercontent.com/user/repo/main/.skill-meta.json",
-      sourceVersion: undefined,
-      sourceError: undefined,
-    };
-    const provider = new SkillStatusTreeProvider(
-      { getStatus: async () => status } as never,
-      { viewMode: "preview" } as never,
-      { getStatus: async () => status } as never,
-    );
-
-    const [skillNode, canvasNode] = await provider.getChildren();
-    const skillItem = provider.getTreeItem(skillNode);
-    assert.strictEqual(skillItem.label, "Skill v1.5.0");
-    assert.ok(!String(skillItem.label).includes("Source"));
-    assert.ok(!String(skillItem.label).includes("(Source)"));
-    assert.ok(!String(skillItem.description).includes("Source"));
-
-    const canvasItem = provider.getTreeItem(canvasNode);
-    assert.strictEqual(canvasItem.label, "Canvas v1.5.0");
-    assert.ok(!String(canvasItem.label).includes("Source"));
-  });
-
-  test("skill status tree provider row clicks use manage commands only", async () => {
-    const status = {
-      installed: true,
-      installedVersion: "1.0.0",
-      bundledVersion: "1.0.0",
-      updateAvailable: false,
-    };
-    const provider = new SkillStatusTreeProvider(
-      { getStatus: async () => status } as never,
-      { viewMode: "preview" } as never,
-      { getStatus: async () => status } as never,
-    );
-
-    const nodes = await provider.getChildren();
-    for (const node of nodes) {
-      const item = provider.getTreeItem(node);
-      if (item.command) {
-        assert.ok(
-          item.command.command === Command.ManageSkill ||
-            item.command.command === Command.ManageCanvas ||
-            item.command.command === Command.SetViewMode,
-          `Unexpected command: ${item.command.command}`,
-        );
-      }
-    }
-
-    // Verify no install/update command is used directly
-    const updateStatus = { ...status, updateAvailable: true, bundledVersion: "2.0.0" };
-    const provider2 = new SkillStatusTreeProvider(
-      { getStatus: async () => updateStatus } as never,
-      { viewMode: "preview" } as never,
-      { getStatus: async () => updateStatus } as never,
-    );
-    const nodes2 = await provider2.getChildren();
-    for (const node of nodes2) {
-      const item = provider2.getTreeItem(node);
-      if (item.command) {
-        assert.notStrictEqual(item.command.command, Command.EnableSkill);
-        assert.notStrictEqual(item.command.command, Command.UpdateSkill);
-        assert.notStrictEqual(item.command.command, Command.InstallCanvas);
-        assert.notStrictEqual(item.command.command, Command.UpdateCanvas);
-      }
-    }
-  });
-
   test("bundled canvas ships a readable version and every installed file", async () => {
     const root = path.resolve(__dirname, "..", "..");
     const status = await new CanvasManager(vscode.Uri.file(root)).getStatus();
@@ -2215,63 +2051,6 @@ suite("todoModel", () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
-  });
-
-  test("skill status provider renders unknown and install states", async () => {
-    const unknownProvider = new SkillStatusTreeProvider(
-      {
-        getStatus: async () => {
-          throw new Error("unreadable");
-        },
-      } as never,
-      { viewMode: "editor" } as never,
-      {
-        getStatus: async () => {
-          throw new Error("unreadable");
-        },
-      } as never,
-    );
-
-    const [unknownNode, unknownCanvasNode, viewModeNode] = await unknownProvider.getChildren();
-    const unknownItem = unknownProvider.getTreeItem(unknownNode);
-    assert.strictEqual(unknownItem.label, "Skill status unknown");
-    assert.strictEqual(
-      unknownItem.tooltip,
-      "Agendo could not read the installed or bundled skill version.",
-    );
-    assert.strictEqual(unknownItem.command?.command, Command.ManageSkill);
-
-    const unknownCanvasItem = unknownProvider.getTreeItem(unknownCanvasNode);
-    assert.strictEqual(unknownCanvasItem.label, "Canvas status unknown");
-    assert.strictEqual(unknownCanvasItem.command?.command, Command.ManageCanvas);
-
-    const viewModeItem = unknownProvider.getTreeItem(viewModeNode);
-    assert.strictEqual(viewModeItem.label, "View");
-    assert.strictEqual(viewModeItem.description, "Editor (source)");
-
-    const installStatus = {
-      installed: false,
-      installedVersion: undefined,
-      bundledVersion: "1.2.0",
-      updateAvailable: false,
-    };
-    const installProvider = new SkillStatusTreeProvider(
-      { getStatus: async () => installStatus } as never,
-      { viewMode: "previewEditor" } as never,
-      { getStatus: async () => ({ installed: false, updateAvailable: false }) } as never,
-    );
-
-    const [installNode] = await installProvider.getChildren();
-    const installItem = installProvider.getTreeItem(installNode);
-    assert.strictEqual(installItem.label, "Install Agendo skill");
-    assert.strictEqual(installItem.description, "Bundled v1.2.0");
-    assert.match(String(installItem.tooltip), /Installed version: not installed/);
-    assert.match(String(installItem.tooltip), /Bundled version \(included in extension\): 1\.2\.0/);
-    assert.match(
-      String(installItem.tooltip),
-      /Click to review versions and actions without installing/,
-    );
-    assert.strictEqual(installItem.command?.command, Command.ManageSkill);
   });
 
   test("board snapshot preserves status columns and applies filters", async () => {
@@ -2700,7 +2479,7 @@ suite("todoModel", () => {
     }
   });
 
-  test("manifest registers the todos and skill status views", () => {
+  test("manifest registers the todos view", () => {
     const provider = {
       getTreeItem: (item: vscode.TreeItem) => item,
       getChildren: () => [],
@@ -2708,15 +2487,10 @@ suite("todoModel", () => {
     const todosView = vscode.window.createTreeView("agendo.todos", {
       treeDataProvider: provider,
     });
-    const skillView = vscode.window.createTreeView("agendo.skillStatus", {
-      treeDataProvider: provider,
-    });
 
     assert.ok(todosView);
-    assert.ok(skillView);
 
     todosView.dispose();
-    skillView.dispose();
   });
 
   test("todo repository refreshes todo files and tracks the highest id", async () => {
@@ -3088,11 +2862,7 @@ suite("todoModel", () => {
       // One watcher for the shared repository and one for the root context's
       // repository (created by the root registry during activation).
       assert.strictEqual(watcherCreationCount, 2);
-      assert.deepStrictEqual(treeViewIds, [
-        "agendo.todos",
-        "agendo.codeScanning",
-        "agendo.skillStatus",
-      ]);
+      assert.deepStrictEqual(treeViewIds, ["agendo.todos", "agendo.codeScanning"]);
 
       const canvasViewer = context.subscriptions[0] as unknown as {
         actions: { handleSettingsAction(payload: unknown): Promise<unknown> };

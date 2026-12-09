@@ -78,7 +78,6 @@ suite("Component version actions", () => {
       const checked: Array<boolean | undefined> = [];
       const info: string[] = [];
       const errors: string[] = [];
-      const refreshes: number[] = [];
       const contextKeys: string[] = [];
       let mutations = 0;
       const manager = {
@@ -117,12 +116,10 @@ suite("Component version actions", () => {
           skill: manager,
           canvas: manager,
           busy,
-          refreshSkillStatus: () => refreshes.push(1),
         } as never,
       );
       await callbacks.get(install)?.();
       assert.strictEqual(mutations, 1);
-      assert.strictEqual(refreshes.length, 1);
       assert.deepStrictEqual(contextKeys, [installingKey]);
       // The bundled path must never pass checkSource=true to getStatus.
       assert.ok(
@@ -137,7 +134,6 @@ suite("Component version actions", () => {
       const callbacks = new Map<string, () => Promise<void>>();
       const info: string[] = [];
       const errors: string[] = [];
-      const refreshes: number[] = [];
       const contextKeys: string[] = [];
       const sourceUrl = "https://raw.githubusercontent.com/example/repo/main/component";
       let mutations = 0;
@@ -179,24 +175,21 @@ suite("Component version actions", () => {
           skill: manager,
           canvas: manager,
           busy,
-          refreshSkillStatus: () => refreshes.push(1),
         } as never,
       );
       await callbacks.get(update)?.();
       assert.strictEqual(mutations, 1);
-      assert.strictEqual(refreshes.length, 1);
       assert.deepStrictEqual(contextKeys, [updatingKey]);
       assert.deepStrictEqual(errors, []);
-      assert.match(
-        info[0] ?? "",
-        new RegExp(`replaced: installed v3\\.0\\.0 → source v2\\.0\\.0 from ${sourceUrl}`),
+      assert.strictEqual(
+        info[0],
+        `Agendo ${component} replaced: installed v3.0.0 → source v2.0.0 from ${sourceUrl}.`,
       );
     });
 
     test(`${component}: source error aborts the update without writes`, async () => {
       const callbacks = new Map<string, () => Promise<void>>();
       const errors: string[] = [];
-      const refreshes: number[] = [];
       let mutations = 0;
       const manager = {
         getStatus: async () => ({
@@ -230,12 +223,10 @@ suite("Component version actions", () => {
           skill: manager,
           canvas: manager,
           busy,
-          refreshSkillStatus: () => refreshes.push(1),
         } as never,
       );
       await callbacks.get(update)?.();
       assert.strictEqual(mutations, 0, "source error must not write");
-      assert.strictEqual(refreshes.length, 0);
       assert.match(
         errors[0] ?? "",
         new RegExp(`Failed to update ${component}: Error: Source version unavailable`),

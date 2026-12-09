@@ -40,24 +40,77 @@ function boardSettings(boards) {
   </section>`;
 }
 
+/**
+ * One component (skill or canvas) in the settings page. Status comes from the
+ * normalized server contract: `known` gates explicit unknown state, and the
+ * availability flags drive the bundled/source update actions without any
+ * client-side version comparison.
+ */
+function componentSection(name, title, status) {
+  const known = Boolean(status) && status.known !== false;
+  const installed = status?.installed === true;
+  const installedText = !known
+    ? 'unknown'
+    : installed
+      ? `v${status.installedVersion ?? '?'}`
+      : 'not installed';
+  const bundledText = status?.bundledVersion ? `v${status.bundledVersion}` : '?';
+  const sourceText = status?.sourceVersion ? `v${status.sourceVersion}` : 'not checked';
+  const sourceUrl = status?.sourceUrl || 'not configured';
+  const sourceError = status?.sourceError || '';
+
+  const notes = [];
+  const actions = [
+    `<a href="#" data-action="check-source" data-component="${name}">Review versions</a>`,
+  ];
+  if (status?.bundledUpdateAvailable) {
+    notes.push(`Bundled ${bundledText} available`);
+  }
+  if (status?.sourceUpdateAvailable) {
+    notes.push(`Source ${status.sourceVersion ? `v${status.sourceVersion}` : '?'} available`);
+  }
+  if (status?.bundledVersion) {
+    const label = status.bundledUpdateAvailable ? 'Update to bundled' : 'Install bundled';
+    actions.push(`<a href="#" data-action="install-bundled" data-component="${name}">${label}</a>`);
+  }
+  if (status?.sourceUrl || status?.sourceUpdateAvailable) {
+    const label = status.sourceUpdateAvailable ? 'Update from source' : 'Install from source';
+    actions.push(`<a href="#" data-action="install-source" data-component="${name}">${label}</a>`);
+  }
+
+  return `<section>
+    <h3>${escapeHtml(title)}</h3>
+    <dl>
+      <dt>Installed</dt><dd>${escapeHtml(installedText)}</dd>
+      <dt>Bundled (in extension)</dt><dd>${escapeHtml(bundledText)}</dd>
+      <dt>Configured source</dt><dd>${escapeHtml(sourceUrl)}</dd>
+      <dt>Source version</dt><dd>${escapeHtml(sourceText)}${sourceError ? ` — ${escapeHtml(sourceError)}` : ''}</dd>
+    </dl>
+    ${notes.length ? `<p class="settings-hint">${notes.map(escapeHtml).join('. ')}</p>` : ''}
+    <div class="settings-actions">${actions.join('')}</div>
+  </section>`;
+}
+
 export function renderSettingsPage(info) {
   const extVersion = info.extensionVersion || '?';
-  const skillInstalled = info.skill?.installed ? `v${info.skill.installedVersion || '?'}` : 'not installed';
-  const skillBundled = info.skill?.bundledVersion ? `v${info.skill.bundledVersion}` : '?';
-  const skillSource = info.skill?.sourceVersion ? `v${info.skill.sourceVersion}` : 'not checked';
-  const skillSourceUrl = info.skill?.sourceUrl || 'not configured';
-  const skillSourceError = info.skill?.sourceError || '';
-
-  const canvasInstalled = info.canvas?.installed ? `v${info.canvas.installedVersion || '?'}` : 'not installed';
-  const canvasBundled = info.canvas?.bundledVersion ? `v${info.canvas.bundledVersion}` : '?';
-  const canvasSource = info.canvas?.sourceVersion ? `v${info.canvas.sourceVersion}` : 'not checked';
-  const canvasSourceUrl = info.canvas?.sourceUrl || 'not configured';
-  const canvasSourceError = info.canvas?.sourceError || '';
+  const settingsOnly = info.settingsOnly === true;
 
   const preferences = info.viewOptions ?? {};
   const defaults = info.defaults ?? {};
   const ws = info.workspace || {};
-  const workspaceSection = `
+
+  const viewOptionControls = settingsOnly ? '' : `
+    ${selectSetting('Open todos using', 'set-view-mode', preferences.viewMode ?? 'default', VIEW_MODES)}
+    ${selectSetting('Tree grouping', 'set-group-by', preferences.groupBy ?? 'status', [['status', 'Status'], ['priority', 'Priority'], ['group', 'Group'], ['none', 'None (flat)']])}
+    ${checkboxSetting('Sort Todos by last modified date', 'set-sort-by-date', preferences.sortByDate)}
+    ${checkboxSetting('Sort Code Scanning by last modified date', 'set-code-scanning-sort-by-date', preferences.codeScanningSortByDate)}
+    ${checkboxSetting('Show dependency nodes in the tree', 'set-show-dependency-nodes', preferences.showDependencyNodes)}
+    ${checkboxSetting('Enable criteria-change settings', 'set-criteria-changes-enabled', preferences.criteriaChangesEnabled)}
+    ${checkboxSetting('Notify about bundled skill and canvas updates', 'set-skill-update-check', preferences.skillUpdateCheck ?? true)}
+    ${textSetting('Skill update source', 'set-skill-update-source', preferences.skillUpdateSource ?? info.skill?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}
+    ${textSetting('Canvas update source', 'set-canvas-update-source', preferences.canvasUpdateSource ?? info.canvas?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}`;
+
+  const workspaceSection = settingsOnly ? '' : `
       <section class="settings-section" id="workspace-settings">
         <h2>Workspace Settings</h2>
         <p class="settings-hint">Project configuration is projected to <code>.agendo-config.json</code> for agent visibility. Changing folder paths selects a location; it does not move existing todo files.</p>
@@ -72,36 +125,37 @@ export function renderSettingsPage(info) {
         ${textSetting('SonarQube project key', 'set-sonarqube-project-key', ws.sonarQubeProjectKey)}
       </section>`;
 
+  const workspaceLinks = settingsOnly
+    ? '<li><a href="#" data-action="open-tree">Open Todos tree view</a></li>'
+    : `<li><a href="#" data-action="open-board" data-scope="todos">Open Todos board</a></li>
+           <li><a href="#" data-action="open-board" data-scope="code-scanning">Open Code-scanning board</a></li>
+           <li><a href="#" data-action="open-tree">Open Todos tree view</a></li>`;
+
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Settings</title>
   <link rel="stylesheet" href="/page.css"></head>
   <body>
     <main>
-      <div class="canvas-toolbar"><a href="/" class="edit-button" data-back title="Back" aria-label="Back">← Back</a></div>
+      ${settingsOnly ? '' : '<div class="canvas-toolbar"><a href="/" class="edit-button" data-back title="Back" aria-label="Back">← Back</a></div>'}
       <h1>Settings and About</h1>
       <nav class="settings-jump-links" aria-label="Settings sections">
-        <a href="#workspace-settings">Workspace</a>
+        ${settingsOnly ? '' : '<a href="#workspace-settings">Workspace</a>'}
         <a href="#extension-preferences">Extension preferences</a>
         <a href="#user-defaults">User defaults</a>
-        ${Array.isArray(info.boards) && info.boards.length ? '<a href="#board-columns-heading">Board columns</a>' : ''}
+        <a href="#components">Components</a>
+        ${!settingsOnly && Array.isArray(info.boards) && info.boards.length ? '<a href="#board-columns-heading">Board columns</a>' : ''}
       </nav>
 
       ${workspaceSection}
 
       <section class="settings-section" id="extension-preferences">
         <h2>Extension Settings</h2>
-        <p class="settings-hint">Personal display and workflow preferences, separate from the agent-visible project configuration. Values below apply to this workspace.</p>
+        <p class="settings-hint">${settingsOnly
+          ? 'Personal display and workflow preferences, separate from the agent-visible project configuration.'
+          : 'Personal display and workflow preferences, separate from the agent-visible project configuration. Values below apply to this workspace.'}</p>
         <dl>
           <dt>Agendo version</dt><dd>${escapeHtml(extVersion)}</dd>
         </dl>
-        ${selectSetting('Open todos using', 'set-view-mode', preferences.viewMode ?? 'default', VIEW_MODES)}
-        ${selectSetting('Tree grouping', 'set-group-by', preferences.groupBy ?? 'status', [['status', 'Status'], ['priority', 'Priority'], ['group', 'Group'], ['none', 'None (flat)']])}
-        ${checkboxSetting('Sort Todos by last modified date', 'set-sort-by-date', preferences.sortByDate)}
-        ${checkboxSetting('Sort Code Scanning by last modified date', 'set-code-scanning-sort-by-date', preferences.codeScanningSortByDate)}
-        ${checkboxSetting('Show dependency nodes in the tree', 'set-show-dependency-nodes', preferences.showDependencyNodes)}
-        ${checkboxSetting('Enable criteria-change settings', 'set-criteria-changes-enabled', preferences.criteriaChangesEnabled)}
-        ${checkboxSetting('Notify about bundled skill and canvas updates', 'set-skill-update-check', preferences.skillUpdateCheck ?? true)}
-        ${textSetting('Skill update source', 'set-skill-update-source', preferences.skillUpdateSource ?? info.skill?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}
-        ${textSetting('Canvas update source', 'set-canvas-update-source', preferences.canvasUpdateSource ?? info.canvas?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}
+        ${viewOptionControls}
         <a href="#" data-action="open-extension-settings" class="settings-link">Open VS Code extension settings</a>
       </section>
 
@@ -111,45 +165,23 @@ export function renderSettingsPage(info) {
         ${textSetting('Default root folder', 'set-default-root', defaults.root ?? 'docs/todos')}
         ${selectSetting('Default priority', 'set-default-priority', defaults.priority ?? 'p3', [['p1', 'P1 — Critical'], ['p2', 'P2 — Important'], ['p3', 'P3 — Nice-to-have']])}
         ${selectSetting('Default todo view', 'set-default-preview', defaults.viewMode ?? 'default', VIEW_MODES)}
+        ${checkboxSetting('Notify about bundled skill and canvas updates', 'set-default-update-check', defaults.skillUpdateCheck ?? true)}
       </section>
 
-      ${boardSettings(info.boards)}
+      ${settingsOnly ? '' : boardSettings(info.boards)}
 
       <section class="settings-section">
-        <h2>Workspaces</h2>
+        <h2>Views</h2>
         <ul>
-          <li><a href="#" data-action="open-board" data-scope="todos">Open Todos board</a></li>
-          <li><a href="#" data-action="open-board" data-scope="code-scanning">Open Code-scanning board</a></li>
-          <li><a href="#" data-action="open-tree">Open Todos tree view</a></li>
+          ${workspaceLinks}
         </ul>
       </section>
 
-      <section class="settings-section">
-        <h2>Skill</h2>
-        <dl>
-          <dt>Installed</dt><dd>${escapeHtml(skillInstalled)}</dd>
-          <dt>Bundled (in extension)</dt><dd>${escapeHtml(skillBundled)}</dd>
-          <dt>Configured source</dt><dd>${escapeHtml(skillSourceUrl)}</dd>
-          <dt>Source version</dt><dd>${escapeHtml(skillSource)}${skillSourceError ? ` — ${escapeHtml(skillSourceError)}` : ''}</dd>
-        </dl>
-        <div class="settings-actions">
-          <a href="#" data-action="check-source" data-component="skill">Check source</a>
-          <a href="#" data-action="install" data-component="skill">Install from source</a>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h2>Canvas</h2>
-        <dl>
-          <dt>Installed</dt><dd>${escapeHtml(canvasInstalled)}</dd>
-          <dt>Bundled (in extension)</dt><dd>${escapeHtml(canvasBundled)}</dd>
-          <dt>Configured source</dt><dd>${escapeHtml(canvasSourceUrl)}</dd>
-          <dt>Source version</dt><dd>${escapeHtml(canvasSource)}${canvasSourceError ? ` — ${escapeHtml(canvasSourceError)}` : ''}</dd>
-        </dl>
-        <div class="settings-actions">
-          <a href="#" data-action="check-source" data-component="canvas">Check source</a>
-          <a href="#" data-action="install" data-component="canvas">Install from source</a>
-        </div>
+      <section class="settings-section" id="components">
+        <h2>Components</h2>
+        <a href="#" data-action="check-components" class="settings-link">Check Skill and Canvas for updates</a>
+        ${componentSection('skill', 'Skill', info.skill)}
+        ${componentSection('canvas', 'Canvas', info.canvas)}
       </section>
 
       <p class="error" id="status-message" role="status" aria-live="polite"></p>

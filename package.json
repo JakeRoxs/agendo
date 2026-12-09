@@ -55,12 +55,6 @@
           "initialSize": 5,
           "icon": "$(shield)",
           "contextualTitle": "Agendo Code Scanning"
-        },
-        {
-          "id": "agendo.skillStatus",
-          "name": "Skill",
-          "initialSize": 1,
-          "icon": "$(cloud-download)"
         }
       ]
     },
@@ -112,13 +106,6 @@
         "title": "Check Skill and Canvas Updates",
         "category": "Agendo",
         "icon": "$(refresh)"
-      },
-      {
-        "command": "agendo.refreshComponents.loading",
-        "title": "Checking Skill and Canvas Updates...",
-        "category": "Agendo",
-        "icon": "$(sync~spin)",
-        "enablement": "false"
       },
       {
         "command": "agendo.manageSkill",
@@ -310,12 +297,6 @@
         "icon": "$(dashboard)"
       },
       {
-        "command": "agendo.installCanvas.loading",
-        "title": "Installing work-session canvas...",
-        "category": "Agendo",
-        "icon": "$(sync~spin)"
-      },
-      {
         "command": "agendo.setViewMode",
         "title": "Set View Mode...",
         "category": "Agendo",
@@ -433,24 +414,6 @@
         "command": "agendo.updateCanvas",
         "title": "Install Work Session Canvas from Configured Source",
         "category": "Agendo"
-      },
-      {
-        "command": "agendo.enableSkill.loading",
-        "title": "Installing Agendo skill...",
-        "category": "Agendo",
-        "icon": "$(sync~spin)"
-      },
-      {
-        "command": "agendo.updateSkill.loading",
-        "title": "Updating Agendo skill...",
-        "category": "Agendo",
-        "icon": "$(sync~spin)"
-      },
-      {
-        "command": "agendo.updateCanvas.loading",
-        "title": "Updating work-session canvas...",
-        "category": "Agendo",
-        "icon": "$(sync~spin)"
       },
       {
         "command": "agendo.toggleSkillUpdateCheck",
@@ -675,66 +638,12 @@
           "group": "2_config@10"
         },
         {
-          "command": "agendo.refreshComponents",
-          "when": "view == agendo.skillStatus && !agendo.componentsChecking",
-          "group": "navigation@1"
-        },
-        {
-          "command": "agendo.refreshComponents.loading",
-          "when": "view == agendo.skillStatus && agendo.componentsChecking",
-          "group": "navigation@1"
-        },
-        {
-          "command": "agendo.enableSkill",
-          "when": "view == agendo.skillStatus && !agendo.skillInstalling",
-          "group": "skill@1"
-        },
-        {
-          "command": "agendo.installCanvas",
-          "when": "view == agendo.skillStatus && !agendo.canvasInstalling",
-          "group": "skill@3"
-        },
-        {
-          "command": "agendo.installCanvas.loading",
-          "when": "view == agendo.skillStatus && agendo.canvasInstalling",
-          "group": "skill@3"
-        },
-        {
-          "command": "agendo.updateSkill",
-          "when": "view == agendo.skillStatus && !agendo.skillUpdating",
-          "group": "skill@2"
-        },
-        {
-          "command": "agendo.updateCanvas",
-          "when": "view == agendo.skillStatus && !agendo.canvasUpdating",
-          "group": "skill@4"
-        },
-        {
-          "command": "agendo.enableSkill.loading",
-          "when": "view == agendo.skillStatus && agendo.skillInstalling",
-          "group": "skill@1"
-        },
-        {
-          "command": "agendo.updateSkill.loading",
-          "when": "view == agendo.skillStatus && agendo.skillUpdating",
-          "group": "skill@2"
-        },
-        {
-          "command": "agendo.updateCanvas.loading",
-          "when": "view == agendo.skillStatus && agendo.canvasUpdating",
-          "group": "skill@4"
-        },
-        {
-          "command": "agendo.toggleSkillUpdateCheck",
-          "when": "view == agendo.skillStatus",
-          "group": "skill@3"
+          "command": "agendo.openSettings",
+          "when": "view == agendo.todos",
+          "group": "navigation@6"
         }
       ],
       "commandPalette": [
-        {
-          "command": "agendo.refreshComponents.loading",
-          "when": "false"
-        },
         {
           "command": "agendo.openCanvas",
           "when": "false"

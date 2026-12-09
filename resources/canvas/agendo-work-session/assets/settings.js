@@ -45,6 +45,11 @@
   document.querySelectorAll('[data-action]').forEach(link => {
     link.addEventListener('click', async e => {
       e.preventDefault();
+      // Reuse the pending guard so repeated clicks on component actions do
+      // not stack duplicate commands while one is still running.
+      if (link.dataset.saving === 'true') return;
+      link.dataset.saving = 'true';
+      link.setAttribute('aria-disabled', 'true');
       const action = link.dataset.action;
       const component = link.dataset.component;
       const scope = link.dataset.scope;
@@ -55,6 +60,9 @@
         if (data.reload !== false) location.reload();
       } catch (err) {
         message.textContent = 'Could not complete action: ' + err.message;
+      } finally {
+        delete link.dataset.saving;
+        link.removeAttribute('aria-disabled');
       }
     });
   });

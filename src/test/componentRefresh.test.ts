@@ -5,15 +5,13 @@ import * as vscode from "vscode";
 import { registerCommands } from "../commandRegistration";
 import { Command } from "../commands";
 import type { SkillStatus } from "../todos/skillManager";
-import { SkillStatusTreeProvider } from "../todos/skillStatusTreeProvider";
 
-suite("Skill panel refresh", () => {
+suite("Component refresh command", () => {
   const restores: Array<() => void> = [];
   let callbacks: Map<string, () => Promise<void>>;
   let info: string[];
   let warnings: string[];
   let calls: boolean[];
-  let refreshes: number;
   let loadingKey: string | undefined;
   let status: SkillStatus;
   let getSkill: () => Promise<SkillStatus>;
@@ -31,7 +29,6 @@ suite("Skill panel refresh", () => {
     info = [];
     warnings = [];
     calls = [];
-    refreshes = 0;
     status = {
       installed: true,
       installedVersion: "2.0.0",
@@ -72,9 +69,6 @@ suite("Skill panel refresh", () => {
           install: noInstall,
           updateFromSource: noInstall,
         },
-        refreshSkillStatus: () => {
-          refreshes++;
-        },
         busy: {
           run: async (_label: string, operation: () => Promise<void>, key: string) => {
             loadingKey = key;
@@ -93,7 +87,6 @@ suite("Skill panel refresh", () => {
     await callbacks.get(Command.RefreshComponents)?.();
     assert.deepStrictEqual(calls, [true, true]);
     assert.strictEqual(loadingKey, "agendo.componentsChecking");
-    assert.strictEqual(refreshes, 1);
     assert.match(info[0], /No newer versions found/);
     assert.match(info[0], /installed is newer/);
     assert.strictEqual(warnings.length, 0);
@@ -129,33 +122,25 @@ suite("Skill panel refresh", () => {
     assert.strictEqual(calls.length, 4);
   });
 
-  test("panel displays the last checked source version without another remote check", async () => {
-    const provider = new SkillStatusTreeProvider(
-      { getStatus: async () => ({ ...status, sourceVersion: "3.0.0" }) } as never,
-      { viewMode: "preview" } as never,
-      { getStatus: async () => status } as never,
-    );
-    const [node] = await provider.getChildren();
-    const item = provider.getTreeItem(node);
-    assert.strictEqual(item.description, "Source v3.0.0 available");
-    assert.match(String(item.tooltip), /last checked v3.0.0/);
-    assert.strictEqual(item.command?.command, Command.ManageSkill);
-  });
-
-  test("manifest exposes refresh and disabled loading state only on the Skill toolbar", () => {
+  test("manifest keeps the refresh command contributed without any Skill toolbar entry", () => {
     const manifest = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"),
     );
-    const toolbar = manifest.contributes.menus["view/title"];
-    for (const id of [Command.RefreshComponents, Command.RefreshComponentsLoading]) {
-      const item = toolbar.find((entry: { command: string }) => entry.command === id);
-      assert.ok(item);
-      assert.match(item.when, /view == agendo.skillStatus/);
-      assert.match(item.group, /navigation/);
-    }
-    const loading = manifest.contributes.commands.find(
-      (entry: { command: string }) => entry.command === Command.RefreshComponentsLoading,
+    const refresh = manifest.contributes.commands.find(
+      (entry: { command: string }) => entry.command === Command.RefreshComponents,
     );
-    assert.strictEqual(loading.enablement, "false");
+    assert.ok(refresh, "refresh command must stay contributed for Settings and palette use");
+    const toolbar = manifest.contributes.menus["view/title"] as Array<{
+      command: string;
+      when?: string;
+    }>;
+    assert.ok(
+      !toolbar.some((entry) => entry.when?.includes("agendo.skillStatus")),
+      "no toolbar entry may reference the retired Skill view",
+    );
+    assert.ok(
+      !toolbar.some((entry) => entry.command === Command.RefreshComponents),
+      "refresh is no longer pinned to a view toolbar",
+    );
   });
 });

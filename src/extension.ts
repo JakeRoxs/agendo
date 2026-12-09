@@ -19,7 +19,6 @@ import { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
 import { SettingsService } from "./todos/settingsService";
 import { SkillManager } from "./todos/skillManager";
-import { SkillStatusTreeProvider } from "./todos/skillStatusTreeProvider";
 import { StatusService } from "./todos/statusService";
 import { findTodoCollisions } from "./todos/todoCollisions";
 import { TodoRepository } from "./todos/todoRepository";
@@ -260,7 +259,6 @@ export async function activate(context: vscode.ExtensionContext) {
   for (const ctx of registry.getContexts()) {
     ctx.repository.startWatching();
   }
-  const skillStatusTreeProvider = new SkillStatusTreeProvider(skill, config, canvas);
   const boardViewProvider = new BoardViewProvider(
     repository,
     filter,
@@ -291,26 +289,9 @@ export async function activate(context: vscode.ExtensionContext) {
     repository,
     treeProvider,
     scanningTreeProvider: scanningTreeProvider,
-    skillStatusTreeProvider,
     extensionVersion: context.extension.packageJSON.version,
-    getSkillStatus: async () => {
-      let status: unknown;
-      try {
-        status = await skill.getStatus();
-      } catch {
-        /* ignore */
-      }
-      return status;
-    },
-    getCanvasStatus: async () => {
-      let status: unknown;
-      try {
-        status = await canvas.getStatus();
-      } catch {
-        /* ignore */
-      }
-      return status;
-    },
+    getSkillStatus: () => skill.getStatus().catch(() => undefined),
+    getCanvasStatus: () => canvas.getStatus().catch(() => undefined),
   });
 
   const treeView = vscode.window.createTreeView("agendo.todos", {
@@ -341,9 +322,6 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     }),
   );
-  const skillStatusTreeView = vscode.window.createTreeView("agendo.skillStatus", {
-    treeDataProvider: skillStatusTreeProvider,
-  });
   context.subscriptions.push(
     treeView.onDidCollapseElement(async (event) => {
       const node = event.element;
@@ -360,7 +338,6 @@ export async function activate(context: vscode.ExtensionContext) {
     outputChannel,
     repository,
     treeView,
-    skillStatusTreeView,
     boardViewProvider,
     scanningTreeView,
     scanningBoardViewProvider,
@@ -394,9 +371,6 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (event.affectsConfiguration(Settings.Identifier)) {
         await syncRootConfigProjections();
-        if (event.affectsConfiguration(`${Settings.Identifier}.${Settings.ViewMode}`)) {
-          skillStatusTreeProvider.refresh();
-        }
         repository.startWatching();
         if (refreshTimer) {
           clearTimeout(refreshTimer);
@@ -454,7 +428,6 @@ export async function activate(context: vscode.ExtensionContext) {
     busy,
     treeProvider,
     boardViewProvider,
-    refreshSkillStatus: () => skillStatusTreeProvider.refresh(),
     scanning: {
       filter: scanningFilter,
       treeState: scanningTreeState,

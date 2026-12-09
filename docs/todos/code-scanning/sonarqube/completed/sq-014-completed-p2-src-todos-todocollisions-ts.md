@@ -9,7 +9,9 @@ scan_source: sonarqube
 scan_scope: "https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351"
 scan_grouping: file
 scan_target: "src/todos/todoCollisions.ts"
-scan_refreshed_at: "2026-11-26T10:07:09.106Z"
+scan_refreshed_at: "2026-12-09T06:45:16.417Z"
+scan_analysis_branch: "main"
+scan_analyzed_at: "2026-12-09T06:41:30.000Z"
 scan_review_required: false
 ---
 
@@ -20,9 +22,11 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-11-26T10:07:09.106Z
+**Retrieved:** 2026-12-09T06:45:16.417Z
 
-**Branch:** Default branch
+**Branch:** main
+
+**Latest analysis reported by SonarQube:** 2026-12-09T06:41:30.000Z
 
 0 reported; 1 not returned. This retrieves existing scanner results, not a new analysis.
 
@@ -36,7 +40,7 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Severity:** MAJOR
 
-**Observation:** Not returned in the latest successful result; resolution is not verified.
+**Observation:** Cleared because it was absent from the latest successful result.
 
 [View finding ce416410-1afa-4069-ba48-634b6ba5c97e](<https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=ce416410-1afa-4069-ba48-634b6ba5c97e>)
 
@@ -86,7 +90,7 @@ It can span multiple lines.`;
 *   MDN web docs - [Template literals (Template strings)](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals)
 
 <!-- agendo:scan-snapshot
-{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/todoCollisions.ts","version":1,"retrievedAt":"2026-11-26T10:07:09.106Z","findings":[{"id":"ce416410-1afa-4069-ba48-634b6ba5c97e","rule":"typescript:S4624","severity":"MAJOR","message":"Refactor this code to not use nested template literals.","path":"src/todos/todoCollisions.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=ce416410-1afa-4069-ba48-634b6ba5c97e","resolved":false,"returned":false}],"rules":[{"id":"typescript:S4624","title":"Template literals should not be nested","description":"#### Why is this an issue?\n\nTemplate literals, also known as template strings, allow for string interpolation and multiline strings in JavaScript. They provide a more convenient and flexible way to work with strings compared to traditional string concatenation or manipulation.\n\nTemplate literals are delimited with the backtick ``(`)`` character. They are a convenient way to include variables or expressions within a string using placeholders `` `${expression}` `` in the string and evaluate them dynamically.\n\nHowever, nesting template literals can make the code less readable. With each nested template literal, the code becomes more complex and harder to understand. It can be challenging to keep track of the opening and closing backticks and properly escape characters if needed.\n\n```\nconst color = \"red\";\nconst count = 3;\nconst message = `I have ${color ? `${count} ${color}` : count} apples`; // Noncompliant: nested template strings not easy to read\n```\n\nIn such situations, moving the nested template into a separate statement is preferable.\n\n```\nconst color = \"red\";\nconst count = 3;\nconst apples = color ? `${count} ${color}` : count;\nconst message = `I have ${apples} apples`;\n```\n\nThe rule makes an exception for nested template literals spanning multiple lines. It allows you to visually separate different sections and gives you more freedom in formatting your text, including line breaks, indentation, and other formatting elements, enhancing readability.\n\n```\nconst name = 'John';\nconst age = 42;\n\nconst message = `Hello ${name}!\nYou are ${age} years old.\n${`This is a nested template literal.`}\nIt can span multiple lines.`;\n```\n\n#### References\n\n##### Documentation\n\n*   MDN web docs - [Template literals (Template strings)](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals)"}]}
+{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/todoCollisions.ts","version":1,"retrievedAt":"2026-12-09T06:45:16.417Z","analysisBranch":"main","analyzedAt":"2026-12-09T06:41:30.000Z","findings":[{"id":"ce416410-1afa-4069-ba48-634b6ba5c97e","rule":"typescript:S4624","severity":"MAJOR","message":"Refactor this code to not use nested template literals.","path":"src/todos/todoCollisions.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=ce416410-1afa-4069-ba48-634b6ba5c97e","returned":false}],"rules":[{"id":"typescript:S4624","title":"Template literals should not be nested","description":"#### Why is this an issue?\n\nTemplate literals, also known as template strings, allow for string interpolation and multiline strings in JavaScript. They provide a more convenient and flexible way to work with strings compared to traditional string concatenation or manipulation.\n\nTemplate literals are delimited with the backtick ``(`)`` character. They are a convenient way to include variables or expressions within a string using placeholders `` `${expression}` `` in the string and evaluate them dynamically.\n\nHowever, nesting template literals can make the code less readable. With each nested template literal, the code becomes more complex and harder to understand. It can be challenging to keep track of the opening and closing backticks and properly escape characters if needed.\n\n```\nconst color = \"red\";\nconst count = 3;\nconst message = `I have ${color ? `${count} ${color}` : count} apples`; // Noncompliant: nested template strings not easy to read\n```\n\nIn such situations, moving the nested template into a separate statement is preferable.\n\n```\nconst color = \"red\";\nconst count = 3;\nconst apples = color ? `${count} ${color}` : count;\nconst message = `I have ${apples} apples`;\n```\n\nThe rule makes an exception for nested template literals spanning multiple lines. It allows you to visually separate different sections and gives you more freedom in formatting your text, including line breaks, indentation, and other formatting elements, enhancing readability.\n\n```\nconst name = 'John';\nconst age = 42;\n\nconst message = `Hello ${name}!\nYou are ${age} years old.\n${`This is a nested template literal.`}\nIt can span multiple lines.`;\n```\n\n#### References\n\n##### Documentation\n\n*   MDN web docs - [Template literals (Template strings)](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals)"}]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -94,21 +98,19 @@ It can span multiple lines.`;
 
 ### Findings
 
-- [x] [ce416410-1afa-4069-ba48-634b6ba5c97e] `typescript:S4624` — Refactor this code to not use nested template literals. (src/todos/todoCollisions.ts)
 - [x] [ce416410-1afa-4069-ba48-634b6ba5c97e] `typescript:S4624` — Refactor this code to not use nested template literals. (src/todos/todoCollisions.ts) (not returned)
 
 ### End Findings
 
-
-
-
-
-
-
 - [x] Review each finding and address or document its disposition
 - [x] Verify changes with tests and a new scan
 
+
 ## Work Log
+
+### 2026-12-09T06:45:16.417Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 
 ### 2026-10-27 - Collision detail formatting
 
@@ -119,7 +121,10 @@ It can span multiple lines.`;
 - Final `npm test`: compilation and lint pass, 342 tests pass, including the exact collision-message regression; one unrelated failure remains in the unchanged user-owned scanner-title fixture/assertion mismatch
 - `git diff --check` passes; retained ready pending full-project scan confirmation
 
+
 ## Resume Context
+
+### Previous context
 
 **Current state:** The current imported SonarQube Default branch results report zero findings for this todo; findings not returned are treated as verified clearance per user instruction.
 
@@ -135,3 +140,9 @@ It can span multiple lines.`;
 - Reviewed imported SonarQube results retrieved at `2026-11-26T10:07:09.106Z` for the Default branch; findings absent from the results are treated as verified clearance per user instruction.
 - `npm test`: 563 passing; `npm run compile`: passed.
 - Checked the verification criterion, marked the review complete, and moved this todo from `ready` to `completed`.
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-09T06:45:16.417Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
+**Next step:** All findings and recorded acceptance criteria are satisfied.
+<!-- agendo:scan-resume:end -->
+

@@ -9,7 +9,9 @@ scan_source: sonarqube
 scan_scope: "https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351"
 scan_grouping: file
 scan_target: "src/test/todoCollisions.test.ts"
-scan_refreshed_at: "2026-11-26T10:07:09.106Z"
+scan_refreshed_at: "2026-12-09T06:45:16.417Z"
+scan_analysis_branch: "main"
+scan_analyzed_at: "2026-12-09T06:41:30.000Z"
 scan_review_required: false
 ---
 
@@ -20,9 +22,11 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-11-26T10:07:09.106Z
+**Retrieved:** 2026-12-09T06:45:16.417Z
 
-**Branch:** Default branch
+**Branch:** main
+
+**Latest analysis reported by SonarQube:** 2026-12-09T06:41:30.000Z
 
 0 reported; 3 not returned. This retrieves existing scanner results, not a new analysis.
 
@@ -36,7 +40,7 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Severity:** MAJOR
 
-**Observation:** Not returned in the latest successful result; resolution is not verified.
+**Observation:** Cleared because it was absent from the latest successful result.
 
 [View finding 094d91e0-f9a3-49a3-a066-f14231a1de5e](<https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=094d91e0-f9a3-49a3-a066-f14231a1de5e>)
 
@@ -48,7 +52,7 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Severity:** MAJOR
 
-**Observation:** Not returned in the latest successful result; resolution is not verified.
+**Observation:** Cleared because it was absent from the latest successful result.
 
 [View finding 1846e930-13c1-4523-baf6-3deeacdecf7e](<https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=1846e930-13c1-4523-baf6-3deeacdecf7e>)
 
@@ -60,7 +64,7 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Severity:** MAJOR
 
-**Observation:** Not returned in the latest successful result; resolution is not verified.
+**Observation:** Cleared because it was absent from the latest successful result.
 
 [View finding fd04cd67-ed6b-4b3a-b4fc-d57c895a910e](<https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=fd04cd67-ed6b-4b3a-b4fc-d57c895a910e>)
 
@@ -229,7 +233,7 @@ Composite assertions combine several conditions in one assertion. This rule rais
 The rule applies only to assertions in test code.
 
 <!-- agendo:scan-snapshot
-{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/test/todoCollisions.test.ts","version":1,"retrievedAt":"2026-11-26T10:07:09.106Z","findings":[{"id":"094d91e0-f9a3-49a3-a066-f14231a1de5e","rule":"typescript:S9073","severity":"MAJOR","message":"This composite assertion hides which condition failed; split it to make failures actionable.","path":"src/test/todoCollisions.test.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=094d91e0-f9a3-49a3-a066-f14231a1de5e","resolved":false,"returned":false},{"id":"1846e930-13c1-4523-baf6-3deeacdecf7e","rule":"typescript:S9073","severity":"MAJOR","message":"This composite assertion hides which condition failed; split it to make failures actionable.","path":"src/test/todoCollisions.test.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=1846e930-13c1-4523-baf6-3deeacdecf7e","resolved":false,"returned":false},{"id":"fd04cd67-ed6b-4b3a-b4fc-d57c895a910e","rule":"typescript:S9073","severity":"MAJOR","message":"This composite assertion hides which condition failed; split it to make failures actionable.","path":"src/test/todoCollisions.test.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=fd04cd67-ed6b-4b3a-b4fc-d57c895a910e","resolved":false,"returned":false}],"rules":[{"id":"typescript:S9073","title":"Composite assertions should be split","description":"#### Why is this an issue?\n\nWhen an assertion combines independent conditions, its failure does not identify which condition was not satisfied. Splitting the conditions into separate assertions produces a more precise failure and makes the problem easier to diagnose.\n\nHowever, `&&` is also commonly used to express one cohesive check on a single value. When one operand checks that a value exists, has a given type, or has a given shape, and every remaining operand only uses that same value, the conditions are not independent: the later operands rely on the earlier check. Such guard chains should remain a single assertion and are not reported:\n\n```\nimport assert from 'node:assert/strict';\n\nassert(primaryColumns[0] && primaryColumns[0].length > 0);\nassert(typeof value === 'object' && value !== null);\nassert(Array.isArray(value) && value.length > 0);\nassert(isNonEmpty(list) && list[0].id);\nassert(value instanceof Error && value.message);\nassert('create' in rule && typeof rule.create === 'function');\nassert(rule && typeof rule === 'object' && typeof rule.create === 'function');\n```\n\nConditions that only happen to involve the same value are still independent and are reported. In particular, comparing a property is a check on that property rather than on the object that holds it:\n\n```\nimport assert from 'node:assert/strict';\n\nassert(index >= 0 && index \u003c items.length); // Noncompliant: two independent bounds\nassert(result.kind === 'success' && result.value); // Noncompliant: two independent properties\n```\n\n##### What is the potential impact?\n\nWhen a composite assertion fails, developers spend extra time deciphering which condition broke. Opaque failure messages slow down debugging and make flaky or partial regressions harder to diagnose. Splitting assertions keeps each check independent and produces clearer failure reports.\n\n#### References\n\n##### Documentation\n\n*   Node.js Documentation - [`assert`](https://nodejs.org/api/assert.html#assertvalue-message)\n*   Jest Documentation - [`toBeTruthy` and `toBeFalsy`](https://jestjs.io/docs/expect#tobetruthy)\n*   Vitest Documentation - [`toBeTruthy` and `toBeFalsy`](https://vitest.dev/api/expect#tobetruthy)\n*   Bun Documentation - [Matchers](https://bun.com/docs/test/writing-tests#matchers)\n\n#### How to fix it\n\nSplit composite assertions into separate assertion statements, one per independent condition. For `assert.ok(!(a || b))` or `expect(a || b).toBeFalsy()`, write separate assertions for each condition.\n\nThis applies to:\n\n*   `assert.ok(a && b)` or `expect(a && b).toBeTruthy()` (and longer `&&` chains) that combine independent conditions\n*   `assert.ok(!(a || b))`, `expect(a || b).toBeFalsy()`, or `expect(a || b).not.toBeTruthy()` (requiring every condition in an `||` expression to be falsy)\n*   `expect(!(a && b)).toBeFalsy()` (equivalent to requiring every condition in `a && b` to be truthy)\n\nPlain `a || b` truthiness assertions are not reported because replacing them with separate assertions would change the test to require both conditions. Comparisons such as `expect(a && b).toBe(true)` are also outside the scope of this rule.\n\n##### Noncompliant code example\n\n```\nimport assert from 'node:assert/strict';\n\nassert.ok(user.isActive && user.isVerified); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport assert from 'node:assert/strict';\n\nassert.ok(user.isActive);\nassert.ok(user.isVerified);\n```\n\n##### Noncompliant code example\n\n```\nimport assert from 'node:assert/strict';\n\nassert(!(user.isBlocked || user.isSuspended)); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport assert from 'node:assert/strict';\n\nassert(!user.isBlocked);\nassert(!user.isSuspended);\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from 'vitest';\n\nexpect(user.isActive && user.isVerified).toBeTruthy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from 'vitest';\n\nexpect(user.isActive).toBeTruthy();\nexpect(user.isVerified).toBeTruthy();\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from 'bun:test';\n\nexpect(user.isBlocked || user.isSuspended).toBeFalsy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from 'bun:test';\n\nexpect(user.isBlocked).toBeFalsy();\nexpect(user.isSuspended).toBeFalsy();\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from '@jest/globals';\n\nexpect(user.isBlocked || user.isSuspended).not.toBeTruthy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from '@jest/globals';\n\nexpect(user.isBlocked).not.toBeTruthy();\nexpect(user.isSuspended).not.toBeTruthy();\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from 'bun:test';\n\nexpect(!(user.isActive && user.isVerified)).toBeFalsy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from 'bun:test';\n\nexpect(user.isActive).toBeTruthy();\nexpect(user.isVerified).toBeTruthy();\n```\n\n#### Overview\n\nComposite assertions combine several conditions in one assertion. This rule raises an issue when a Node.js `assert` call or a Jest-like truthiness matcher combines independent conditions with `&&`, or asserts that every condition in an `||` expression is false.\n\nThe rule applies only to assertions in test code."}]}
+{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/test/todoCollisions.test.ts","version":1,"retrievedAt":"2026-12-09T06:45:16.417Z","analysisBranch":"main","analyzedAt":"2026-12-09T06:41:30.000Z","findings":[{"id":"094d91e0-f9a3-49a3-a066-f14231a1de5e","rule":"typescript:S9073","severity":"MAJOR","message":"This composite assertion hides which condition failed; split it to make failures actionable.","path":"src/test/todoCollisions.test.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=094d91e0-f9a3-49a3-a066-f14231a1de5e","returned":false},{"id":"1846e930-13c1-4523-baf6-3deeacdecf7e","rule":"typescript:S9073","severity":"MAJOR","message":"This composite assertion hides which condition failed; split it to make failures actionable.","path":"src/test/todoCollisions.test.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=1846e930-13c1-4523-baf6-3deeacdecf7e","returned":false},{"id":"fd04cd67-ed6b-4b3a-b4fc-d57c895a910e","rule":"typescript:S9073","severity":"MAJOR","message":"This composite assertion hides which condition failed; split it to make failures actionable.","path":"src/test/todoCollisions.test.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=fd04cd67-ed6b-4b3a-b4fc-d57c895a910e","returned":false}],"rules":[{"id":"typescript:S9073","title":"Composite assertions should be split","description":"#### Why is this an issue?\n\nWhen an assertion combines independent conditions, its failure does not identify which condition was not satisfied. Splitting the conditions into separate assertions produces a more precise failure and makes the problem easier to diagnose.\n\nHowever, `&&` is also commonly used to express one cohesive check on a single value. When one operand checks that a value exists, has a given type, or has a given shape, and every remaining operand only uses that same value, the conditions are not independent: the later operands rely on the earlier check. Such guard chains should remain a single assertion and are not reported:\n\n```\nimport assert from 'node:assert/strict';\n\nassert(primaryColumns[0] && primaryColumns[0].length > 0);\nassert(typeof value === 'object' && value !== null);\nassert(Array.isArray(value) && value.length > 0);\nassert(isNonEmpty(list) && list[0].id);\nassert(value instanceof Error && value.message);\nassert('create' in rule && typeof rule.create === 'function');\nassert(rule && typeof rule === 'object' && typeof rule.create === 'function');\n```\n\nConditions that only happen to involve the same value are still independent and are reported. In particular, comparing a property is a check on that property rather than on the object that holds it:\n\n```\nimport assert from 'node:assert/strict';\n\nassert(index >= 0 && index \u003c items.length); // Noncompliant: two independent bounds\nassert(result.kind === 'success' && result.value); // Noncompliant: two independent properties\n```\n\n##### What is the potential impact?\n\nWhen a composite assertion fails, developers spend extra time deciphering which condition broke. Opaque failure messages slow down debugging and make flaky or partial regressions harder to diagnose. Splitting assertions keeps each check independent and produces clearer failure reports.\n\n#### References\n\n##### Documentation\n\n*   Node.js Documentation - [`assert`](https://nodejs.org/api/assert.html#assertvalue-message)\n*   Jest Documentation - [`toBeTruthy` and `toBeFalsy`](https://jestjs.io/docs/expect#tobetruthy)\n*   Vitest Documentation - [`toBeTruthy` and `toBeFalsy`](https://vitest.dev/api/expect#tobetruthy)\n*   Bun Documentation - [Matchers](https://bun.com/docs/test/writing-tests#matchers)\n\n#### How to fix it\n\nSplit composite assertions into separate assertion statements, one per independent condition. For `assert.ok(!(a || b))` or `expect(a || b).toBeFalsy()`, write separate assertions for each condition.\n\nThis applies to:\n\n*   `assert.ok(a && b)` or `expect(a && b).toBeTruthy()` (and longer `&&` chains) that combine independent conditions\n*   `assert.ok(!(a || b))`, `expect(a || b).toBeFalsy()`, or `expect(a || b).not.toBeTruthy()` (requiring every condition in an `||` expression to be falsy)\n*   `expect(!(a && b)).toBeFalsy()` (equivalent to requiring every condition in `a && b` to be truthy)\n\nPlain `a || b` truthiness assertions are not reported because replacing them with separate assertions would change the test to require both conditions. Comparisons such as `expect(a && b).toBe(true)` are also outside the scope of this rule.\n\n##### Noncompliant code example\n\n```\nimport assert from 'node:assert/strict';\n\nassert.ok(user.isActive && user.isVerified); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport assert from 'node:assert/strict';\n\nassert.ok(user.isActive);\nassert.ok(user.isVerified);\n```\n\n##### Noncompliant code example\n\n```\nimport assert from 'node:assert/strict';\n\nassert(!(user.isBlocked || user.isSuspended)); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport assert from 'node:assert/strict';\n\nassert(!user.isBlocked);\nassert(!user.isSuspended);\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from 'vitest';\n\nexpect(user.isActive && user.isVerified).toBeTruthy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from 'vitest';\n\nexpect(user.isActive).toBeTruthy();\nexpect(user.isVerified).toBeTruthy();\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from 'bun:test';\n\nexpect(user.isBlocked || user.isSuspended).toBeFalsy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from 'bun:test';\n\nexpect(user.isBlocked).toBeFalsy();\nexpect(user.isSuspended).toBeFalsy();\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from '@jest/globals';\n\nexpect(user.isBlocked || user.isSuspended).not.toBeTruthy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from '@jest/globals';\n\nexpect(user.isBlocked).not.toBeTruthy();\nexpect(user.isSuspended).not.toBeTruthy();\n```\n\n##### Noncompliant code example\n\n```\nimport { expect } from 'bun:test';\n\nexpect(!(user.isActive && user.isVerified)).toBeFalsy(); // Noncompliant: This composite assertion hides which condition failed; split it to make failures actionable\n```\n\n##### Compliant solution\n\n```\nimport { expect } from 'bun:test';\n\nexpect(user.isActive).toBeTruthy();\nexpect(user.isVerified).toBeTruthy();\n```\n\n#### Overview\n\nComposite assertions combine several conditions in one assertion. This rule raises an issue when a Node.js `assert` call or a Jest-like truthiness matcher combines independent conditions with `&&`, or asserts that every condition in an `||` expression is false.\n\nThe rule applies only to assertions in test code."}]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -237,30 +241,35 @@ The rule applies only to assertions in test code.
 
 ### Findings
 
-- [x] [094d91e0-f9a3-49a3-a066-f14231a1de5e] `typescript:S9073` — This composite assertion hides which condition failed; split it to make failures actionable. (src/test/todoCollisions.test.ts)
-- [x] [1846e930-13c1-4523-baf6-3deeacdecf7e] `typescript:S9073` — This composite assertion hides which condition failed; split it to make failures actionable. (src/test/todoCollisions.test.ts)
-- [x] [fd04cd67-ed6b-4b3a-b4fc-d57c895a910e] `typescript:S9073` — This composite assertion hides which condition failed; split it to make failures actionable. (src/test/todoCollisions.test.ts)
 - [x] [094d91e0-f9a3-49a3-a066-f14231a1de5e] `typescript:S9073` — This composite assertion hides which condition failed; split it to make failures actionable. (src/test/todoCollisions.test.ts) (not returned)
 - [x] [1846e930-13c1-4523-baf6-3deeacdecf7e] `typescript:S9073` — This composite assertion hides which condition failed; split it to make failures actionable. (src/test/todoCollisions.test.ts) (not returned)
 - [x] [fd04cd67-ed6b-4b3a-b4fc-d57c895a910e] `typescript:S9073` — This composite assertion hides which condition failed; split it to make failures actionable. (src/test/todoCollisions.test.ts) (not returned)
 
 ### End Findings
 
-
-
-
-
-
-
 - [x] Review each finding and address or document its disposition
 - [x] Verify changes with tests and a new scan
 
+
 ## Resume Context
+
+### Previous context
 
 **Current state:** The current imported SonarQube default-branch result reports zero findings for this todo; non-returned findings are treated as cleared per user instruction. Tests and compilation are verified.
 
 **Next step:** None; lifecycle transition completed.
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-09T06:45:16.417Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 3 cleared (not returned).
+**Next step:** All findings and recorded acceptance criteria are satisfied.
+<!-- agendo:scan-resume:end -->
+
+
 ## Work Log
+
+### 2026-12-09T06:45:16.417Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 0 unknown, 3 cleared (not returned).
 
 ### 2026-10-27 - Independent collision assertions
 
@@ -283,3 +292,4 @@ The rule applies only to assertions in test code.
 **Learnings:**
 
 - The imported default-branch result and user-approved clearance rule satisfy the pending scan verification criterion.
+

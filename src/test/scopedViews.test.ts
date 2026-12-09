@@ -50,13 +50,19 @@ suite("separate todo and code-scanning views", () => {
     onDidChange: () => new vscode.Disposable(() => {}),
   } as unknown as TodoRepository;
 
-  test("manifest places Code Scanning between Todos and Skill with its own toolbar commands", async () => {
+  test("manifest keeps two todo views and exposes Settings from the Todos toolbar", async () => {
     const manifest = JSON.parse(
       await readFile(path.resolve(__dirname, "../../package.json"), "utf8"),
     );
     assert.deepStrictEqual(
       manifest.contributes.views["agendo-container"].map((view: { id: string }) => view.id),
-      ["agendo.todos", "agendo.codeScanning", "agendo.skillStatus"],
+      ["agendo.todos", "agendo.codeScanning"],
+    );
+    assert.ok(
+      manifest.contributes.menus["view/title"].some(
+        (entry: { command: string; when?: string }) =>
+          entry.command === Command.OpenSettings && entry.when === "view == agendo.todos",
+      ),
     );
     const contributed = new Set(
       manifest.contributes.commands.map((command: { command: string }) => command.command),

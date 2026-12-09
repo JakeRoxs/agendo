@@ -92,7 +92,6 @@ export interface CommandServices {
   busy: BusyIndicator;
   treeProvider: RefreshableTreeProvider;
   boardViewProvider: BoardViewProvider;
-  refreshSkillStatus: () => void;
   scanning?: Pick<CommandServices, "filter" | "treeState" | "treeProvider" | "boardViewProvider">;
 }
 
@@ -1066,14 +1065,10 @@ function resolveRefreshableTodo(arg: unknown, todos: readonly Todo[]): Todo | un
  * driven by the operation's context key.
  */
 function registerLoadingCommands(register: Register): void {
-  register(Command.RefreshComponentsLoading, () => undefined);
   register(Command.CodeScanningRefreshLoading, () => undefined);
   register(Command.CodeScanningOpenBoardLoading, () => undefined);
   register(Command.CodeScanningShowDigestLoading, () => undefined);
   register(Command.ShowDigestLoading, () => undefined);
-  register(Command.EnableSkillLoading, () => undefined);
-  register(Command.InstallCanvasLoading, () => undefined);
-  register(Command.UpdateSkillLoading, () => undefined);
   register(Command.RefreshLoading, () => undefined);
   register(Command.OpenBoardLoading, () => undefined);
   register(Command.CreateTodoLoading, () => undefined);
@@ -1731,9 +1726,8 @@ function registerConfigCommands(
 
   register(Command.OpenSettings, async (scope?: unknown) => {
     const { path: root, rootMode } = resolveActiveRoot(registry, config);
-    if (!root) {
-      return;
-    }
+    // Without a root the viewer opens a settings-only canvas; project-scoped
+    // actions are allowlisted out inside the viewer wrapper.
     await services.canvasViewer.openSettings(
       root,
       scope === "todos" || scope === "code-scanning" ? { kind: "board", scope } : undefined,
@@ -2100,7 +2094,6 @@ async function runExplicitComponent(
   spec: ExplicitComponentSpec,
   action: "bundled" | "source",
   busy: BusyIndicator,
-  refreshSkillStatus: () => void,
 ): Promise<void> {
   const fromSource = action === "source";
   try {
@@ -2111,7 +2104,6 @@ async function runExplicitComponent(
       async () => {
         if (fromSource) await spec.manager.updateFromSource();
         else await spec.manager.install();
-        refreshSkillStatus();
       },
       fromSource ? spec.updatingKey : spec.installingKey,
     );
@@ -2143,7 +2135,7 @@ function registerSkillCommands(
   services: CommandServices,
   busy: BusyIndicator,
 ): void {
-  const { skill, canvas, refreshSkillStatus } = services;
+  const { skill, canvas } = services;
   let checking = false;
   register(Command.RefreshComponents, async () => {
     if (checking) return;
@@ -2182,7 +2174,6 @@ function registerSkillCommands(
               : "unavailable";
             return `${name}: installed v${status.installedVersion ?? "unknown"}; bundled v${status.bundledVersion ?? "unknown"} (${versionRelationship(status.installedVersion, status.bundledVersion)}); source ${sourceDetail}`;
           });
-          refreshSkillStatus();
           const updateMessage = updates
             ? `${updates} component(s) have newer versions available.`
             : "No newer versions found among checked versions.";
@@ -2261,10 +2252,10 @@ function registerSkillCommands(
   ];
   for (const spec of specs) {
     register(spec.installCommand, () =>
-      runExplicitComponent(spec, "bundled", busy, refreshSkillStatus),
+      runExplicitComponent(spec, "bundled", busy),
     );
     register(spec.updateCommand, () =>
-      runExplicitComponent(spec, "source", busy, refreshSkillStatus),
+      runExplicitComponent(spec, "source", busy),
     );
   }
   register(Command.ToggleSkillUpdateCheck, async () => {

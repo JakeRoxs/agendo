@@ -642,6 +642,25 @@ suite("root commands", () => {
     assert.strictEqual(canvasSettingsCalls[0][2], "manual", "Settings should open in manual root mode");
   });
 
+  test("OpenSettings opens the rootless settings canvas when no root resolves", async () => {
+    restores.push(mockWorkspaceFolders([]));
+    restores.push(mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => undefined,
+    }));
+
+    const memento = makeMemento();
+    const { captured, canvasSettingsCalls } = await setupCommands(memento);
+    const openSettings = captured.find((c) => c.command === Command.OpenSettings)?.callback;
+    assert.ok(openSettings, "OpenSettings callback should be registered");
+
+    await openSettings();
+
+    assert.strictEqual(canvasSettingsCalls.length, 1, "canvasViewer.openSettings should be called once");
+    assert.strictEqual(canvasSettingsCalls[0][0], undefined, "Rootless settings should pass an undefined root");
+  });
+
   test("ChooseRoot offers a typed-path action alongside registered roots", async () => {
     const folder = makeFolder("folder-a", "/path/a");
     restores.push(mockWorkspaceFolders([folder]));

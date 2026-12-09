@@ -3,12 +3,14 @@
 All notable changes to the Agendo extension are documented here.
 
 ## [0.3.6] - 2026-12-08
+Includes work-session canvas **0.1.17**
 
 ### Changed
 
 - Align the completed-status command ID with the lifecycle status name
 - Remove the deprecated `agendo.openInPreview` setting and use `agendo.viewMode` directly
 - Apply newer bundled Skill and Canvas versions on activation without downgrading local installs or contacting update sources
+- Move component management from the Skill sidebar into Settings and About, accessible without a workspace
 
 ### Fixed
 

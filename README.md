@@ -4,7 +4,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Extension Version](https://img.shields.io/badge/extension-0.3.6-blue.svg)
 ![Skill Version](https://img.shields.io/badge/skill-1.9.5-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.16-purple.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.17-purple.svg)
 
 Agendo is a VS Code extension for managing Markdown-backed engineering work. Todos stay as ordinary
 files in your workspace, while the Activity Bar tree, board, work-session canvas, and optional
@@ -145,8 +145,10 @@ Regular todos and each scanner source use independent ID sequences (`003`, `cql-
 ### Agendo skill
 
 The bundled Agendo skill helps compatible agent hosts create todos, resume interrupted work, keep
-work logs, and review todos against the current codebase. Install it from the **Skill** section, then
-invoke it with requests such as `/agendo triage` or `/agendo what's next`. Once installed, the skill
+work logs, and review todos against the current codebase. Open **Agendo: Open Settings and About**
+from the Command Palette or the gear in the Todos toolbar, then choose **Install bundled** under
+Skill in **Components**. Component management also works in a window without a workspace. Invoke
+the skill with requests such as `/agendo triage` or `/agendo what's next`. Once installed, the skill
 receives newer bundled versions automatically on extension activation.
 
 See [docs/skill.md](docs/skill.md) for Resume Context and the advisory reconciliation workflow.

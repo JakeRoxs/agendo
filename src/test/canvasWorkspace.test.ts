@@ -245,6 +245,91 @@ suite("Shared workspace host boundary", () => {
     }
   });
 
+  test("rootless settings opens a settings-only server and filters actions through the allowlist", async () => {
+    const handled: unknown[] = [];
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {
+      getSettingsInfo: async () => ({ extensionVersion: "1.0.0" }),
+      handleSettingsAction: async (payload: unknown) => {
+        handled.push(payload);
+        return { success: true };
+      },
+    });
+    const created: Array<{ root: unknown; options: unknown }> = [];
+    let actions: {
+      getSettingsInfo?: () => Promise<unknown>;
+      handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+    } = {};
+    const shown: string[] = [];
+    const internals = viewer as unknown as {
+      module: {
+        createInstanceServer: (
+          root: unknown,
+          wrapped: typeof actions,
+          options: unknown,
+        ) => { url: string; server: { close: (callback: () => void) => void } };
+        listen: (entry: { url: string }) => Promise<void>;
+      };
+      show: (url: string) => void;
+    };
+    internals.module = {
+      createInstanceServer: (root, wrapped, options) => {
+        created.push({ root, options });
+        actions = wrapped;
+        return {
+          url: "http://127.0.0.1:12345/",
+          server: { close: (callback) => callback() },
+        };
+      },
+      listen: async () => {},
+    };
+    internals.show = (url) => shown.push(url);
+    const original = Object.getOwnPropertyDescriptor(vscode.env, "asExternalUri");
+    Object.defineProperty(vscode.env, "asExternalUri", {
+      configurable: true,
+      value: async (uri: vscode.Uri) => uri,
+    });
+    try {
+      await viewer.openSettings(undefined);
+      assert.strictEqual(created.length, 1, "A settings-only server should be created");
+      assert.strictEqual(created[0].root, undefined, "Rootless server has no workspace root");
+      assert.deepStrictEqual(created[0].options, { settingsOnly: true });
+      assert.deepStrictEqual(shown, ["http://127.0.0.1:12345/settings"]);
+
+      const info = (await actions.getSettingsInfo?.()) as Record<string, unknown>;
+      assert.strictEqual(info.settingsOnly, true, "Info must carry the settingsOnly flag");
+      assert.strictEqual(info.extensionVersion, "1.0.0");
+
+      await actions.handleSettingsAction?.({ action: "set-default-root", value: "docs/todos" });
+      assert.strictEqual(handled.length, 1, "Allowlisted actions reach the host handler");
+
+      await assert.rejects(
+        async () => {
+          await actions.handleSettingsAction?.({ action: "set-root", value: "docs/todos" });
+        },
+        /not available without a todo root/,
+        "Workspace-scoped actions must be filtered out",
+      );
+      assert.strictEqual(handled.length, 1, "Filtered actions never reach the host handler");
+
+      // Re-opening reuses the settings-only server instead of rebuilding it.
+      await viewer.openSettings(undefined);
+      assert.strictEqual(created.length, 1, "Rootless server should be reused");
+
+      await viewer.openSettings(root);
+      await viewer.openSettings(root);
+      assert.strictEqual(created.length, 2, "Rooted server should also be reused");
+      assert.strictEqual(created[1].root, root);
+      assert.strictEqual((await actions.getSettingsInfo?.() as Record<string, unknown>).settingsOnly, undefined);
+
+      await viewer.openSettings(undefined);
+      assert.strictEqual(created.length, 3, "Returning to rootless must create a restricted server");
+      assert.deepStrictEqual(created[2], { root: undefined, options: { settingsOnly: true } });
+    } finally {
+      if (original) Object.defineProperty(vscode.env, "asExternalUri", original);
+      viewer.dispose();
+    }
+  });
+
   test("open passes the workspace root and root mode to the canvas server", async () => {
     const viewer = new CanvasViewer(vscode.Uri.file(root));
     const server = { url: "http://127.0.0.1:12345/" };

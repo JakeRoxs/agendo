@@ -384,18 +384,9 @@ suite("todo ID collision diagnostics", () => {
     }
   });
 
-  test("Skill uses default visibility and less initial space than either todo section", async () => {
+  test("the manifest exposes collision focus inline with a warning icon", async () => {
     const manifest = JSON.parse(
       await fs.readFile(path.resolve(__dirname, "../../package.json"), "utf8"),
-    );
-    const views = manifest.contributes.views["agendo-container"];
-    const skill = views.find((view: { id: string }) => view.id === "agendo.skillStatus");
-    assert.strictEqual(skill.visibility, undefined);
-    assert.strictEqual(skill.initialSize, 1);
-    assert.ok(
-      views
-        .filter((view: { id: string }) => view.id !== skill.id)
-        .every((view: { initialSize: number }) => view.initialSize > skill.initialSize),
     );
     const focus = manifest.contributes.commands.find(
       (command: { command: string }) => command.command === Command.FocusCollision,
