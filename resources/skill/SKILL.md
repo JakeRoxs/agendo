@@ -1,10 +1,10 @@
 ---
 name: agendo
-description: This skill should be used when managing the file-based todo tracking system in the docs/todos/ directory. It provides workflows for creating todos, managing status and dependencies, conducting triage, reconciling/auditing todos against the current codebase, and integrating with slash commands and code review processes.
+description: Manage Agendo todos and imported CodeQL and SonarQube todos. Use connected Agendo MCP tools first for supported operations, including todo context, dependencies, status, and criteria.
 argument-hint: "[todo operation]"
 category: tracking
 user-invocable: true
-version: 1.9.0
+version: 1.9.5
 ---
 
 # Agendo — File-Based Todo Tracking Skill
@@ -22,6 +22,31 @@ This skill should be used when:
 - Reconciling or auditing todos against the current codebase
 - Converting PR comments or code findings into tracked work
 - Updating work logs during todo execution
+- Capturing or recapping a session when the user asks
+
+## Use Agendo MCP first
+
+For every Agendo request, including work on imported CodeQL and SonarQube todos, check the
+session's available tools before opening todo files or running todo helpers. Discover Agendo tools
+through the host's tool search when available. Match the server and tool name even if the host
+adds a prefix, for example `agendo_get_todo_context`.
+
+Once you identify the target root, call Agendo MCP for each operation it supports:
+
+- Start work on a known todo with `get_todo_context`. Pass its full ID, including any `cql-` or
+  `sq-` prefix, and use the returned path, acceptance criteria, work log, and Scanner Evidence.
+  If `workLogTruncated` is true and earlier history matters, request a larger `workLogLimit`.
+  Use `includeMarkdown: true` if you need custom sections or the complete todo file.
+- Use `get_dependencies` for dependency traversal, `list_groups` or `list_group_members` for
+  group queries, and `get_todo_file` when you only need the path.
+- Use `set_status`, `set_priority`, `set_group`, and `toggle_criterion` for those changes,
+  subject to the lifecycle and verification rules below. Verify the result before continuing.
+
+Use the filesystem workflows below for operations the server does not expose, such as creating a
+todo, enumerating all todos, and editing prose or work logs. For covered operations, use the
+filesystem fallback only if the tool is unavailable or cannot reach Agendo. Resolve a wrong or
+ambiguous root before proceeding. After an uncertain write failure, verify the current todo state
+before retrying or editing directly.
 
 ## Interpreting the Argument
 
@@ -46,7 +71,7 @@ directly — do not ask the user to repeat or rephrase what they already said.
 ## Default Behavior (no argument)
 
 When invoked as `/agendo` without a specific operation, show a concise status summary instead of
-asking questions. Read the todos directory and report:
+asking questions. List todos in the resolved root, including scanner todos, and report:
 
 1. **Counts by status** — pending, in-progress, ready, backlogged, completed, cancelled
 2. **Pending items needing triage** — list titles and priorities
@@ -125,7 +150,10 @@ accepts an optional `workspaceFolder` that selects any registered workspace or m
 label/basename or exact absolute path. When labels collide, use the exact absolute path. When
 multiple roots are registered and the call cannot be disambiguated, the tool rejects the call rather
 than guessing; do not fall back to another root silently. The read-only diagnostics tool
-(`get_problems`) follows the same model.
+(`get_problems`) has separate selectors: `workspaceFolder` scopes the diagnostic query to a folder
+within the selected diagnostics bridge, while `bridgeId` chooses a specific VS Code diagnostics
+bridge/window when automatic routing is ambiguous. `workspaceFolder` selects an open VS Code folder
+inside the selected bridge; it does not select a bridge and is not merely a path filter.
 
 **Config.** `.agendo-config.json` is per resolved todo root, read from that root only. A manual root
 is a directory URI, not a workspace folder, so it has no folder-scoped `agendo.root`; its root is its
@@ -161,6 +189,7 @@ defaults to any missing key — or to the whole configuration when the file is a
 | ----------------- | ------------ |
 | `root`            | `docs/todos` |
 | `gitignored`      | `true`       |
+| `sessionsEnabled` | `true`       |
 | `backloggedFolder`   | `backlogged` |
 | `cancelledFolder` | `cancelled`  |
 | `completedFolder`  | `completed`   |
@@ -226,30 +255,47 @@ context. New todos record `scan_grouping` and `scan_target`. Changing grouping c
 todos, not a migration; do not silently merge or remove the previous grouping. IDs share the
 same source-specific sequence across grouping choices.
 
-Scanner imports manage only the marked Scanner Evidence block and `scan_identity` is the stable
-import identity. Preserve these markers and metadata. Keep work logs, decisions, and notes outside
-the managed block. Importing findings does not authorize status changes; missing alerts do not prove
-completion. The lifecycle and verification rules below apply equally to scanner todos.
+Preserve `scan_identity` and the scanner evidence and resume markers. Imports update evidence,
+match finding checkboxes by stable ID, and record the retrieval time and outcome. An explicit
+resolution checks a finding. A successful refresh clears ordinary findings absent from the same
+scope. A successful SonarQube duplication response with no blocks clears the tracked duplication,
+including when the duplication list is omitted. An inconclusive check leaves it flagged for review.
+The importer can complete a todo after all findings are cleared and the
+remaining acceptance criteria are checked. A completed todo that no longer qualifies reopens
+in progress. Keep human work logs and verification outside managed blocks, and verify tests
+separately from scanner findings.
 
 #### SonarQube Diagnostics Source Selection
 
-When collecting SonarQube-related findings for the current VS Code workspace, prefer live editor
-diagnostics in this order:
+For a file-level SonarQube IDE check, use this order:
 
-1. Use a host-provided VS Code Problems tool if one is available in the current tool set.
-2. If no host Problems tool is available, or it fails because the editor/connection is unavailable,
-   call Agendo MCP `agendo_get_problems` as the fallback. Do not use this fallback to mask invalid
-   arguments; correct the workspace/path/severity parameters and retry the original tool first.
-3. For a multi-root workspace, provide the selected `workspaceFolder`. Use workspace-relative
-   `path` to scope a file or directory, and use supported severity values only. The Agendo tool
-   defaults to 100 results and caps `limit` at 500; if `truncated` is true, narrow the scope and
-   query again rather than treating the partial result as a complete scan.
+1. **Resolve the target.** Identify the file, its workspace folder, and the VS Code window that
+   contains it. If Agendo's bridge routing is unclear, use `list_diagnostic_bridges` and match
+   `workspaceName` and `availableWorkspaceFolders`, not just `registeredWorkspace`. If multiple
+   windows still match, ask which to use. Bridge IDs may change after restart; relist stale IDs.
+2. **Open the file in that VS Code window before querying.** Use a host editor-open action if
+   available; otherwise ask the user to open the file there. A filesystem `read` does not open an
+   editor or trigger analysis. If the analyzer exposes a file-analysis action or status, use it to
+   run or confirm analysis for the current file contents before querying. An open editor alone
+   does not prove analysis finished.
+3. **Query the same window and file.** Use Agendo MCP `get_problems` when available. Use the
+   host-provided VS Code Problems tool if Agendo MCP is unavailable or cannot reach the editor.
+   For Agendo MCP, pass the selected
+   `bridgeId` when needed, `workspaceFolder` to select an open folder within that bridge (name,
+   absolute path, or file URI), and `path` relative to that folder. The resolved folder may differ
+   from the registration path. Verify `resolvedWorkspaceFolder` when present. If routing is
+   ambiguous, resolve it and confirm the file is open in the chosen window before retrying.
+   Correct invalid selectors or filters instead of switching tools. If `truncated` is true, narrow
+   the scope and query again.
+4. **Interpret the snapshot.** If the file wasn't opened or analysis for its current contents
+   could not be confirmed, an empty result is **inconclusive**. If analysis is still running,
+   query again after it completes; don't poll blindly or mark a finding resolved from an empty
+   snapshot. After confirmed analysis, report only that no matching IDE diagnostics were
+   published at capture time. A folder-level query likewise isn't evidence that every file was
+   analyzed.
 
-These tools return a point-in-time snapshot of diagnostics currently published by VS Code language
-extensions. They can include diagnostics for unsaved edits when an extension publishes them, but
-they are not a complete SonarQube server issue inventory. An empty diagnostics array means no
-diagnostics were published in the requested scope at capture time; it does not prove that the
-SonarQube server has no open findings. Do not issue a `read` operation to try to populate Problems.
+Both tools read diagnostics published by the editor, which can include unsaved changes. Neither
+triggers analysis or replaces a SonarQube server scan.
 
 For SonarQube scanner imports, include only results whose diagnostic `source` and/or `code`
 identifies a SonarQube/SonarLint rule. Keep their source and capture time in Scanner Evidence, and
@@ -591,6 +637,40 @@ blocked.
 ```
 
 Work logs provide historical record, durable context across sessions/agents, and reference for future similar work.
+
+### Capturing and Recapping a Session
+
+Use session notes for decisions or verification that span multiple todos, or work
+that has no todo yet. Resolve the Agendo root before any session operation.
+If its `.agendo-config.json` sets `sessionsEnabled` to `false`, stop and report
+that sessions are disabled. A `sessions_disabled` MCP response also disables
+the file fallback. Existing notes stay in place.
+
+- **Capture:** When the user asks, call `capture_session` with a title, lowercase
+  topic slug, related todo IDs when known, and a Markdown summary. Keep the
+  returned session ID for follow-up. If the tool is unavailable, save a new
+  file under the root's `sessions/` directory using `YYYY-MM-DD-topic-unique.md`.
+  Use exclusive creation and retry with a fresh suffix on a collision.
+- **Recap:** If the user identifies a session ID, use `get_session`. Otherwise use
+  `list_sessions` scoped by topic or todo ID when known, then retrieve the
+  matching note. If several unrelated notes are plausible, show their titles
+  and timestamps for selection. If MCP is unavailable, use the same selection
+  rules on local Markdown files under `sessions/`, excluding subfolders from
+  default recaps. Include archived notes when the user asks to search the
+  archive or when locating a specific older note. Use `includeArchived: true`
+  for MCP listings. An explicit session ID works for both active and archived
+  notes.
+- **Archive:** On request, select the matching active session IDs with
+  `list_sessions` and pass only those IDs to `archive_sessions`. For age-based
+  requests, filter by capture time, paging through the results as needed.
+  Collect IDs before moving files so pagination stays stable. If MCP is
+  unavailable, move matching notes to `sessions/archive/` without overwriting
+  existing files. Report conflicts and leave those notes in place.
+- **Content:** Include a title, capture timestamp with timezone, related todos,
+  decisions and rationale, observed verification results, and the next action
+  or blocker. Exclude credentials, raw prompts, and full tool outputs. On recap,
+  check the current status and Resume Context of linked todos where available.
+  Fall back to relevant todo Resume Context and Work Log if no session matches.
 
 ### Resuming and Pausing Work
 

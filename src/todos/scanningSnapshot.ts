@@ -22,8 +22,18 @@ export interface FindingChanges {
 export interface ScanningSnapshot extends ScanningProvenance {
   version: 1;
   retrievedAt: string;
+  analysisBranch?: string;
+  analyzedAt?: string;
   findings: Array<Omit<ScanningFinding, "ruleTitle" | "ruleDescription"> & { returned: boolean }>;
   rules: Array<{ id: string; title?: string; description?: string }>;
+}
+
+export const DUPLICATION_RULE = "sonarqube:duplicated_lines";
+
+export function isFindingCleared(
+  finding: Pick<ScanningSnapshot["findings"][number], "returned" | "resolved" | "rule">,
+): boolean {
+  return finding.returned ? finding.resolved === true : finding.rule !== DUPLICATION_RULE;
 }
 
 const SNAPSHOT = /<!-- agendo:scan-snapshot\n([\s\S]*?)\n-->/;
@@ -55,6 +65,7 @@ export function validFinding(finding: ScanningFinding): boolean {
         finding.url,
       ].every((value) => typeof value === "string") &&
       Boolean(finding.id && finding.rule) &&
+      (finding.resolved === undefined || typeof finding.resolved === "boolean") &&
       ["http:", "https:"].includes(new URL(finding.url).protocol) &&
       (finding.line === undefined || (Number.isInteger(finding.line) && finding.line > 0))
     );
@@ -116,7 +127,7 @@ export function writeScanningProvenance(
     .split(/\r?\n/)
     .filter(
       (line) =>
-        !/^scan_(?:source|scope|grouping|target|branch|refreshed_at|review_required):/.test(line),
+        !/^scan_(?:source|scope|grouping|target|branch|analysis_branch|analyzed_at|refreshed_at|review_required):/.test(line),
     );
   lines.push(
     `scan_source: ${snapshot.source}`,
@@ -125,6 +136,8 @@ export function writeScanningProvenance(
     `scan_target: ${JSON.stringify(snapshot.target)}`,
     ...(snapshot.branch === undefined ? [] : [`scan_branch: ${JSON.stringify(snapshot.branch)}`]),
     `scan_refreshed_at: ${JSON.stringify(snapshot.retrievedAt)}`,
+    ...(snapshot.analysisBranch ? [`scan_analysis_branch: ${JSON.stringify(snapshot.analysisBranch)}`] : []),
+    ...(snapshot.analyzedAt ? [`scan_analyzed_at: ${JSON.stringify(snapshot.analyzedAt)}`] : []),
     `scan_review_required: ${review}`,
   );
   return `---${eol}${lines.join(eol)}${eol}---${eol}${content.slice(header[0].length)}`;
@@ -140,6 +153,9 @@ export function readScanningSnapshot(
   if (
     snapshot?.version !== 1 ||
     !Number.isFinite(Date.parse(snapshot.retrievedAt)) ||
+    (snapshot.analyzedAt !== undefined &&
+      (typeof snapshot.analyzedAt !== "string" || !Number.isFinite(Date.parse(snapshot.analyzedAt)))) ||
+    (snapshot.analysisBranch !== undefined && typeof snapshot.analysisBranch !== "string") ||
     snapshot.source !== provenance.source ||
     snapshot.scope !== provenance.scope ||
     snapshot.grouping !== provenance.grouping ||
@@ -171,6 +187,7 @@ export function reconcileScanningSnapshot(
   findings: ScanningFinding[],
   existing: boolean,
   retrievedAt: string,
+  analysis: { analysisBranch?: string; analyzedAt?: string } = {},
 ): { snapshot: ScanningSnapshot; changes: FindingChanges } {
   const old = new Map(previous?.findings.map((f) => [f.id, f]) ?? []);
   const rules = new Map(previous?.rules.map((rule) => [rule.id, rule]) ?? []);
@@ -185,7 +202,7 @@ export function reconcileScanningSnapshot(
     if (existing && !previous) changes.uncompared++;
     else if (!before) changes.added++;
     else if (
-      ["rule", "severity", "message", "path", "line", "url"].some(
+      ["rule", "severity", "message", "path", "line", "url", "resolved"].some(
         (key) => before[key as keyof typeof fields] !== fields[key as keyof typeof fields],
       ) ||
       !before.returned
@@ -195,12 +212,9 @@ export function reconcileScanningSnapshot(
     return observation;
   });
   for (const missing of old.values()) {
-    if (missing.returned) {
-      current.push({ ...missing, returned: false });
-      changes.notReturned++;
-    } else {
-      current.push(missing);
-    }
+    const { resolved: _lastResolution, ...observation } = missing;
+    current.push({ ...observation, returned: false });
+    if (missing.returned) changes.notReturned++;
   }
   const usedRules = new Set(current.map((finding) => finding.rule));
   current.sort((a, b) => a.id.localeCompare(b.id));
@@ -209,6 +223,7 @@ export function reconcileScanningSnapshot(
       ...provenance,
       version: 1,
       retrievedAt,
+      ...analysis,
       findings: current,
       rules: [...rules.values()]
         .filter((rule) => usedRules.has(rule.id))

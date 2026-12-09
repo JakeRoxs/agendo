@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { sendListWorkspaceFoldersRequest } from './ipc.mjs';
 
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const registrationName = new RegExp(String.raw`^${uuid}\.json$`);
@@ -41,7 +42,12 @@ async function readEndpoint(fullPath, name) {
     // buildCandidates can apply its safe default ('workspace').
     const rootMode = typeof record.rootMode === 'string' ? record.rootMode : undefined;
     const label = typeof record.label === 'string' ? record.label : undefined;
+    // The registration filename (without extension) is a registration-scoped,
+    // opaque bridge ID. It may change after restart because a new UUID is
+    // generated for each registration.
+    const id = name.replace(/\.json$/, '');
     return {
+      id,
       endpoint: record.endpoint,
       hostPid: Number.isSafeInteger(record.hostPid) && record.hostPid > 1 ? record.hostPid : undefined,
       // Preserve the workspace path published by the bridge so consumers can
@@ -73,7 +79,7 @@ async function readRegistrations(directory, identity) {
   return records.filter(Boolean).map((record) => ({ ...record, identity }));
 }
 
-async function collectRegistrations(directory) {
+export async function collectRegistrations(directory) {
   const entries = await readDirectory(directory);
   const directIdentity = /^[a-f0-9]{64}$/.test(basename(directory)) ? basename(directory) : undefined;
   const directories = entries.filter((entry) => entry.isDirectory() && /^[a-f0-9]{64}$/.test(entry.name));
@@ -117,7 +123,7 @@ function selectEndpoint(live, { hostPid, cwdIdentity }) {
   throw new Error('editor_unavailable: No VS Code diagnostics bridge is listening for this workspace. Open it in VS Code with Agendo enabled.');
 }
 
-function isListening(endpoint) {
+export function isListening(endpoint) {
   return new Promise((resolve, reject) => {
     const socket = createConnection(endpoint);
     const finish = () => {
@@ -162,6 +168,95 @@ export async function discoverEndpoint(directory, options = {}) {
   const candidates = selectHostRecords(records, hostPid);
   const scoped = scopeToWorkspace(candidates, cwdIdentity);
   return selectEndpoint(await liveEndpoints(scoped), { hostPid, cwdIdentity });
+}
+
+/**
+ * List live diagnostics bridges selectable for `get_problems`.
+ *
+ * Returns registration-scoped IDs with workspace and label details. Raw
+ * endpoint paths and PIDs are not exposed. IDs are registration-scoped and may
+ * change after restart. When `hostPid` is supplied (Kilo via inherited
+ * `KILO_PARENT_PID`), only registrations from that host are considered. Listing
+ * includes only endpoints that are currently listening.
+ */
+export async function listLiveBridges(directory, { hostPid } = {}) {
+  const records = await collectRegistrations(directory);
+  const candidates = hostPid === undefined ? records : records.filter((record) => record.hostPid === hostPid);
+  const live = await liveEndpoints(candidates);
+  const liveSet = new Set(live);
+  const byEndpoint = new Map();
+  for (const record of candidates) {
+    if (!liveSet.has(record.endpoint)) continue;
+    let entry = byEndpoint.get(record.endpoint);
+    if (!entry) {
+      entry = { id: record.id, endpoint: record.endpoint, registrations: [] };
+      byEndpoint.set(record.endpoint, entry);
+    }
+    entry.registrations.push(record);
+  }
+
+  return Promise.all([...byEndpoint.values()].map(async (entry) => {
+    let workspaceInfo;
+    try {
+      const result = await sendListWorkspaceFoldersRequest(entry.endpoint);
+      if (
+        result &&
+        typeof result === 'object' &&
+        (typeof result.workspaceName === 'string' || result.workspaceName === null) &&
+        Array.isArray(result.folders) &&
+        result.folders.every((folder) =>
+          folder &&
+          typeof folder.name === 'string' &&
+          typeof folder.path === 'string'
+        ) &&
+        typeof result.truncated === 'boolean'
+      ) {
+        workspaceInfo = result;
+      }
+    } catch {
+      // Keep bridge enumeration useful when an older or unhealthy bridge cannot
+      // provide live folder metadata.
+    }
+
+    const registeredWorkspaces = [];
+    const seenWorkspaces = new Set();
+    for (const record of entry.registrations) {
+      if (record.workspace === undefined) continue;
+      const key = `${record.workspace}\0${record.label ?? ''}\0${record.rootMode ?? ''}`;
+      if (seenWorkspaces.has(key)) continue;
+      seenWorkspaces.add(key);
+      registeredWorkspaces.push({
+        path: record.workspace,
+        label: record.label,
+        rootMode: record.rootMode,
+      });
+    }
+    const firstRegistration = entry.registrations[0];
+    const registeredWorkspace = firstRegistration.workspace === undefined
+      ? null
+      : {
+          name: basename(firstRegistration.workspace),
+          path: firstRegistration.workspace,
+        };
+    const availableWorkspaceFolders = workspaceInfo?.availableWorkspaceFolders
+      ?? workspaceInfo?.folders
+      ?? [];
+    return {
+      id: entry.id,
+      // `workspace` and `label` remain as aliases for the first registration.
+      workspace: firstRegistration.workspace,
+      label: firstRegistration.label,
+      registeredWorkspace,
+      registeredWorkspaces,
+      workspaceName: workspaceInfo?.workspaceName ?? null,
+      availableWorkspaceFolders,
+      defaultWorkspaceFolder: workspaceInfo?.defaultWorkspaceFolder ?? null,
+      // `folders` remains as a compatibility alias for availableWorkspaceFolders.
+      folders: availableWorkspaceFolders,
+      foldersTruncated: workspaceInfo?.truncated ?? false,
+      folderMetadataAvailable: workspaceInfo !== undefined,
+    };
+  }));
 }
 
 /**

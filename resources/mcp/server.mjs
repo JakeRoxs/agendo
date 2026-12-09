@@ -10,9 +10,18 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { dirname, join } from 'node:path';
+import { archiveSessions, captureSession, getSession, listSessions } from './sessions.mjs';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverEndpoint, collectWorkspaceRegistrations, resolveRootForCall as resolveRootFromRegistrations } from './discovery.mjs';
+import {
+  discoverEndpoint,
+  collectWorkspaceRegistrations,
+  collectRegistrations,
+  resolveRootForCall as resolveRootFromRegistrations,
+  listLiveBridges,
+  isListening,
+  workspaceIdentity,
+} from './discovery.mjs';
 import { STATUSES } from '../canvas/agendo-work-session/statusLifecycle.js';
 import {
   getProblemsHandler,
@@ -77,19 +86,65 @@ async function diagnosticsEndpoint() {
 
   // Kilo supplies the launching window's identity through the inherited
   // KILO_PARENT_PID environment variable. Never require it in user config.
-  const kiloParentPid = process.env.KILO_PARENT_PID;
-  let hostPid;
-  if (kiloParentPid !== undefined && kiloParentPid !== '') {
-    const parsed = parseKiloParentPid(kiloParentPid);
-    if (parsed === undefined) {
-      throw new Error('invalid_input: KILO_PARENT_PID must be a VS Code extension-host PID.');
-    }
-    hostPid = parsed;
-  }
+  const hostPid = resolveCallHostPid();
 
   // The server's CWD is the workspace root for Kilo (Instance.directory); for
   // generic clients it is wherever the MCP client launched the server.
   return discoverEndpoint(registryRoot, { hostPid, cwd: process.cwd() });
+}
+
+function resolveCallHostPid() {
+  const kiloParentPid = process.env.KILO_PARENT_PID;
+  if (kiloParentPid === undefined || kiloParentPid === '') return hostPid;
+  const parsed = parseKiloParentPid(kiloParentPid);
+  if (parsed === undefined) {
+    throw new Error('invalid_input: KILO_PARENT_PID must be a VS Code extension-host PID.');
+  }
+  return parsed;
+}
+
+/**
+ * Resolve the diagnostics endpoint for a `get_problems` call.
+ *
+ * Precedence:
+ * 1. `--endpoint` (process-level CLI override) wins outright; `bridgeId` is
+ *    rejected when both are present because the semantics would be ambiguous.
+ * 2. Explicit `bridgeId`: validated against current registrations and the host
+ *    PID (KILO_PARENT_PID). Stale or unknown IDs fail safely with
+ *    `invalid_input`; a registration that is no longer listening fails with
+ *    `editor_unavailable`. Raw socket paths and PIDs are never exposed.
+ * 3. Automatic routing via `discoverEndpoint` (unchanged): sole-endpoint
+ *    fallback, CWD identity match, Kilo host-PID filter, otherwise ambiguous.
+ */
+async function resolveProblemsEndpoint(args) {
+  // --endpoint takes precedence; bridgeId is rejected when both are present.
+  if (endpoint !== undefined) {
+    if (args.bridgeId !== undefined) {
+      throw new Error('invalid_input: bridgeId is not allowed when --endpoint is configured');
+    }
+    return endpoint;
+  }
+
+  // Validate KILO_PARENT_PID at call time so an invalid value is reported
+  // as invalid_input rather than silently falling through to routing.
+  const callHostPid = resolveCallHostPid();
+
+  // Explicit bridge selection: validate ID against registrations and host PID.
+  if (args.bridgeId !== undefined) {
+    const records = await collectRegistrations(registryRoot);
+    const candidates = callHostPid === undefined ? records : records.filter((record) => record.hostPid === callHostPid);
+    const record = candidates.find((record) => record.id === args.bridgeId);
+    if (!record) {
+      throw new Error('invalid_input: bridgeId not found or stale');
+    }
+    if (!(await isListening(record.endpoint))) {
+      throw new Error('editor_unavailable: bridge is not live');
+    }
+    return record.endpoint;
+  }
+
+  // Automatic routing (unchanged).
+  return discoverEndpoint(registryRoot, { hostPid: callHostPid, cwd: process.cwd() });
 }
 
 function option(name) {
@@ -130,48 +185,60 @@ function registerRootTool(server, name, options, handler) {
 // the MCP tool result. Kept small and focused on a single concern.
 
 function getTodoContextHandler(args, workspaceRoot, rootMode) {
-  const todo = loadTodo(args.todoId, workspaceRoot, rootMode);
+  const { scanIdentity, scanBranch, ...todo } = loadTodo(
+    args.todoId, workspaceRoot, rootMode, { includeMarkdown: args.includeMarkdown }
+  );
   const relations = getRelations(args.todoId, workspaceRoot, rootMode);
+  const workLog = todo.workLog.slice(0, args.workLogLimit ?? 5);
   return {
-    id: todo.id,
-    title: todo.title,
-    status: todo.status,
-    priority: todo.priority,
-    group: todo.group,
-    description: todo.description,
-    criteria: todo.criteria,
+    ...todo,
+    workspaceRoot,
+    rootMode,
+    criteriaProgress: criteriaProgress(todo),
+    scan: { ...todo.scan, identity: scanIdentity, branch: scanBranch },
     dependencies: relations.dependencies,
     blockedBy: relations.blocked,
     dependents: relations.dependents,
-    workLog: todo.workLog.slice(0, 5),
-    resumeContext: todo.resumeContext,
-    scannerEvidence: todo.scannerEvidence,
-    triage: todo.triage,
-    scan: todo.scan,
-    validation: todo.validation,
+    workLog,
+    workLogTotal: todo.workLog.length,
+    workLogTruncated: workLog.length < todo.workLog.length,
   };
+}
+
+function criteriaProgress(todo) {
+  return { met: todo.criteria.filter(criterion => criterion.met).length, total: todo.criteria.length };
 }
 
 function listGroupsHandler(_args, workspaceRoot, rootMode) {
   const groups = listGroups(workspaceRoot, rootMode);
-  return groups.map((g) => ({
-    name: g,
-    memberCount: loadGroupTodos(g, workspaceRoot, rootMode).length,
-  }));
+  return groups.map((name) => {
+    const members = loadGroupTodos(name, workspaceRoot, rootMode);
+    const statusCounts = Object.fromEntries(STATUSES.map(status => [status, 0]));
+    for (const member of members) statusCounts[member.status.toLowerCase()]++;
+    return { name, memberCount: members.length, statusCounts };
+  });
 }
 
 function listGroupMembersHandler(args, workspaceRoot, rootMode) {
   const members = loadGroupTodos(args.groupName, workspaceRoot, rootMode);
-  return members.map((m) => ({
-    id: m.id,
-    title: m.title,
-    status: m.status,
-    priority: m.priority,
+  return members.map((member) => ({
+    id: member.id,
+    title: member.title,
+    status: member.status,
+    priority: member.priority,
+    filePath: member.filePath,
+    tags: member.tags,
+    dependencies: member.dependencies,
+    criteriaProgress: criteriaProgress(member),
+    scanSource: member.scan.source,
   }));
 }
 
 function getDependenciesHandler(args, workspaceRoot, rootMode) {
-  return getRelations(args.todoId, workspaceRoot, rootMode);
+  // Resolve the subject with the same duplicate-ID checks as get_todo_context.
+  const filePath = findTodoFile(args.todoId, workspaceRoot, rootMode);
+  const relations = getRelations(args.todoId, workspaceRoot, rootMode);
+  return { ...relations, todoId: args.todoId, filePath, workspaceRoot, rootMode };
 }
 
 function setPriorityHandler(args, workspaceRoot, rootMode) {
@@ -193,14 +260,59 @@ function getTodoFileHandler(args, workspaceRoot, rootMode) {
 
 const server = new McpServer({
   name: 'agendo',
-  version: '0.3.0',
+  version: '0.3.5',
 });
+
+const sessionTopic = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+const sessionWorkspace = z.string().optional().describe('Registered todo root name or path');
+const sessionTodoId = z.string().regex(/^(?:sq-|cql-)?\d{3,}$/);
+
+registerRootTool(server, 'capture_session', {
+  description: 'Save a new Markdown session summary in the selected Agendo root and return its ID.',
+  inputSchema: {
+    title: z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
+    topic: sessionTopic.describe('Lowercase topic slug'),
+    todoIds: z.array(sessionTodoId).max(50).optional(),
+    summary: z.string().trim().min(1).max(24000).describe('Markdown summary of decisions, verification, and next steps'),
+    workspaceFolder: sessionWorkspace,
+  },
+}, captureSession);
+
+registerRootTool(server, 'list_sessions', {
+  description: 'List session summaries in the selected Agendo root, newest first. Filter by topic or todo ID.',
+  inputSchema: {
+    topic: sessionTopic.optional(),
+    todoId: sessionTodoId.optional(),
+    includeArchived: z.boolean().optional(),
+    offset: z.number().int().nonnegative().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    workspaceFolder: sessionWorkspace,
+  },
+}, listSessions);
+
+registerRootTool(server, 'get_session', {
+  description: 'Read a Markdown session summary by ID in the selected Agendo root.',
+  inputSchema: {
+    id: z.string().max(200),
+    workspaceFolder: sessionWorkspace,
+  },
+}, getSession);
+
+registerRootTool(server, 'archive_sessions', {
+  description: 'Move explicitly selected session IDs into the selected Agendo root’s archive. Returns an outcome for each ID.',
+  inputSchema: {
+    ids: z.array(z.string().max(200)).min(1).max(100),
+    workspaceFolder: sessionWorkspace,
+  },
+}, archiveSessions);
 
 registerRootTool(server, 'get_todo_context',
   {
-    description: 'Get full context for a todo including criteria, dependencies, work log, and scanner evidence. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path.',
+    description: 'Get todo details including file path, acceptance criteria and progress, technical details, dependencies, recent work log, resume context, and scanner evidence. Set includeMarkdown for the complete source file, including custom sections. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path.',
     inputSchema: {
       todoId: z.string().describe('Todo ID, e.g. "001" or "sq-123"'),
+      includeMarkdown: z.boolean().optional().describe('Include the complete Markdown file, including frontmatter. Default false.'),
+      workLogLimit: z.number().int().min(0).max(100).optional().describe('Newest work log entries to return. Defaults to 5. Use 0 to omit entries.'),
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
     },
   },
@@ -209,7 +321,7 @@ registerRootTool(server, 'get_todo_context',
 
 registerRootTool(server, 'list_groups',
   {
-    description: 'List all todo groups with member counts. `workspaceFolder` selects a registered todo root by name or path.',
+    description: 'List all todo groups with member counts by status. `workspaceFolder` selects a registered todo root by name or path.',
     inputSchema: {
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
     },
@@ -219,7 +331,7 @@ registerRootTool(server, 'list_groups',
 
 registerRootTool(server, 'list_group_members',
   {
-    description: 'List all todos in a group. `workspaceFolder` selects a registered todo root by name or path.',
+    description: 'List all todos in a group with file paths, dependency IDs, criteria progress, and scanner source when applicable. `workspaceFolder` selects a registered todo root by name or path.',
     inputSchema: {
       groupName: z.string().describe('Group name'),
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
@@ -308,15 +420,75 @@ registerRootTool(server, 'get_todo_file',
 server.registerTool(
   'get_problems',
   {
-    description: 'Get diagnostic problems for a path or workspace folder (read-only)',
+    description: 'Snapshot diagnostics already published in the selected VS Code window. This tool does not open files or start analysis. For a file-level SonarQube check, open the file in that window and confirm analysis before querying. An empty result before confirmed analysis is inconclusive. `workspaceFolder` selects an open workspace folder within that bridge (by name, absolute path, or file URI); it does not select a bridge and is not merely a path filter. The result identifies both the selected folder and the bridge registered workspace.',
     inputSchema: getProblemsInputSchema(),
     annotations: { readOnlyHint: true },
   },
   async (args) => {
-    const result = await getProblemsHandler(await diagnosticsEndpoint(), args);
+    const endpoint = await resolveProblemsEndpoint(args);
+    const result = await getProblemsHandler(endpoint, args);
+    const registrations = await collectRegistrations(registryRoot);
+    const selectedRegistrations = args.bridgeId !== undefined
+      ? registrations.filter((record) => record.id === args.bridgeId)
+      : registrations.filter((record) => record.endpoint === endpoint);
+    const registeredWorkspaces = [];
+    const seenWorkspaces = new Set();
+    for (const record of selectedRegistrations) {
+      if (record.workspace === undefined) continue;
+      const key = `${record.workspace}\0${record.label ?? ''}\0${record.rootMode ?? ''}`;
+      if (seenWorkspaces.has(key)) continue;
+      seenWorkspaces.add(key);
+      registeredWorkspaces.push({
+        path: record.workspace,
+        label: record.label,
+        rootMode: record.rootMode,
+      });
+    }
+    const firstRegistration = selectedRegistrations[0];
+    const registeredWorkspace = firstRegistration?.workspace === undefined
+      ? null
+      : {
+          name: basename(firstRegistration.workspace),
+          path: firstRegistration.workspace,
+        };
+    const resolvedWorkspaceFolder = result.workspaceFolderDetails ?? null;
+    const selectionDiffersFromRegisteredWorkspace = resolvedWorkspaceFolder && registeredWorkspaces.length > 0
+      ? !registeredWorkspaces.some((workspace) =>
+          workspaceIdentity(workspace.path) === workspaceIdentity(resolvedWorkspaceFolder.path)
+        )
+      : null;
+    const attributedResult = {
+      ...result,
+      requestedWorkspaceFolder: args.workspaceFolder ?? null,
+      resolvedWorkspaceFolder,
+      bridge: {
+        id: args.bridgeId ?? firstRegistration?.id ?? null,
+        workspaceName: result.workspaceName ?? null,
+        registeredWorkspace,
+      },
+      selectionDiffersFromRegisteredWorkspace,
+      registeredWorkspace: registeredWorkspaces[0] ?? null,
+      registeredWorkspaces,
+    };
     return {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-      structuredContent: result,
+      content: [{ type: 'text', text: JSON.stringify(attributedResult, null, 2) }],
+      structuredContent: attributedResult,
+    };
+  }
+);
+
+server.registerTool(
+  'list_diagnostic_bridges',
+  {
+    description: 'List live VS Code diagnostics bridges selectable for get_problems. Each entry distinguishes `registeredWorkspace` (the registered path) from the live VS Code workspace name and `availableWorkspaceFolders`. The legacy `workspace` and `folders` fields remain. `workspaceFolder` on get_problems selects one available open folder within the selected bridge; it does not select a bridge and is not merely a path filter. `defaultWorkspaceFolder` is null when no default is configured. Folder metadata may be unavailable for older or unreachable bridges. Raw socket paths and PIDs are not exposed. IDs may change after restart.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  },
+  async () => {
+    const bridges = await listLiveBridges(registryRoot, { hostPid: resolveCallHostPid() });
+    return {
+      content: [{ type: 'text', text: JSON.stringify(bridges, null, 2) }],
+      structuredContent: { bridges },
     };
   }
 );

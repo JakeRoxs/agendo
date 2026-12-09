@@ -30,6 +30,7 @@ function makeDiagnostic(
 
 const originalGetDiagnostics = vscode.languages.getDiagnostics;
 const originalWorkspaceFolders = vscode.workspace.workspaceFolders;
+const originalWorkspaceName = vscode.workspace.name;
 
 function mockGetDiagnostics(entries: [vscode.Uri, vscode.Diagnostic[]][]): () => void {
   Object.defineProperty(vscode.languages, "getDiagnostics", {
@@ -52,6 +53,38 @@ function mockWorkspaceFolders(folders: vscode.WorkspaceFolder[]): () => void {
   return () => {
     Object.defineProperty(vscode.workspace, "workspaceFolders", {
       value: originalWorkspaceFolders,
+      configurable: true,
+    });
+  };
+}
+
+function mockWorkspaceName(name: string | undefined): () => void {
+  Object.defineProperty(vscode.workspace, "name", {
+    value: name,
+    configurable: true,
+  });
+  return () => {
+    Object.defineProperty(vscode.workspace, "name", {
+      value: originalWorkspaceName,
+      configurable: true,
+    });
+  };
+}
+
+function mockGetWorkspaceFolder(folder: vscode.WorkspaceFolder | undefined): () => void {
+  const original = vscode.workspace.getWorkspaceFolder;
+  Object.defineProperty(vscode.workspace, "getWorkspaceFolder", {
+    value: (uri: vscode.Uri) => {
+      if (!folder) return undefined;
+      const fsPath = uri.fsPath;
+      const base = folder.uri.fsPath;
+      return fsPath === base || fsPath.startsWith(`${base}/`) ? folder : undefined;
+    },
+    configurable: true,
+  });
+  return () => {
+    Object.defineProperty(vscode.workspace, "getWorkspaceFolder", {
+      value: original,
       configurable: true,
     });
   };
@@ -394,6 +427,8 @@ suite("mcpProblems", () => {
           error instanceof Error &&
             (error as { code?: string }).code === ProblemErrorCode.MULTIPLE_ROOTS_REQUIRED,
         );
+        assert.match((error as Error).message, /ws1 \(\/ws1\)/);
+        assert.match((error as Error).message, /ws2 \(\/ws2\)/);
         return true;
       });
     } finally {
@@ -405,6 +440,7 @@ suite("mcpProblems", () => {
 
   test("getProblems resolves workspaceFolder by name", async () => {
     const restore = [
+      mockWorkspaceName("Random Workspace"),
       mockWorkspaceFolders([
         { uri: makeUri("/ws1"), name: "ws1", index: 0 },
         { uri: makeUri("/ws2"), name: "ws2", index: 1 },
@@ -420,11 +456,41 @@ suite("mcpProblems", () => {
       const service = new DiagnosticsService();
       const result = await service.getProblems({ workspaceFolder: "ws2" });
       assert.strictEqual(result.workspaceFolder, "ws2");
+      assert.strictEqual(result.workspaceName, "Random Workspace");
+      assert.deepStrictEqual(result.workspaceFolderDetails, { name: "ws2", path: "/ws2" });
       assert.strictEqual(result.total, 1);
     } finally {
       for (const r of restore) {
         r();
       }
+    }
+  });
+
+  test("getWorkspaceFolders reports the live VS Code workspace and available folders", () => {
+    const restore = [
+      mockWorkspaceName("Random Workspace"),
+      mockWorkspaceFolders([
+        { uri: makeUri("/home/jake/repos/random"), name: "random", index: 0 },
+        { uri: makeUri("/home/jake/repos/llama-catalog-proxy"), name: "llama-catalog-proxy", index: 1 },
+      ]),
+    ];
+    try {
+      const result = new DiagnosticsService().getWorkspaceFolders();
+      assert.deepStrictEqual(result, {
+        workspaceName: "Random Workspace",
+        folders: [
+          { name: "random", path: "/home/jake/repos/random" },
+          { name: "llama-catalog-proxy", path: "/home/jake/repos/llama-catalog-proxy" },
+        ],
+        availableWorkspaceFolders: [
+          { name: "random", path: "/home/jake/repos/random" },
+          { name: "llama-catalog-proxy", path: "/home/jake/repos/llama-catalog-proxy" },
+        ],
+        defaultWorkspaceFolder: null,
+        truncated: false,
+      });
+    } finally {
+      for (const r of restore) r();
     }
   });
 
@@ -442,6 +508,189 @@ suite("mcpProblems", () => {
         assert.ok(
           error instanceof Error &&
             (error as { code?: string }).code === ProblemErrorCode.WORKSPACE_NOT_FOUND,
+        );
+        assert.match((error as Error).message, /Available workspace folders: ws1 \(\/ws1\), ws2 \(\/ws2\)/);
+        return true;
+      });
+    } finally {
+      for (const r of restore) {
+        r();
+      }
+    }
+  });
+
+  test("getProblems rejects a mismatched workspaceFolder even with one open folder", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws1"), name: "ws1", index: 0 }]),
+      mockGetDiagnostics([]),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      await assert.rejects(service.getProblems({ workspaceFolder: "/different" }), (error) => {
+        assert.ok(
+          error instanceof Error &&
+            (error as { code?: string }).code === ProblemErrorCode.WORKSPACE_NOT_FOUND,
+        );
+        assert.match((error as Error).message, /Available workspace folders: ws1 \(\/ws1\)/);
+        return true;
+      });
+    } finally {
+      for (const r of restore) r();
+    }
+  });
+
+  test("getProblems resolves workspaceFolder by absolute path", async () => {
+    const restore = [
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([
+        [
+          makeUri("/ws2/a.ts"),
+          [makeDiagnostic(makeUri("/ws2/a.ts"), "x", vscode.DiagnosticSeverity.Error)],
+        ],
+      ]),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      const result = await service.getProblems({ workspaceFolder: "/ws2" });
+      assert.strictEqual(result.workspaceFolder, "ws2");
+      assert.strictEqual(result.total, 1);
+    } finally {
+      for (const r of restore) {
+        r();
+      }
+    }
+  });
+
+  test("getProblems resolves workspaceFolder by file URI", async () => {
+    const restore = [
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([
+        [
+          makeUri("/ws2/a.ts"),
+          [makeDiagnostic(makeUri("/ws2/a.ts"), "x", vscode.DiagnosticSeverity.Error)],
+        ],
+      ]),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      const result = await service.getProblems({ workspaceFolder: "file:///ws2" });
+      assert.strictEqual(result.workspaceFolder, "ws2");
+      assert.strictEqual(result.total, 1);
+    } finally {
+      for (const r of restore) {
+        r();
+      }
+    }
+  });
+
+  test("getProblems resolves equivalent Windows workspace path and URI spellings", async function () {
+    if (process.platform !== "win32") {
+      this.skip();
+    }
+    const folder = {
+      uri: makeUri("C:\\TSS_Website"),
+      name: "TSS_Website",
+      index: 0,
+    };
+    const restore = [
+      mockWorkspaceFolders([
+        folder,
+        { uri: makeUri("D:\\Other"), name: "Other", index: 1 },
+      ]),
+      mockGetDiagnostics([]),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      for (const workspaceFolder of [
+        "C:\\TSS_Website",
+        "c:\\TSS_Website",
+        "file:///c%3A/TSS_Website",
+      ]) {
+        const result = await service.getProblems({ workspaceFolder });
+        assert.strictEqual(result.workspaceFolder, "TSS_Website", workspaceFolder);
+      }
+    } finally {
+      for (const restoreMock of restore) {
+        restoreMock();
+      }
+    }
+  });
+
+  test("getProblems infers workspaceFolder from an absolute path when omitted", async () => {
+    const restore = [
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([
+        [
+          makeUri("/ws2/a.ts"),
+          [makeDiagnostic(makeUri("/ws2/a.ts"), "x", vscode.DiagnosticSeverity.Error)],
+        ],
+      ]),
+      mockGetWorkspaceFolder({ uri: makeUri("/ws2"), name: "ws2", index: 1 }),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      const result = await service.getProblems({ path: "/ws2/a.ts" });
+      assert.strictEqual(result.workspaceFolder, "ws2");
+      assert.strictEqual(result.total, 1);
+      assert.strictEqual(result.diagnostics[0].path, "a.ts");
+    } finally {
+      for (const r of restore) {
+        r();
+      }
+    }
+  });
+
+  test("getProblems requires workspaceFolder in multi-root mode when a path cannot be inferred", async () => {
+    const restore = [
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([]),
+      // No folder contains the hinted path, so no inference is possible.
+      mockGetWorkspaceFolder(undefined),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      await assert.rejects(service.getProblems({ path: "/elsewhere/x.ts" }), (error) => {
+        assert.ok(
+          error instanceof Error &&
+            (error as { code?: string }).code === ProblemErrorCode.MULTIPLE_ROOTS_REQUIRED,
+        );
+        return true;
+      });
+    } finally {
+      for (const r of restore) {
+        r();
+      }
+    }
+  });
+
+  test("getProblems does not infer a root from a relative path in multi-root mode", async () => {
+    const restore = [
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([]),
+      // A relative hint must not be interpreted against the extension host CWD.
+      mockGetWorkspaceFolder({ uri: makeUri("/ws1"), name: "ws1", index: 0 }),
+    ];
+    try {
+      const service = new DiagnosticsService();
+      await assert.rejects(service.getProblems({ path: "src/app.ts" }), (error) => {
+        assert.ok(
+          error instanceof Error &&
+            (error as { code?: string }).code === ProblemErrorCode.MULTIPLE_ROOTS_REQUIRED,
         );
         return true;
       });
@@ -1368,6 +1617,199 @@ suite("mcpProblems", () => {
       for (const r of restore) {
         r();
       }
+    }
+  });
+
+  test("IpcBridge lists live VS Code workspace folders", async () => {
+    const restore = [
+      mockWorkspaceName("Random Workspace"),
+      mockWorkspaceFolders([
+        { uri: makeUri("/home/jake/repos/random"), name: "random", index: 0 },
+        { uri: makeUri("/home/jake/repos/llama-catalog-proxy"), name: "llama-catalog-proxy", index: 1 },
+      ]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({ context: mockContext, diagnostics: new DiagnosticsService() });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 43,
+        method: "list_workspace_folders",
+        params: {},
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      assert.deepStrictEqual(response.result, {
+        workspaceName: "Random Workspace",
+        folders: [
+          { name: "random", path: "/home/jake/repos/random" },
+          { name: "llama-catalog-proxy", path: "/home/jake/repos/llama-catalog-proxy" },
+        ],
+        availableWorkspaceFolders: [
+          { name: "random", path: "/home/jake/repos/random" },
+          { name: "llama-catalog-proxy", path: "/home/jake/repos/llama-catalog-proxy" },
+        ],
+        defaultWorkspaceFolder: null,
+        truncated: false,
+      });
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge truncates folders and availableWorkspaceFolders together on overflow", async () => {
+    // 100 folders with oversized names push the serialized response past the
+    // 1 MiB cap. The halving loop must shrink both arrays by the same factor
+    // so they never desynchronize on the wire.
+    const oversizedName = "x".repeat(10_000);
+    const folders: vscode.WorkspaceFolder[] = Array.from({ length: 100 }, (_, i) => ({
+      uri: makeUri(`/ws${i}/${oversizedName}`),
+      name: oversizedName,
+      index: i,
+    }));
+    const restore = [
+      mockWorkspaceName("Random Workspace"),
+      mockWorkspaceFolders(folders),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({ context: mockContext, diagnostics: new DiagnosticsService() });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 44,
+        method: "list_workspace_folders",
+        params: {},
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      const result = response.result as {
+        folders: unknown[];
+        availableWorkspaceFolders: unknown[];
+        truncated: boolean;
+      };
+      assert.strictEqual(result.truncated, true, "overflowing folder list must report truncation");
+      assert.ok(
+        result.folders.length < folders.length,
+        `expected folders to be truncated below ${folders.length}, got ${result.folders.length}`,
+      );
+      assert.strictEqual(
+        result.folders.length,
+        result.availableWorkspaceFolders.length,
+        "folders and availableWorkspaceFolders must be truncated in lockstep",
+      );
+      const body = Buffer.from(`${JSON.stringify(response)}\n`);
+      assert.ok(
+        Buffer.byteLength(body) <= 1024 * 1024,
+        `response body ${body.length} bytes exceeds 1 MiB response cap`,
+      );
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge last-resort fallback clears folders and availableWorkspaceFolders", async () => {
+    // An oversized workspace name keeps the payload above the cap even after
+    // the folder arrays are empty, forcing the fallback branch. It must clear
+    // both arrays and null the workspace name.
+    const hugeName = "y".repeat(2 * 1024 * 1024);
+    const restore = [
+      mockWorkspaceName(hugeName),
+      mockWorkspaceFolders([
+        { uri: makeUri("/ws1"), name: "ws1", index: 0 },
+        { uri: makeUri("/ws2"), name: "ws2", index: 1 },
+      ]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({ context: mockContext, diagnostics: new DiagnosticsService() });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 45,
+        method: "list_workspace_folders",
+        params: {},
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      const result = response.result as {
+        workspaceName: string | null;
+        folders: unknown[];
+        availableWorkspaceFolders: unknown[];
+        truncated: boolean;
+      };
+      assert.strictEqual(result.workspaceName, null, "fallback must null the workspace name");
+      assert.deepStrictEqual(result.folders, []);
+      assert.deepStrictEqual(result.availableWorkspaceFolders, []);
+      assert.strictEqual(result.truncated, true);
+      const body = Buffer.from(`${JSON.stringify(response)}\n`);
+      assert.ok(
+        Buffer.byteLength(body) <= 1024 * 1024,
+        `response body ${body.length} bytes exceeds 1 MiB response cap`,
+      );
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge last-resort fallback nulls workspaceName for get_problems", async () => {
+    // An oversized workspace name keeps the payload above the cap even after
+    // the diagnostics array is empty, forcing the fallback branch.
+    const hugeName = "y".repeat(2 * 1024 * 1024);
+    const restore = [
+      mockWorkspaceName(hugeName),
+      mockWorkspaceFolders([{ uri: makeUri("/ws1"), name: "ws1", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({ context: mockContext, diagnostics: new DiagnosticsService() });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 46,
+        method: "get_problems",
+        params: { workspaceFolder: "ws1" },
+      });
+      socket.end();
+      assert.strictEqual(response.ok, true);
+      const result = response.result as {
+        workspaceName: string | null;
+        diagnostics: unknown[];
+        truncated: boolean;
+      };
+      assert.strictEqual(result.workspaceName, null, "fallback must null the workspace name");
+      assert.deepStrictEqual(result.diagnostics, []);
+      assert.strictEqual(result.truncated, true);
+      const body = Buffer.from(`${JSON.stringify(response)}\n`);
+      assert.ok(
+        Buffer.byteLength(body) <= 1024 * 1024,
+        `response body ${body.length} bytes exceeds 1 MiB response cap`,
+      );
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
     }
   });
 

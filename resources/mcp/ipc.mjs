@@ -79,14 +79,14 @@ export function buildProblemsParams(params) {
  * request/response exceeds byte bounds, or the response is malformed. The MCP
  * tool handler turns this into a clear MCP error result.
  */
-export async function sendGetProblemsRequest(endpoint, params) {
+async function sendIpcRequest(endpoint, method, params) {
   if (!isValidEndpoint(endpoint)) {
     throw new Error(`${EDITOR_UNAVAILABLE_CODE}: no IPC endpoint configured`);
   }
 
-  const requestParams = buildProblemsParams(params);
+  const requestParams = method === 'get_problems' ? buildProblemsParams(params) : params;
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const requestObject = { id, method: 'get_problems', params: requestParams };
+  const requestObject = { id, method, params: requestParams };
   const requestBytes = Buffer.from(`${JSON.stringify(requestObject)}\n`, 'utf8');
   if (requestBytes.length > MAX_REQUEST_BYTES) {
     throw new Error(
@@ -187,6 +187,14 @@ export async function sendGetProblemsRequest(endpoint, params) {
   });
 }
 
+export function sendGetProblemsRequest(endpoint, params) {
+  return sendIpcRequest(endpoint, 'get_problems', params);
+}
+
+export function sendListWorkspaceFoldersRequest(endpoint) {
+  return sendIpcRequest(endpoint, 'list_workspace_folders', {});
+}
+
 /**
  * Input schema for the `get_problems` MCP tool. Read-only diagnostics query.
  * Returned as a raw Zod shape (plain object) so it can be passed directly to
@@ -198,12 +206,13 @@ export async function sendGetProblemsRequest(endpoint, params) {
  */
 export function getProblemsInputSchema() {
   return {
-    path: z.string().optional().describe('File or workspace path to diagnose'),
+    path: z.string().optional().describe('File or directory path used to filter published diagnostics'),
     workspaceFolder: z.string().optional().describe('Workspace folder path or URI'),
     severity: z.array(z.enum(['error', 'warning', 'information', 'hint'])).optional().describe(
       'Severity levels to include'
     ),
     limit: z.number().int().optional().describe('Maximum number of problems to return (default 100, capped at 500)'),
+    bridgeId: z.string().optional().describe('Opaque registration-scoped ID of a specific diagnostics bridge to use (from list_diagnostic_bridges). Mutually exclusive with --endpoint.'),
   };
 }
 

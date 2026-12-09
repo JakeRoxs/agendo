@@ -13,8 +13,10 @@ export interface GetProblemsParams {
    */
   path?: string;
   /**
-   * Canonical workspace folder identifier (the folder's name). Required when
-   * multiple workspace roots are open; omitted when a single root is open.
+   * Canonical workspace folder identifier: the folder's name, its absolute
+   * path, or a file URI. Required when multiple workspace roots are open;
+   * omitted when a single root is open. When omitted together with an absolute
+   * `path`, the folder is inferred from that path.
    */
   workspaceFolder?: string;
   /**
@@ -49,12 +51,32 @@ export interface ProblemDiagnostic {
 export interface GetProblemsResult {
   /** Canonical workspace folder identifier used for the query. */
   workspaceFolder: string;
+  /** Name of the VS Code workspace containing the selected folder, if named. */
+  workspaceName: string | null;
+  /** Exact VS Code workspace folder selected for this query. */
+  workspaceFolderDetails: {
+    name: string;
+    path: string;
+  };
   /** ISO-8601 timestamp when the snapshot was taken. */
   capturedAt: string;
   /** Total diagnostics matching the filters (before truncation). */
   total: number;
   truncated: boolean;
   diagnostics: ProblemDiagnostic[];
+}
+
+export interface WorkspaceFoldersResult {
+  /** Name of the VS Code workspace, or null when VS Code has no workspace name. */
+  workspaceName: string | null;
+  /** Open workspace folders available to diagnostics queries. */
+  folders: Array<{ name: string; path: string }>;
+  /** Explicitly named alias for `folders`. */
+  availableWorkspaceFolders: Array<{ name: string; path: string }>;
+  /** No default is selected for multi-root workspaces. */
+  defaultWorkspaceFolder: null;
+  /** True when more folders exist than are returned. */
+  truncated: boolean;
 }
 
 export interface McpProblemsError {
@@ -200,6 +222,30 @@ function validateLimit(value: unknown): void {
 }
 
 export class DiagnosticsService {
+  /** Return current VS Code workspace identity and its open folders. */
+  getWorkspaceFolders(): WorkspaceFoldersResult {
+    if (!isLocalDesktopHost()) {
+      throw new McpError(
+        ProblemErrorCode.UNSUPPORTED_HOST,
+        "Diagnostics are only supported in a local desktop host.",
+      );
+    }
+
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const maxFolders = 100;
+    const availableWorkspaceFolders = folders.slice(0, maxFolders).map((folder) => ({
+      name: folder.name,
+      path: folder.uri.fsPath,
+    }));
+    return {
+      workspaceName: vscode.workspace.name || null,
+      folders: availableWorkspaceFolders,
+      availableWorkspaceFolders,
+      defaultWorkspaceFolder: null,
+      truncated: folders.length > maxFolders,
+    };
+  }
+
   /**
    * Snapshot the current diagnostics for the selected workspace folder, apply
    * filters, and return a bounded result. Diagnostics are read at request time
@@ -216,7 +262,7 @@ export class DiagnosticsService {
     this.validateParams(params);
 
     const folders = vscode.workspace.workspaceFolders ?? [];
-    const folder = this.resolveWorkspaceFolder(params.workspaceFolder, folders);
+    const folder = this.resolveWorkspaceFolder(params.workspaceFolder, folders, params.path);
 
     let targetUri: vscode.Uri | undefined;
     if (params.path !== undefined) {
@@ -246,6 +292,11 @@ export class DiagnosticsService {
 
     return {
       workspaceFolder: folder.name,
+      workspaceName: vscode.workspace.name || null,
+      workspaceFolderDetails: {
+        name: folder.name,
+        path: folder.uri.fsPath,
+      },
       capturedAt: new Date().toISOString(),
       total,
       truncated,
@@ -269,24 +320,105 @@ export class DiagnosticsService {
   private resolveWorkspaceFolder(
     workspaceFolder: string | undefined,
     folders: readonly vscode.WorkspaceFolder[],
+    pathHint: string | undefined,
   ): vscode.WorkspaceFolder {
-    if (folders.length === 1) {
+    if (folders.length === 1 && workspaceFolder === undefined) {
       return folders[0];
     }
+    if (!workspaceFolder && !pathHint) {
+      throw new McpError(
+        ProblemErrorCode.MULTIPLE_ROOTS_REQUIRED,
+        `Multiple workspace folders are open; specify workspaceFolder. ${this.availableFoldersMessage(folders)}`,
+      );
+    }
+
+    // Infer the selected folder from an absolute path when no folder is named.
+    if (!workspaceFolder && pathHint && path.isAbsolute(pathHint)) {
+      const inferred = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(pathHint));
+      if (inferred) {
+        const match = folders.find((f) => f.uri.toString() === inferred.uri.toString());
+        if (match) return match;
+      }
+    }
+
     if (!workspaceFolder) {
       throw new McpError(
         ProblemErrorCode.MULTIPLE_ROOTS_REQUIRED,
-        "Multiple workspace folders are open; specify workspaceFolder.",
+        `Multiple workspace folders are open; specify workspaceFolder. ${this.availableFoldersMessage(folders)}`,
       );
     }
-    const match = folders.find((folder) => folder.name === workspaceFolder);
+
+    const match = folders.find((folder) => {
+      if (folder.name === workspaceFolder) return true;
+      return this.folderMatchesId(folder, workspaceFolder);
+    });
     if (!match) {
       throw new McpError(
         ProblemErrorCode.WORKSPACE_NOT_FOUND,
-        `Workspace folder "${workspaceFolder}" not found.`,
+        `Workspace folder "${workspaceFolder}" not found. ${this.availableFoldersMessage(folders)}`,
       );
     }
     return match;
+  }
+
+  private availableFoldersMessage(folders: readonly vscode.WorkspaceFolder[]): string {
+    if (folders.length === 0) {
+      return "No workspace folders are open.";
+    }
+    const maxDisplayedFolders = 20;
+    const displayedFolders = folders.slice(0, maxDisplayedFolders);
+    const available = displayedFolders
+      .map((folder) => {
+        const name = folder.name.slice(0, 256);
+        const folderPath = folder.uri.fsPath.slice(0, 512);
+        return `${name} (${folderPath})`;
+      })
+      .join(", ");
+    const omitted = folders.length - displayedFolders.length;
+    const suffix = omitted > 0 ? `, and ${omitted} more` : "";
+    return `Available workspace folders: ${available}${suffix}.`;
+  }
+
+  /** Resolve a workspace folder identifier (name, absolute path, or file URI) to
+   *  a comparable key, or undefined when it cannot be interpreted as a path/URI. */
+  private parseFolderId(id: string): { uri: vscode.Uri; fsPathKey: string } | undefined {
+    let uri: vscode.Uri | undefined;
+    try {
+      uri = vscode.Uri.parse(id);
+    } catch {
+      uri = undefined;
+    }
+    if (uri?.scheme === "file" && uri.fsPath) {
+      return { uri, fsPathKey: this.folderKey(uri) };
+    }
+    if (path.isAbsolute(id)) {
+      uri = vscode.Uri.file(path.resolve(id));
+      return { uri, fsPathKey: this.folderKey(uri) };
+    }
+    return undefined;
+  }
+
+  /** Compare a folder against a name/path/URI identifier. Names are matched
+   *  exactly; paths and URIs are matched by normalized location, folding
+   *  drive-letter case on Windows so C:\TSS_Website and c:\TSS_Website agree. */
+  private folderMatchesId(folder: vscode.WorkspaceFolder, id: string): boolean {
+    const key = this.parseFolderId(id);
+    if (!key) return false;
+    return (
+      folder.uri.toString() === key.uri.toString() ||
+      this.folderKey(folder.uri) === key.fsPathKey
+    );
+  }
+
+  /** Normalize a file URI to a comparable path key. Separators are unified and,
+   *  on Windows, the drive letter is folded to lower case so equivalent Windows
+   *  paths collate equal without losing URI/path distinction. */
+  private folderKey(uri: vscode.Uri): string {
+    let fsPath = uri.fsPath.replace(/\\/g, "/");
+    if (process.platform === "win32") {
+      fsPath = fsPath.toLowerCase();
+    }
+    return fsPath;
   }
 
   private normalizeLimit(limit: number | undefined): number {

@@ -1,110 +1,62 @@
-# Agendo Skill
+# Agendo skill guide
 
-The Agendo skill helps compatible AI-agent hosts create, triage, continue, and audit 
-the Markdown todos used by the Agendo extension. It can also be used without the extension when the
-agent has access to the repository files.
+Use the Agendo skill to create, triage, resume, and review the Markdown todos in a repository.
+It works with regular todos and imported CodeQL and SonarQube findings. With filesystem access,
+the skill can also work in repositories where the VS Code extension is unavailable.
 
-## Install and invoke
+## Install and start
 
-In VS Code, install **Bundled Agendo Skill** from the **Skill** section. The skill is installed for
-your agent host and can be used across workspaces. If your host supports user-invocable skills,
-call it with `/agendo` followed by a request:
+In the VS Code **Skill** view, choose **Install Bundled Agendo Skill**. If your agent host
+supports slash commands, use one of these requests:
 
-```text
-/agendo
-/agendo triage
-/agendo what's next
-/agendo make a todo investigating the login bug
-/agendo review all todos
-```
+| Request | What the skill does |
+| --- | --- |
+| `/agendo` | Summarizes todo status, pending triage, active work, and blockers |
+| `/agendo make a todo investigating the login bug` | Creates a todo from your description |
+| `/agendo triage` | Reviews pending todos for approval |
+| `/agendo what's next` | Shows active and unblocked work |
+| `/agendo review all todos` | Checks non-terminal todos against the repository and proposes updates |
 
-Without slash-command support, ask the agent explicitly:
+You can also ask in plain language, for example, “Use the Agendo skill to resume todo 042.”
 
-```text
-Use the Agendo skill to create a todo for investigating the CI failure.
-```
+## Pick the todo root
 
-When invoked without an argument, the skill reports counts by status, pending work, active work, and
-unresolved blockers. With an argument, it treats the request as the operation and uses identifiers
-or constraints from that request directly.
+A **workspace todo root** is the directory selected by the folder-scoped `agendo.root` setting,
+which defaults to `docs/todos` within that workspace folder. Use **Agendo: Choose Workspace
+Folder** to switch workspace folders and **Agendo: Choose Todo Root** to change the todo directory
+within the selected folder.
 
-## Todo conventions
+A **manual todo root** is a directory registered with **Agendo: Add Manual Todo Root**. The
+registered directory is the todo root. **Agendo: Remove Manual Todo Root** removes it from the
+registry.
 
-The skill first resolves the active workspace folder and todos root (folder-scoped `agendo.root`,
-defaulting to `docs/todos`), then reads `.agendo-config.json` from that resolved root only. Agendo
-writes that file only when settings differ from their defaults. Without it, the skill uses
-`docs/todos`, the standard lifecycle folders, and direct directory listings so git-ignored todos are
-still found.
+IDs, dependencies, groups, and scanner sequences belong to one root. For example, todo `042`
+in two different roots refers to two different files. When a request is ambiguous, identify
+the intended workspace, manual root, or file path. In single tree mode Agendo shows the active
+root. In multi tree mode each registered root has its own tree node.
 
-Todo filenames carry the ID, status, priority, and a short description:
+The skill uses `.agendo-config.json` from the selected todo root for local settings. Missing
+values use the defaults. Direct directory listings let the skill find todos in git-ignored roots.
 
-```text
-042-in-progress-p1-fix-login-test.md
-```
-
-The filename, frontmatter status and priority, and folder must stay in sync. Active todos live at the
-root; backlogged, complete, and cancelled todos live in their corresponding subfolders. Dependencies
-are structured frontmatter, while `group`, `tags`, and an external `key` are optional metadata.
+## Work on a todo
 
 | Status | Meaning |
 | --- | --- |
-| `pending` | Needs triage or has not started |
-| `in-progress` | Actively being worked on |
-| `ready` | Implementation appears done and needs verification |
-| `backlogged` | Still open, but not part of active work |
-| `complete` | Acceptance criteria are verified |
-| `cancelled` | Abandoned or superseded |
+| `pending` | Waiting for triage or for work to start |
+| `in-progress` | Work is underway |
+| `ready` | Implementation is ready for verification |
+| `completed` | Acceptance criteria have been verified |
+| `backlogged` | Work has been deferred |
+| `cancelled` | Work has been dropped or superseded |
 
-## Multi-root workspaces and manual roots
+Agendo keeps the filename, frontmatter, and lifecycle folder in sync. For example,
+`042-in-progress-p1-fix-login-test.md` is todo `042` with status `in-progress` and priority
+`p1`. Backlogged, completed, and cancelled todos use their configured lifecycle subfolders.
+Frontmatter dependencies determine blockers. Optional frontmatter fields include `group`,
+`tags`, and an external tracking `key`.
 
-Agendo supports two kinds of todo roots, each with an independent `.agendo-config.json`, ID
-sequence, scanner sequences, dependencies, groups, and assets:
-
-- **Workspace-folder root** — derived from the folder-scoped `agendo.root` setting for a VS Code
-  workspace folder (default `docs/todos` relative to that folder).
-- **Manual todo root** — an arbitrary local filesystem directory registered with
-  **Agendo: Add Manual Todo Root**. Its URI is already the todo root; it is not a workspace folder.
-
-The same numeric ID in two roots is a distinct todo, and cross-root dependency references are
-unsupported.
-
-Resolve the workspace folder / todo root before any todo lookup, ID resolution, dependency
-traversal, import, status change, or summary. Prefer an explicit file path or task context, or the
-active/registered root. In multi-root, never assume the first root; require explicit selection.
-
-**Tree mode** (`agendo.treeMode`, toggled by **Agendo: Toggle Tree Mode**):
-
-- **Single** — the tree shows the active root's todos directly, with no root container wrapper.
-- **Multi** — every registered root is a named, collapsible top-level root node with its own isolated
-  child hierarchy. Roots are never flattened, and bare IDs are never used across roots.
-
-MCP todo tools accept an optional `workspaceFolder` that selects any registered workspace or manual
-root by label/basename or exact absolute path. When labels collide, use the exact absolute path.
-When multiple roots are registered and the call cannot be disambiguated, the tool rejects the call
-rather than guessing. The read-only diagnostics tool (`get_problems`) follows the same model: omit
-`workspaceFolder` for a single root, provide it when multiple roots are open.
-
-Use **Agendo: Choose Workspace Folder** to switch the active workspace folder (saved with the
-workspace). Use **Agendo: Choose Root** to select the todo directory within the active folder — the
-former picks the workspace folder, the latter picks the relative todo root path within it. Use
-**Agendo: Add Manual Todo Root** / **Remove Manual Todo Root** to register or drop a manual root.
-
-
-CodeQL and SonarQube todos use separate `cql-` and `sq-` IDs and source-specific folders. The skill
-can work on those imported todos, but it does not fetch scanner alerts; use **Agendo: Import
-Code-Scanning Todos...** in the extension for server-scanner imports. When inspecting live
-SonarQube IDE diagnostics, the skill prefers a host-provided VS Code Problems tool and falls back to
-Agendo's read-only MCP diagnostics tool when that is unavailable. IDE diagnostics are a point-in-time
-snapshot, not a complete SonarQube server scan.
-
-## Keep work resumable
-
-For non-trivial work, the skill maintains two complementary sections:
-
-- **Resume Context** — a compact current state and one concrete next step
-- **Work Log** — dated history of changes, commands, tests, and learnings
-
-For example:
+For work that spans sessions, keep a short **Resume Context** and date entries in the **Work
+Log**. Record changes, decisions, and verification in the log. Resume Context gives the next session a specific action.
 
 ```markdown
 ## Resume Context
@@ -114,22 +66,69 @@ For example:
 **Next step:** Verify the extension in a development host.
 ```
 
-Dependencies remain the source of truth for blockers. The skill does not require owners, assignments,
-or a team mode, so the same files work across personal sessions, agents, and shared repositories.
+The work-session canvas, when available, works with the same Markdown todo. To audit stale
+todos, use `/agendo review all todos`. It covers all non-terminal work, including the backlog,
+and presents proposed updates for approval.
 
-When the extension's work-session canvas is available, the skill can open it for the active todo. The
-canvas edits the same Markdown file and is optional; the skill's file-based workflow does not depend
-on it.
+## Use Agendo MCP
 
-## Reconcile stale todos
+Use **Agendo: Show MCP Configuration** or **Agendo: Show Kilo MCP Configuration** to get
+the server entry for your agent host. Once connected, the skill uses MCP first for supported
+operations. It creates todos and edits Markdown prose through the filesystem.
 
-Use `/agendo review all todos` when task status or descriptions may no longer match the repository.
-The skill checks todos, gathers focused code evidence, and returns proposed updates for approval. It
-reviews all non-terminal work, including the backlog, and continues in stable ID batches when needed.
-It does not silently rewrite history or mark work complete; completion requires verified acceptance
-criteria.
+| Tool | Use it for |
+| --- | --- |
+| `get_todo_context` | Read the todo path and root, technical details, criteria progress, dependencies, resume context, recent work log, and scanner evidence |
+| `get_todo_file` | Find the file path when that is all you need |
+| `get_dependencies` | Inspect blockers and dependents, with paths for unambiguous todos |
+| `list_groups`, `list_group_members` | Inspect group status counts, paths, and member progress |
+| `set_status`, `set_priority`, `set_group`, `toggle_criterion` | Update lifecycle, priority, group, or a checklist item |
+
+`get_todo_context` returns the five newest work-log entries by default. Check
+`workLogTruncated` to see if there is more history. Set `workLogLimit` to a value from 0 to
+100, or set `includeMarkdown: true` for the complete file, including custom sections.
+
+For todo MCP calls, `workspaceFolder` accepts a registered workspace or manual root by name
+or absolute path. Use the absolute path when names collide. Always pass the full scanner todo
+ID, such as `sq-027` or `cql-001`.
+
+### Check live VS Code diagnostics
+
+1. Identify the target VS Code window, workspace folder, and file
+2. Open the file in that window and confirm the analyzer has processed its current contents
+3. Call Agendo MCP `get_problems` for the file, or use the host's VS Code Problems tool if
+   Agendo MCP is unavailable
+
+`get_problems` reads diagnostics already published by the editor, including diagnostics for
+unsaved changes when available. An empty result is inconclusive until analysis finishes.
+A confirmed result describes the editor at capture time. The SonarQube server import is a
+separate workflow.
+
+If routing returns `ambiguous_window`, call `list_diagnostic_bridges` and match
+`workspaceName` and `availableWorkspaceFolders` to the intended window. Pass its ID as
+`bridgeId`, then use `workspaceFolder` for the open folder within that window and `path` for
+the file relative to it. Confirm the folder in `resolvedWorkspaceFolder`. If a window restarts
+or its ID is stale, list the bridges again.
+
+## Work with scanner imports
+
+Run **Agendo: Import Code-Scanning Todos…** in VS Code to retrieve server results. Choose
+CodeQL or SonarQube, then reuse that scanner's last successful configuration for the active
+root or choose a new branch and grouping. The skill can work on the resulting todos through
+MCP. Their `cql-` and `sq-` IDs and lifecycle folders stay with their scanner source.
+
+Refreshing the same source, branch, and grouping updates existing todos by stable finding ID.
+A successful refresh clears ordinary findings absent from that scope. A successful direct
+SonarQube duplication response with no blocks also clears the tracked duplication. Open
+findings and failed duplication checks still require review.
+
+Scanner findings and test verification have separate criteria. An import can complete the todo
+once all findings clear and the remaining criteria are checked. A completed todo reopens in
+progress when it no longer meets those conditions. Preserve `scan_identity` and the managed
+evidence and resume markers. Keep human verification notes in the Work Log.
 
 ## Further reading
 
 - [Agendo extension overview](../README.md)
 - [Bundled skill instructions](../resources/skill/SKILL.md)
+- [Todo reconciliation workflow](../resources/skill/reconcile.md)

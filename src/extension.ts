@@ -87,6 +87,44 @@ function computeDiscoveryDirectories(
   return workspaceAlias ? [...directories, workspaceAlias] : directories;
 }
 
+/**
+ * Keep the on-disk `.agendo-config.json` and gitignoreTodos `.gitignore`
+ * projections in sync across every registered root. The config file is written
+ * through the base config service (a per-root target preserves the
+ * folder-scoped `agendo.root` value), and the gitignore projection is applied
+ * through each root's registry-bound config context so no root is left with a
+ * stale `.gitignore` when settings change or roots are added/removed.
+ */
+let rootConfigProjectionQueue: Promise<void> = Promise.resolve();
+
+export function syncAllRootConfigProjections(
+  registry: TodoRootRegistry,
+  config: ConfigService,
+): Promise<void> {
+  const sync = rootConfigProjectionQueue.then(() =>
+    applyAllRootConfigProjections(registry, config),
+  );
+  rootConfigProjectionQueue = sync.catch(() => {});
+  return sync;
+}
+
+async function applyAllRootConfigProjections(
+  registry: TodoRootRegistry,
+  config: ConfigService,
+): Promise<void> {
+  const roots = registry.getRoots();
+  if (roots.length === 0) {
+    await config.writeConfigFile();
+    return;
+  }
+  // Phase the projections: config files must fully settle (created or removed)
+  // before any gitignore gate evaluates shouldWriteProjection, so a root whose
+  // projection is created or removed by this sync is never gated on stale
+  // state. Concurrent check-then-act would be non-deterministic.
+  await Promise.all(roots.map((root) => config.writeConfigFile({}, root)));
+  await Promise.all(registry.getContexts().map((ctx) => ctx.config.applyGitignore()));
+}
+
 export async function activate(context: vscode.ExtensionContext) {
   out`${Settings.Identifier} activated`;
 
@@ -354,14 +392,14 @@ export async function activate(context: vscode.ExtensionContext) {
   // Keep the on-disk config projection and gitignore in sync on activation and
   // whenever relevant settings change. Rapid config changes (e.g. quickly
   // toggling a setting) coalesce into a single debounced repository refresh.
-  await config.writeConfigFile();
-  await config.applyGitignore();
+  const syncRootConfigProjections = () =>
+    syncAllRootConfigProjections(registry, config);
+  await syncRootConfigProjections();
   let refreshTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (event.affectsConfiguration(Settings.Identifier)) {
-        await config.writeConfigFile();
-        await config.applyGitignore();
+        await syncRootConfigProjections();
         if (event.affectsConfiguration(`${Settings.Identifier}.${Settings.ViewMode}`)) {
           skillStatusTreeProvider.refresh();
         }
@@ -400,9 +438,11 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeWorkspaceFolders(async () => {
       config.refreshActiveFolder();
       await repository.rebindRoot();
+      await syncRootConfigProjections();
       problemsBridge.refreshDiscoveryDirectories(computeDiscoveryDirectories(context, registry.getRoots()));
     }),
     registry.onDidChange(async () => {
+      await syncRootConfigProjections();
       problemsBridge.refreshDiscoveryDirectories(computeDiscoveryDirectories(context, registry.getRoots()));
     }),
   );

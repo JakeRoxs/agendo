@@ -14,6 +14,7 @@ import {
   fetchSonarQubeBranches,
   fetchSonarQubeCli,
   fetchSonarQubeCliBranches,
+  getTrackedSonarDuplications,
   importScanningFindings,
   ScanningImportCancelledError,
   type ScanningFinding,
@@ -912,8 +913,8 @@ suite("native code scanning", () => {
       mock(
         vscode.window,
         "showQuickPick",
-        async (items: Array<{ source?: string; grouping?: string; branch?: string; value?: string }>) => {
-          if (items[0].value) return reuseLast ? items[0] : items[1];
+        async (items: Array<{ source?: string; grouping?: string; branch?: string; reuse?: boolean }>) => {
+          if (items[0].reuse !== undefined) return reuseLast ? items[0] : items[1];
           if (items[0].source) return cancelSourcePicker ? undefined : items[0];
           if ("branch" in items[0]) return items[branchIndex];
           assert.deepStrictEqual(
@@ -1055,7 +1056,7 @@ suite("native code scanning", () => {
       mock(configuration, "set", async () => {});
       mock(configuration, "get", () => "");
       mock(vscode.window, "showQuickPick", async (items: Array<Record<string, unknown>>) => {
-        if (items[0].value) return reuse ? items[0] : items[1];
+        if (items[0].reuse !== undefined) return reuse ? items[0] : items[1];
         if (items[0].source) return items.find((item) => item.source === "sonarqube");
         if (items[0].cli !== undefined) return items.find((item) => item.cli === false);
         if ("branch" in items[0]) return items.find((item) => item.branch === undefined);
@@ -1098,7 +1099,7 @@ suite("native code scanning", () => {
         } as never,
         {
           config: { getWorkspaceFolder: () => ({ uri: root }) },
-          repository: { refresh: async () => {} },
+          repository: { refresh: async () => {}, getTodos: () => [] },
         } as never,
       );
       const command = callbacks.get(Command.ImportCodeScanning);
@@ -1128,7 +1129,7 @@ suite("native code scanning", () => {
     }
   });
 
-  test("reimport preserves edits, terminal lifecycle, and identity after moves", async () => {
+  test("reimport preserves edits, priority, and identity after moving a todo", async () => {
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
     const status = new StatusService(config, repository);
     const completed = await status.setStatus(repository.getTodos()[0], "completed");
@@ -1145,9 +1146,9 @@ suite("native code scanning", () => {
     ]);
     assertImportCounts(result, { created: 0, updated: 1 });
     const todo = repository.getTodos()[0];
-    assert.strictEqual(todo.status, "completed");
+    assert.strictEqual(todo.status, "in-progress");
     assert.strictEqual(todo.priority, "p3");
-    assert.strictEqual(todo.folder, "code-scanning/codeql/done");
+    assert.strictEqual(todo.folder, "code-scanning/codeql");
     const content = await readText(todo.uri);
     assert.ok(content.includes("My investigation notes"));
     assert.ok(content.includes("Updated evidence"));
@@ -1341,6 +1342,40 @@ suite("native code scanning", () => {
     );
   });
 
+  test("CodeQL adapter fetches and resolves every inactive alert state", async () => {
+    const requestedStates: string[] = [];
+    const states = ["open", "closed", "dismissed", "fixed"] as const;
+    const scan = await fetchCodeQL(root.fsPath, async (args) => {
+      if (args[0] === "repo") {
+        return { stdout: "owner/repo\n" };
+      }
+      const request = new URL(`https://api.github.com/${args[1]}`);
+      const state = request.searchParams.get("state") ?? "";
+      requestedStates.push(state);
+      return {
+        stdout: JSON.stringify([
+          [
+            {
+              number: states.indexOf(state as (typeof states)[number]) + 1,
+              state,
+              rule: { id: "js/rule" },
+              most_recent_instance: {
+                location: { path: "src/example.ts" },
+                message: { text: `Issue is ${state}` },
+              },
+            },
+          ],
+        ]),
+      };
+    });
+
+    assert.deepStrictEqual(requestedStates.sort(), [...states].sort());
+    assert.deepStrictEqual(
+      scan.findings.map(({ resolved }) => resolved),
+      [false, true, true, true],
+    );
+  });
+
   test("CodeQL branch discovery returns the repository default branch", async () => {
     const calls: string[][] = [];
     const branches = await fetchCodeQLBranches(root.fsPath, async (args) => {
@@ -1391,9 +1426,19 @@ suite("native code scanning", () => {
   test("SonarQube pagination encodes project keys and preserves component paths", async () => {
     const original = globalThis.fetch;
     const requests: URL[] = [];
+    const progress: Array<[number, string]> = [];
     globalThis.fetch = (async (url, options) => {
       requests.push(new URL(String(url)));
       assert.strictEqual(options?.redirect, "error");
+      if (requests[requests.length - 1].pathname.endsWith("/api/project_branches/list")) {
+        return new Response(JSON.stringify({
+          branches: [{
+            name: "feature/branch-selector",
+            isMain: false,
+            analysisDate: "2026-10-05T10:00:00-0700",
+          }],
+        }));
+      }
       if (requests[requests.length - 1].pathname.endsWith("/api/measures/component")) {
         return new Response(
           JSON.stringify({
@@ -1445,9 +1490,18 @@ suite("native code scanning", () => {
         "org:project",
         "test-token",
         undefined,
-        undefined,
-        "feature/branch-selector",
+        { branch: "feature/branch-selector", reportProgress: (message) => progress.push([requests.length, message]) },
       );
+      assert.deepStrictEqual(progress, [
+        [0, "Fetching issues…"],
+        [1, "Fetching issues: 1/2"],
+        [2, "Fetching issues: 2/2"],
+        [2, "Fetching rule details: 0/1"],
+        [3, "Fetching rule details: 1/1"],
+        [3, "Checking duplication: 0/1 files"],
+        [4, "Checking duplication: 1/1 files"],
+        [4, "Reading analysis metadata…"],
+      ]);
       assert.strictEqual(result.branch, "feature/branch-selector");
       assert.strictEqual(result.findings.length, 2);
       assert.strictEqual(result.findings[0].path, "src/example.ts");
@@ -1457,8 +1511,8 @@ suite("native code scanning", () => {
       assert.strictEqual(requests[0].searchParams.get("componentKeys"), "org:project");
       assert.strictEqual(
         requests.length,
-        4,
-        "fetch issues, rule explanation, and duplication metrics",
+        5,
+        "fetch analysis date, issues, rule explanation, and duplication metrics",
       );
       const ruleRequest = requests.find((r) => r.pathname.endsWith("/api/rules/show"));
       assert.strictEqual(ruleRequest?.searchParams.get("key"), "ts:S1");
@@ -1479,7 +1533,7 @@ suite("native code scanning", () => {
         result.scope,
         result.findings,
         "file",
-        { branch: result.branch },
+        { branch: result.branch, analyzedAt: result.analyzedAt, analysisBranch: result.analysisBranch },
       );
       const content = await readText(repository.getTodos()[0].uri);
       assert.strictEqual(
@@ -1487,6 +1541,9 @@ suite("native code scanning", () => {
         "feature/branch-selector",
       );
       assert.match(content, /\*\*Branch:\*\* feature\/branch-selector/);
+      assert.match(content, /scan_analyzed_at: "2026-10-05T17:00:00.000Z"/);
+      assert.match(content, /scan_analysis_branch: "feature\/branch-selector"/);
+      assert.match(content, /scan_refreshed_at: "/);
       assert.match(content, /### Rule: Use a comparison function/);
       assert.match(content, /Why this matters/);
       const updated = updateScanningEvidence(
@@ -1497,6 +1554,40 @@ suite("native code scanning", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+
+  test("SonarQube import skips closed history but reconciles an existing issue by status", async () => {
+    const makeIssue = (key: string, status: Record<string, unknown>) => ({
+      key,
+      rule: "ts:S1",
+      severity: "MAJOR",
+      message: "Issue",
+      component: `project:src/${key}.ts`,
+      ...status,
+    });
+    const active = makeIssue("tracked", { issueStatus: "OPEN", status: "RESOLVED", resolution: "FIXED" });
+    const closed = makeIssue("old", { status: "CLOSED" });
+    let issues = [active, closed];
+    const request = async (url: URL) => {
+      if (url.pathname.endsWith("/issues/search")) return { issues, paging: { total: issues.length } };
+      if (url.pathname.endsWith("/rules/show")) return { rule: { key: "ts:S1", name: "Rule" } };
+      return {};
+    };
+    const first = await fetchSonarQube("https://sonar.example", "project", "", request);
+    assert.deepStrictEqual(first.findings.map((finding) => finding.resolved), [false, true]);
+    const imported = await importScanningFindings(config, repository, "sonarqube", first.scope, first.findings);
+    assert.strictEqual(imported.created, 1);
+    assert.match(await readText(repository.getTodos()[0].uri), /\*\*Latest analysis reported by SonarQube:\*\* Unknown/);
+
+    issues = [makeIssue("tracked", { issueStatus: "FIXED" }), closed];
+    const second = await fetchSonarQube("https://sonar.example", "project", "", request);
+    const refreshed = await importScanningFindings(config, repository, "sonarqube", second.scope, second.findings);
+    assert.strictEqual(refreshed.created, 0);
+    assert.strictEqual(refreshed.autoCompleted, 0);
+    assert.strictEqual(refreshed.changes.changed, 1);
+    const content = await readText(repository.getTodos()[0].uri);
+    assert.match(content, /- \[x\] \[tracked\]/);
+    assert.match(content, /- \[ \] Verify changes with tests and a new scan/);
   });
 
   test("SonarQube branch discovery includes the main branch and encoded project key", async () => {
@@ -1580,6 +1671,7 @@ suite("native code scanning", () => {
 
   test("SonarQube CLI imports share pagination, encoding, and identity with direct imports", async () => {
     const calls: string[][] = [];
+    const progress: string[] = [];
     const run = async (args: string[], cwd: string) => {
       assert.strictEqual(cwd, root.fsPath);
       calls.push(args);
@@ -1589,6 +1681,12 @@ suite("native code scanning", () => {
       }
       assert.deepStrictEqual(args.slice(0, 2), ["api", "get"]);
       const url = new URL(args[2], "https://sonar.example");
+      if (url.pathname === "/api/project_branches/list") {
+        assert.strictEqual(url.searchParams.get("project"), "org:project & test");
+        return JSON.stringify({
+          branches: [{ name: "feature/branch-selector", analysisDate: "2026-10-05T10:00:00Z" }],
+        });
+      }
       if (url.pathname === "/api/measures/component") {
         return JSON.stringify({
           component: {
@@ -1627,10 +1725,15 @@ suite("native code scanning", () => {
       "org:project & test",
       run,
       "feature/branch-selector",
+      (message) => progress.push(message),
     );
+    assert.strictEqual(progress[0], "Fetching issues…");
+    assert.ok(progress.includes("Fetching issues: 1/2"));
+    assert.ok(progress.includes("Checking duplication: 1/1 files"));
     const callTypes = calls.map((args) => args[0]);
-    assert.strictEqual(callTypes.filter((t) => t === "auth").length, 8);
-    assert.strictEqual(callTypes.filter((t) => t === "api").length, 4);
+    assert.strictEqual(callTypes.filter((t) => t === "auth").length, 10);
+    assert.strictEqual(callTypes.filter((t) => t === "api").length, 5);
+    assert.strictEqual(result.analyzedAt, "2026-10-05T10:00:00.000Z");
     assert.strictEqual(result.scope, "https://sonar.example/context/#org:project & test");
     assert.strictEqual(result.branch, "feature/branch-selector");
     assert.strictEqual(result.findings.length, 2);
@@ -2109,15 +2212,22 @@ suite("native code scanning", () => {
       ],
       rules: [],
     };
-    const updated = updateFindingsChecklist(content, [finding1], snapshot);
+    const updated = updateFindingsChecklist(content, snapshot);
     assert.ok(updated.includes("[cql-100]"));
     assert.ok(updated.includes("(not returned)"));
     assert.ok(updated.includes("Verify changes with tests and a new scan"));
 
-    // Verify checked state is preserved across refreshes
     const checkedContent = updated.replace("- [ ] [cql-100]", "- [x] [cql-100]");
-    const refreshed = updateFindingsChecklist(checkedContent, [finding1], snapshot);
-    assert.ok(refreshed.includes("- [x] [cql-100]"));
+    const refreshed = updateFindingsChecklist(checkedContent, {
+      ...snapshot,
+      findings: [
+        { ...finding1, returned: true, resolved: false },
+        { ...finding2, returned: false, resolved: true },
+      ],
+    });
+    assert.ok(refreshed.includes("- [ ] [cql-100]"));
+    assert.ok(refreshed.includes("- [x] [cql-101]"));
+    assert.strictEqual(refreshed.match(/\[cql-101\]/g)?.length, 1);
     assert.ok(refreshed.includes("(not returned)"));
   });
 
@@ -2236,12 +2346,16 @@ suite("native code scanning", () => {
     );
   });
 
-  test("auto-completes scanner todo when all findings are resolved", async () => {
+  test("auto-completes scanner todo once findings are resolved and verification is checked", async () => {
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "finding");
     assert.strictEqual(repository.getTodos().length, 1);
     const todo = repository.getTodos()[0];
     assert.strictEqual(todo.status, "pending");
     assert.ok(todo.folder === "code-scanning/codeql");
+    const verified = (await readText(todo.uri))
+      .replace("- [ ] Review each finding", "- [x] Review each finding")
+      .replace("- [ ] Verify changes", "- [x] Verify changes");
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(verified, "utf8"));
 
     const result = await importScanningFindings(
       config,
@@ -2263,7 +2377,8 @@ suite("native code scanning", () => {
 
     const content = await readText(completed.uri);
     assert.match(content, /^status: completed$/m);
-    assert.match(content, /Auto-completed by scanner import/);
+    assert.match(content, /1 resolved, 0 open, 0 unknown. Status changed to completed/);
+    assert.match(content, /- \[x\] \[42\]/);
     assert.match(content, /scan_identity:/);
     assert.match(content, /scan_source: codeql/);
     assert.match(content, /scan_scope: "owner\/repo"/);
@@ -2274,6 +2389,101 @@ suite("native code scanning", () => {
     assert.match(content, /scan_refreshed_at:/);
     // The pending file should have been moved; no pending version remains.
     assert.ok(!repository.getTodos().some((t) => t.id === todo.id && t.status !== "completed"));
+  });
+
+  test("reopens a completed file import and preserves human notes while reconciling findings", async () => {
+    const scope = "owner/repo";
+    const second = { ...finding, id: "43", resolved: false };
+    await importScanningFindings(config, repository, "codeql", scope, [finding, second]);
+    const original = repository.getTodos()[0];
+    const completed = await new StatusService(config, repository).setStatus(original, "completed");
+    assert.ok(completed);
+    const content = (await readText(completed))
+      .replace("- [ ] [43]", "- [x] [43]")
+      .replace("- [ ] Review each finding", "- [x] Review each finding")
+      .replace("- [ ] Verify changes", "- [x] Verify changes");
+    await vscode.workspace.fs.writeFile(completed, Buffer.from(
+      `${content}\n## Notes\n\nKeep this note.\n\n## Work Log\n\n### 2026-01-01 - Human verification\n\nKeep this entry.\n`,
+      "utf8",
+    ));
+    const result = await importScanningFindings(config, repository, "codeql", scope, [
+      { ...finding, resolved: true },
+      { ...finding, id: "44", resolved: false },
+    ]);
+
+    assert.strictEqual(result.created, 0);
+    assert.strictEqual(result.reopened, 1);
+    assert.deepStrictEqual(result.reviewRequired, [original.id]);
+    const reopened = repository.getTodos()[0];
+    assert.strictEqual(reopened.id, original.id);
+    assert.strictEqual(reopened.status, "in-progress");
+    assert.strictEqual(reopened.priority, original.priority);
+    assert.strictEqual(reopened.folder, "code-scanning/codeql");
+    assert.strictEqual(reopened.frontmatter.scan_identity, original.frontmatter.scan_identity);
+    assert.strictEqual(reopened.frontmatter.scan_review_required, true);
+    await assert.rejects(fs.stat(completed.fsPath), { code: "ENOENT" });
+    const refreshed = await readText(reopened.uri);
+    assert.match(refreshed, /^status: in-progress$/m);
+    assert.match(refreshed, /- \[x\] \[42\]/);
+    assert.match(refreshed, /- \[x\] \[43\].*\(not returned\)/);
+    assert.match(refreshed, /- \[ \] \[44\]/);
+    assert.match(refreshed, /- \[ \] Verify changes/);
+    assert.strictEqual(refreshed.match(/^## Work Log$/gm)?.length, 1);
+    assert.match(refreshed, /Keep this note/);
+    assert.match(refreshed, /Keep this entry/);
+    assert.match(refreshed, /Scanner results retrieved at .*1 resolved, 1 open, 0 unknown, 1 cleared/);
+  });
+
+  test("refreshes tracked SonarQube duplications without relying on returned ordinary issues", async () => {
+    const server = "https://sonar.example/context/";
+    const project = "project";
+    const branch = "feature/cleanup";
+    const scope = `${server}#${project}`;
+    const tracked = {
+      ...finding,
+      id: "dup-project-src/example.ts",
+      rule: "sonarqube:duplicated_lines",
+      url: `${server}project/issues?id=project`,
+      resolved: false,
+    };
+    await importScanningFindings(config, repository, "sonarqube", scope, [tracked], "file", { branch });
+    const stored = await getTrackedSonarDuplications(repository, server, project, "file", branch);
+    assert.strictEqual(stored.length, 1);
+    assert.strictEqual(stored[0].id, tracked.id);
+    assert.deepStrictEqual(await getTrackedSonarDuplications(repository, server, project, "file", "main"), []);
+
+    let duplicationResponse: unknown;
+    const request = async (url: URL) => {
+      if (url.pathname.endsWith("/issues/search")) return { issues: [], paging: { total: 0 } };
+      if (url.pathname.endsWith("/project_branches/list")) return {};
+      assert.strictEqual(url.pathname, "/context/api/duplications/show");
+      assert.strictEqual(url.searchParams.get("key"), "project:src/example.ts");
+      assert.strictEqual(url.searchParams.get("branch"), branch);
+      if (duplicationResponse instanceof Error) throw duplicationResponse;
+      return duplicationResponse;
+    };
+    for (const [response, expected] of [
+      [{ duplications: [{ blocks: [{ from: 1, size: 10, _ref: "1" }] }] }, false],
+      [new Error("SonarQube request failed"), undefined],
+      [{ errors: [{ msg: "Not authorized" }] }, undefined],
+      [{}, true],
+      [{ files: {} }, true],
+      [{ duplications: [] }, true],
+    ] as const) {
+      duplicationResponse = response;
+      const scan = await fetchSonarQube(server, project, "", request, { branch, trackedDuplications: stored });
+      assert.strictEqual(scan.findings.length, expected === undefined ? 0 : 1);
+      assert.strictEqual(scan.findings[0]?.resolved, expected);
+      const result = await importScanningFindings(config, repository, "sonarqube", scope, scan.findings, "file", { branch });
+      assert.strictEqual(result.autoCompleted, 0);
+      const todo = repository.getTodos()[0];
+      assert.strictEqual(todo.frontmatter.scan_review_required, true);
+      const content = await readText(todo.uri);
+      assert.match(content, expected === true
+        ? /- \[x\] \[dup-project-src\/example.ts\]/
+        : /- \[ \] \[dup-project-src\/example.ts\]/);
+      if (expected === undefined) assert.match(content, /1 unknown/);
+    }
   });
 
   test("keeps scanner todo status when some findings are resolved and some remain open", async () => {
