@@ -108,7 +108,7 @@ export function resolveWorkspaceRoot(installDir, cwd = process.cwd()) {
   }
 }
 
-function normalizeDependencies(value) {
+function frontmatterList(value) {
   let list;
   if (Array.isArray(value)) {
     list = value;
@@ -117,7 +117,11 @@ function normalizeDependencies(value) {
   } else {
     list = [];
   }
-  return [...new Set(list.map(String).filter(id => TODO_ID_RE.test(id)))];
+  return list;
+}
+
+function normalizeDependencies(value) {
+  return [...new Set(frontmatterList(value).map(String).filter(id => TODO_ID_RE.test(id)))];
 }
 
 function readJson(path) {
@@ -136,6 +140,23 @@ function configuredRoot(workspaceRoot) {
   } catch {
     return null;
   }
+}
+
+/** Resolve the primary todo roots without their scanner subdirectories. */
+export function todoRootLocations(workspaceRoot, rootMode = "workspace") {
+  if (rootMode === "manual") return [workspaceRoot];
+  const custom = configuredRoot(workspaceRoot);
+  const roots = [...new Set([...(custom ? [custom] : []), ...TODO_DIRS])];
+  return roots.map(dir => resolve(workspaceRoot, dir));
+}
+
+/** Resolve the configured primary todo root, honoring legacy defaults only when no custom root is set. */
+export function primaryTodoRoot(workspaceRoot, rootMode = "workspace") {
+  if (rootMode === "manual") return workspaceRoot;
+  const custom = configuredRoot(workspaceRoot);
+  if (custom) return resolve(workspaceRoot, custom);
+  const roots = todoRootLocations(workspaceRoot, rootMode);
+  return roots.find(root => existsSync(root)) ?? roots[0];
 }
 
 /** Resolve the state-folder names from a `.agendo-config.json` projection, falling back to defaults. */
@@ -168,10 +189,7 @@ export function todoLocations(workspaceRoot, rootMode = "workspace") {
       dirs: ['', ...Object.values(folders)].map(sub => join(sourceBase, sub)),
     }));
   }
-  const custom = configuredRoot(workspaceRoot);
-  const roots = [...new Set([...(custom ? [custom] : []), ...TODO_DIRS])];
-  return roots.flatMap(dir => {
-    const base = resolve(workspaceRoot, dir);
+  return todoRootLocations(workspaceRoot, rootMode).flatMap(base => {
     const config = readJson(join(base, '.agendo-config.json')) ?? {};
     const folders = folderNames(config);
     return [base, join(base, 'code-scanning', 'codeql'), join(base, 'code-scanning', 'sonarqube')]
@@ -209,6 +227,7 @@ export function listTodoSummaries(workspaceRoot, rootMode = "workspace") {
     const { frontmatter, body } = parseFrontmatter(readFileSync(filePath, 'utf-8'));
     byId.set(nameMatch[1], {
       id: nameMatch[1],
+      filePath,
       title: frontmatter.title || body.match(/^#\s+(\S.*)$/m)?.[1].trim() || `Todo ${nameMatch[1]}`,
       status: nameMatch[2],
       priority: nameMatch[3],
@@ -236,6 +255,7 @@ export function getRelations(todoId, workspaceRoot, rootMode = "workspace") {
     const ambiguous = !!dep.ambiguous;
     return {
       id, title, status, priority,
+      filePath: ambiguous ? undefined : dep.filePath,
       satisfied: !ambiguous && TERMINAL_STATUSES.includes(status),
       ambiguous,
       circular: dep.dependencies.includes(todoId)
@@ -245,7 +265,11 @@ export function getRelations(todoId, workspaceRoot, rootMode = "workspace") {
   const dependents = [...all.values()]
     .filter(t => t.dependencies.includes(todoId))
     .sort((a, b) => a.id.localeCompare(b.id))
-    .map(({ id, title, status, priority }) => ({ id, title, status, priority, active: !TERMINAL_STATUSES.includes(status) && status !== 'backlogged' }));
+    .map(({ id, title, status, priority, filePath, ambiguous }) => ({
+      id, title, status, priority, ambiguous,
+      filePath: ambiguous ? undefined : filePath,
+      active: !TERMINAL_STATUSES.includes(status) && status !== 'backlogged'
+    }));
 
   return {
     blocked: dependencies.some(d => !d.satisfied),
@@ -413,11 +437,13 @@ function parseWorkLog(logText) {
     const heading = date.trim();
     const timestamp = heading.match(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})\b/);
     const day = heading.match(/\b\d{4}-\d{2}-\d{2}\b/);
-    const sortTime = timestamp ? Date.parse(timestamp[0]) : day ? Date.parse(`${day[0]}T00:00:00Z`) : Number.NEGATIVE_INFINITY;
+    let sortTime = Number.NEGATIVE_INFINITY;
+    if (timestamp) sortTime = Date.parse(timestamp[0]);
+    else if (day) sortTime = Date.parse(`${day[0]}T00:00:00Z`);
     workLog.push({ date: heading, content: rest.join('\n').trim(), sortTime, sourceOrder: sourceOrder++ });
   }
-  return workLog.sort((a, b) => b.sortTime - a.sortTime || a.sourceOrder - b.sourceOrder)
-    .map(({ date, content }) => ({ date, content }));
+  const sortedWorkLog = [...workLog].sort((a, b) => b.sortTime - a.sortTime || a.sourceOrder - b.sourceOrder);
+  return sortedWorkLog.map(({ date, content }) => ({ date, content }));
 }
 
 function computeValidation(ctx) {
@@ -465,14 +491,15 @@ function computeTitle(frontmatter, body, todoId) {
   return frontmatter.title || body.match(/^#\s+(\S.*)$/m)?.[1].trim() || `Todo ${todoId}`;
 }
 
-export function loadTodo(todoId, workspaceRoot, rootMode = "workspace") {
+export function loadTodo(todoId, workspaceRoot, rootMode = "workspace", { includeMarkdown = false } = {}) {
   assertTodoId(todoId);
   const filePath = findTodoFile(todoId, workspaceRoot, rootMode);
   if (!filePath) {
     throw new CanvasError('todo_not_found', `Todo ${todoId} not found`);
   }
 
-  const { frontmatter, body: rawBody } = parseFrontmatter(readFileSync(filePath, 'utf-8'));
+  const markdown = readFileSync(filePath, 'utf-8');
+  const { frontmatter, body: rawBody } = parseFrontmatter(markdown);
   const scannerBlock = rawBody.match(/<!-- agendo:scan-evidence:start -->([\s\S]*?)<!-- agendo:scan-evidence:end -->/);
   const scannerEvidence = extractScannerEvidenceFromBlock(scannerBlock);
   // Scanner explanations may contain headings and example checkboxes, not user-owned sections.
@@ -518,6 +545,7 @@ export function loadTodo(todoId, workspaceRoot, rootMode = "workspace") {
   return {
     id: todoId,
     filePath,
+    ...(includeMarkdown ? { markdown } : {}),
     criteria,
     workLog,
     description,
@@ -526,12 +554,24 @@ export function loadTodo(todoId, workspaceRoot, rootMode = "workspace") {
     triage: ['Findings', 'Proposed Solutions', 'Recommended Action']
       .map(heading => ({ heading, text: sectionText(heading) }))
       .filter(section => section.text),
+    technicalDetails: sectionText('Technical Details'),
+    resources: sectionText('Resources'),
+    notes: sectionText('Notes'),
+    relatedFileWork: sectionText('Related File Work'),
+    tags: frontmatterList(frontmatter.tags),
+    key: frontmatter.key || undefined,
+    parent: frontmatter.parent || undefined,
+    children: normalizeDependencies(frontmatter.children),
+    epic: frontmatter.epic === 'true',
+    supersededBy: frontmatter.superseded_by || undefined,
     title: computeTitle(frontmatter, body, todoId),
     status: filenameStatus || frontmatterStatus || 'pending',
     priority: filenamePriority || frontmatterPriority || 'p3',
     dependencies: normalizeDependencies(frontmatter.dependencies),
     group: frontmatter.group || undefined,
     validation,
+    scanIdentity: frontmatter.scan_identity || undefined,
+    scanBranch: frontmatter.scan_branch || undefined,
     scan: {
       source: frontmatter.scan_source || undefined,
       scope: frontmatter.scan_scope || undefined,
@@ -855,13 +895,23 @@ export function setTodoGroup(todoId, newGroup, workspaceRoot, rootMode = "worksp
   if (!filePath) throw new CanvasError('todo_not_found', `Todo ${todoId} not found`);
 
   const content = readFileSync(filePath, 'utf-8');
-  const eol = content.includes('\r\n') ? '\r\n' : '\n';
-  let lines = content.split(/\r?\n/);
-
+  const lines = content.split(/\r?\n/);
   const hasFrontmatter = lines[0].trim() === '---';
   if (hasFrontmatter && !lines.some((line, i) => i > 0 && line.trim() === '---')) {
     throw new CanvasError('invalid_input', 'Malformed frontmatter: missing closing ---');
   }
+  const { frontmatter } = parseFrontmatter(content);
+  const currentGroup = typeof frontmatter.group === 'string' ? frontmatter.group : undefined;
+  const nextGroup = trimmed || undefined;
+  if (currentGroup === nextGroup) {
+    return {
+      success: true,
+      message: nextGroup ? `Already ${nextGroup}` : 'Already cleared',
+      changed: false,
+    };
+  }
+
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
   updateGroupField(lines, trimmed, hasFrontmatter);
 
   const text = lines.join(eol);

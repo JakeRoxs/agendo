@@ -18,9 +18,9 @@ import {
   fetchSonarQubeBranches,
   fetchSonarQubeCli,
   fetchSonarQubeCliBranches,
+  getTrackedSonarDuplications,
   importScanningFindings,
   ScanningImportCancelledError,
-  type ScanningFinding,
   sonarQubeCliServer,
   sonarQubeDefaults,
   sonarQubeEnvironmentToken,
@@ -33,7 +33,7 @@ import {
   type ViewMode,
   viewModeLabel,
 } from "./todos/configService";
-import { TodoRootRegistry, type TodoRootDescriptor } from "./todos/rootRegistry";
+import { TodoRootRegistry, type RootContext, type TodoRootDescriptor } from "./todos/rootRegistry";
 import type { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
 import {
@@ -214,11 +214,7 @@ export function registerCommands(
     }
     scanning = true;
     try {
-      try {
-        await runScanningTodoRefresh(context, services, arg);
-      } finally {
-        await services.repository.refresh();
-      }
+      await runScanningTodoRefresh(context, services, arg);
     } catch (error) {
       vscode.window.showErrorMessage(
         `Scanner refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`,
@@ -296,8 +292,10 @@ async function runCodeScanningImport(
 ): Promise<void> {
   const workspace = getCodeScanningWorkspace(services);
   if (!workspace) return;
-  const savedConfig = readSavedScanningImport(context, services, workspace);
-  const selection = await chooseScanningImport(context, workspace, savedConfig);
+  const source = await chooseScanningSource();
+  if (!source) return;
+  const savedConfig = readSavedScanningImport(context, services, workspace, source.source);
+  const selection = await chooseScanningImport(context, workspace, source, savedConfig.value);
   if (!selection) return;
   await runScanningImport(context, services, workspace, savedConfig.key, selection);
 }
@@ -352,8 +350,12 @@ function readSavedScanningImport(
   context: vscode.ExtensionContext,
   services: CommandServices,
   workspace: vscode.WorkspaceFolder,
+  source: SavedScanningImport["source"],
 ): { key: string; value?: SavedScanningImport } {
-  const normalizedWorkspacePath = path.resolve(workspace.uri.fsPath).replace(/\\/g, "/");
+  const normalizedWorkspacePath = path
+    .resolve(workspace.uri.fsPath)
+    .split("\\")
+    .join("/");
   let normalizedRootId = normalizedWorkspacePath;
   while (normalizedRootId.endsWith("/") && normalizedRootId.length > 1) {
     normalizedRootId = normalizedRootId.slice(0, -1);
@@ -361,8 +363,12 @@ function readSavedScanningImport(
   const rootId =
     services.rootRegistry?.getActiveRoot()?.id ??
     (normalizedRootId || "/");
-  const key = `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
-  return { key, value: validateSavedScanningImport(context.workspaceState.get<unknown>(key)) };
+  const legacyKey = `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
+  const key = `agendo.codeScanningImportBySource.${encodeURIComponent(rootId)}.${source}`;
+  const saved = validateSavedScanningImport(context.workspaceState.get<unknown>(key));
+  const legacy = validateSavedScanningImport(context.workspaceState.get<unknown>(legacyKey));
+  if (saved?.source === source) return { key, value: saved };
+  return { key, value: legacy?.source === source ? legacy : undefined };
 }
 
 function validateSavedScanningImport(value: unknown): SavedScanningImport | undefined {
@@ -393,39 +399,34 @@ function isValidSavedSonarServer(server: string): boolean {
 async function chooseScanningImport(
   context: vscode.ExtensionContext,
   workspace: vscode.WorkspaceFolder,
-  savedConfig: { key: string; value?: SavedScanningImport },
+  source: ScanningImportSource,
+  saved?: SavedScanningImport,
 ): Promise<ScanningSelection | undefined> {
-  const saved = savedConfig.value;
-  const choice = await chooseScanningSource(saved);
-  if (!choice) return undefined;
-  const { source, reuse } = choice;
+  let reuse = false;
+  if (saved) {
+    const mode = await vscode.window.showQuickPick(
+      [
+        {
+          label: "Use last configuration",
+          description: `${saved.branch ?? "Default branch"} · by ${saved.grouping}`,
+          detail: saved.sonar ? `${saved.sonar.project} · ${saved.sonar.server}` : undefined,
+          reuse: true,
+        },
+        { label: "Choose configuration", reuse: false },
+      ],
+      { title: `${source.label} import configuration` },
+    );
+    if (!mode) return undefined;
+    reuse = mode.reuse;
+  }
   const sonar = await chooseScanningSonar(context, workspace, source, reuse, saved);
   if (source.source === "sonarqube" && !sonar) return undefined;
   const branches = await loadScanningBranches(workspace, source, sonar);
   return chooseScanningBranchAndGrouping(source, branches, reuse, saved, sonar);
 }
 
-async function chooseScanningSource(
-  saved?: SavedScanningImport,
-): Promise<{ source: ScanningImportSource; reuse: boolean } | undefined> {
-  const mode = saved
-    ? await vscode.window.showQuickPick(
-        [
-          { label: "Use last configuration", description: `${saved.source === "codeql" ? "CodeQL" : "SonarQube"} · ${saved.branch ?? "default branch"} · by ${saved.grouping}`, value: "reuse" as const },
-          { label: "Choose configuration", description: "Pick source, branch, and grouping again", value: "edit" as const },
-        ],
-        { placeHolder: "Repeat the previous code-scanning import?" },
-      )
-    : { value: "edit" as const };
-  if (!mode) return undefined;
-  const reuse = mode.value === "reuse" && !!saved;
-  let source: ScanningImportSource | undefined;
-  if (reuse && saved) {
-    source = saved.source === "codeql"
-      ? { label: "CodeQL", source: "codeql" }
-      : { label: "SonarQube", source: "sonarqube" };
-  } else {
-    source = await vscode.window.showQuickPick(
+async function chooseScanningSource(): Promise<ScanningImportSource | undefined> {
+  return vscode.window.showQuickPick(
     [
       {
         label: "CodeQL",
@@ -439,12 +440,7 @@ async function chooseScanningSource(
       },
     ],
     { placeHolder: "Import code-scanning todos from..." },
-    );
-  }
-  if (!source) {
-    return undefined;
-  }
-  return { source, reuse };
+  );
 }
 
 async function chooseScanningBranchAndGrouping(
@@ -583,7 +579,10 @@ async function runScanningImport(
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Importing ${source.label} todos...` },
     async (progress, token) => {
-      const scan = await loadScanningFindings(workspace, source, sonar, branch.branch);
+      const scan = await loadScanningFindings(
+        repository, workspace, source, sonar, branch.branch, grouping.grouping,
+        { reportProgress: (message) => progress.report({ message }) },
+      );
       if (!scan) return;
       if (token.isCancellationRequested) {
         vscode.window.showInformationMessage(`${source.label} import cancelled before any todos were written.`);
@@ -591,6 +590,7 @@ async function runScanningImport(
       }
       let result: Awaited<ReturnType<typeof importScanningFindings>>;
       try {
+        progress.report({ message: "Preparing findings…" });
         result = await importScanningFindings(
           config,
           repository,
@@ -600,13 +600,15 @@ async function runScanningImport(
           grouping.grouping,
           {
             branch: branch.branch,
+            analyzedAt: scan.analyzedAt,
+            analysisBranch: scan.analysisBranch,
             isCancellationRequested: () => token.isCancellationRequested,
+            onWriting: () => progress.report({ message: "Writing todos…" }),
             onProgress: ({ completed, total, label }) => {
               progress.report({
                 message: total === 0
                   ? "No findings to import"
-                  : `${completed}/${total} groups · ${label}`,
-                ...(total > 0 && completed > 0 ? { increment: 100 / total } : {}),
+                  : `Preparing groups: ${completed}/${total} · ${label}`,
               });
             },
           },
@@ -617,7 +619,7 @@ async function runScanningImport(
         return;
       }
       vscode.window.showInformationMessage(
-        `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings. Existing lifecycle and notes were preserved.`,
+        `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings. ${result.autoCompleted} completed, ${result.reopened} reopened, ${result.reviewRequired.length} need review.`,
       );
       await context.workspaceState.update(configKey, {
         source: source.source,
@@ -630,21 +632,22 @@ async function runScanningImport(
 }
 
 async function loadScanningFindings(
+  repository: TodoRepository,
   workspace: vscode.WorkspaceFolder,
   source: ScanningImportSource,
   sonar: ScanningSelection["sonar"],
   branch: string | undefined,
-): Promise<{ scope: string; branch?: string; findings: ScanningFinding[] } | undefined> {
+  grouping: SavedScanningImport["grouping"],
+  { reportProgress, target }: { reportProgress?: (message: string) => void; target?: string } = {},
+): Promise<Awaited<ReturnType<typeof fetchSonarQube>> | undefined> {
   if (source.source === "codeql") return fetchCodeQL(workspace.uri.fsPath, undefined, branch);
-  if (sonar?.cli) {
-    return fetchSonarQubeCli(workspace.uri.fsPath, sonar.server, sonar.project, undefined, branch);
-  }
-  if (sonar) {
-    return fetchSonarQube(
-      sonar.server, sonar.project, sonar.token, undefined, undefined, branch,
-    );
-  }
-  return undefined;
+  if (!sonar) return undefined;
+  const tracked = await getTrackedSonarDuplications(
+    repository, sonar.server, sonar.project, grouping, branch, target,
+  );
+  return sonar.cli
+    ? fetchSonarQubeCli(workspace.uri.fsPath, sonar.server, sonar.project, undefined, branch, reportProgress, tracked)
+    : fetchSonarQube(sonar.server, sonar.project, sonar.token, undefined, { branch, reportProgress, trackedDuplications: tracked });
 }
 
 async function resolveSonarServerAndProject(
@@ -770,71 +773,153 @@ async function runScanningTodoRefresh(
   services: CommandServices,
   arg: unknown,
 ): Promise<void> {
-  const { repository } = services;
   if (!vscode.workspace.isTrusted) {
     vscode.window.showWarningMessage("Trust this workspace before refreshing scanner todos.");
     return;
   }
-  const { path: source, rootMode } = resolveActiveRoot(services.rootRegistry, services.config);
-  if (rootMode === "manual") {
+  const registry = services.rootRegistry;
+  if (arg === undefined && registry?.getActiveRoot()?.source === "manual") {
     vscode.window.showWarningMessage(
       "The active root is a manual todo directory with no associated workspace folder. " +
         "Scanner refresh operates on source-code workspaces; select a workspace folder root instead.",
     );
     return;
   }
-  if (!source) {
+  const todo = await selectTodoForRefresh(arg, services.repository);
+  if (!todo) {
     return;
   }
-  const workspace = { uri: vscode.Uri.file(source) } as vscode.WorkspaceFolder;
+
+  const target = resolveScannerRefreshTarget(services, todo);
+  if (!target) {
+    return;
+  }
+
+  const provenance = await readTodoScanningProvenance(todo);
+  if (!provenance) {
+    return;
+  }
+
+  if (provenance.source === "codeql") {
+    await refreshCodeQLTodo(target.services, todo, provenance, target.workspace);
+  } else {
+    await refreshSonarTodo(context, target.services, todo, provenance, target.workspace);
+  }
+
+  // Keep the active-root board cache in sync without another disk scan. The
+  // root-context repository performed the import refresh above.
+  const rootContext = target.rootContext;
+  if (rootContext && rootContext.descriptor.id === registry?.getActiveRootId()) {
+    services.repository.copySnapshotFrom(rootContext.repository);
+  }
+}
+
+interface ScannerRefreshTarget {
+  services: CommandServices;
+  workspace: vscode.WorkspaceFolder;
+  rootContext?: RootContext;
+}
+
+async function selectTodoForRefresh(
+  arg: unknown,
+  repository: CommandServices["repository"],
+): Promise<Todo | undefined> {
+  const todos = repository.getTodos();
+  const todo = resolveRefreshableTodo(arg, todos);
+  if (todo || arg !== undefined) {
+    return todo;
+  }
+  const scanningTodos = todos.filter((candidate) => matchesTodoScope(candidate, "code-scanning"));
+  const picked = await vscode.window.showQuickPick(
+    scanningTodos.map((candidate) => ({
+      label: `${candidate.id} · ${candidate.title}`,
+      description: `[${candidate.status}] ${candidate.folder}`,
+      todo: candidate,
+    })),
+    { placeHolder: "Select an imported scanner todo to refresh" },
+  );
+  return picked?.todo;
+}
+
+function resolveScannerRefreshTarget(
+  services: CommandServices,
+  todo: Todo,
+): ScannerRefreshTarget | undefined {
+  const registry = services.rootRegistry;
+  registry?.getContexts();
+  const rootContext = registry?.resolveRootForTodo(todo);
+  if (registry && !rootContext) {
+    vscode.window.showErrorMessage(
+      `Could not resolve the owning workspace root for ${todo.id}; refresh was cancelled.`,
+    );
+    return undefined;
+  }
+
+  let targetServices = services;
+  let workspace: vscode.WorkspaceFolder;
+  if (rootContext) {
+    const descriptor = rootContext.descriptor;
+    if (descriptor.source !== "workspace" || !descriptor.folder) {
+      vscode.window.showWarningMessage(
+        "The selected todo belongs to a manual todo directory with no associated workspace folder. " +
+          "Scanner refresh operates on source-code workspaces.",
+      );
+      return undefined;
+    }
+    if (!descriptor.available) {
+      vscode.window.showWarningMessage(
+        `Workspace root ${descriptor.label} is not available on disk.`,
+      );
+      return undefined;
+    }
+    workspace = descriptor.folder;
+    targetServices = {
+      ...services,
+      config: rootContext.config,
+      repository: rootContext.repository,
+    };
+  } else {
+    const { path: source, rootMode } = resolveActiveRoot(registry, services.config);
+    if (rootMode === "manual") {
+      vscode.window.showWarningMessage(
+        "The active root is a manual todo directory with no associated workspace folder. " +
+          "Scanner refresh operates on source-code workspaces; select a workspace folder root instead.",
+      );
+      return undefined;
+    }
+    if (!source) {
+      return undefined;
+    }
+    workspace = { uri: vscode.Uri.file(source) } as vscode.WorkspaceFolder;
+  }
   if (workspace.uri.scheme !== "file") {
     vscode.window.showWarningMessage(
       "Open a filesystem workspace before refreshing scanner todos.",
     );
-    return;
+    return undefined;
   }
-  const scanningTodos = repository.getTodos().filter((t) => matchesTodoScope(t, "code-scanning"));
-  let todo = resolveRefreshableTodo(arg, repository.getTodos());
-  if (!todo && arg === undefined) {
-    const picked = await vscode.window.showQuickPick(
-      scanningTodos.map((t) => ({
-        label: `${t.id} · ${t.title}`,
-        description: `[${t.status}] ${t.folder}`,
-        todo: t,
-      })),
-      { placeHolder: "Select an imported scanner todo to refresh" },
-    );
-    todo = picked?.todo;
-  }
-  if (!todo) {
-    return;
-  }
-  const expectedSource = getTodoSource(todo);
-  if (!expectedSource) {
+  return { services: targetServices, workspace, rootContext };
+}
+
+async function readTodoScanningProvenance(todo: Todo): Promise<ScanningProvenance | undefined> {
+  if (!getTodoSource(todo)) {
     vscode.window.showErrorMessage(`Todo ${todo.id} is not a scanner-imported todo.`);
-    return;
+    return undefined;
   }
-  const content = await vscode.workspace.fs.readFile(todo.uri);
-  const textContent = Buffer.from(content).toString("utf8");
-  let provenance: ScanningProvenance | undefined;
   try {
-    provenance = readScanningProvenance(textContent);
+    const content = await vscode.workspace.fs.readFile(todo.uri);
+    const provenance = readScanningProvenance(Buffer.from(content).toString("utf8"));
+    if (!provenance) {
+      vscode.window.showErrorMessage(
+        `Todo ${todo.id} has no scanner provenance. Re-import the original scope and grouping to update it.`,
+      );
+    }
+    return provenance;
   } catch (error) {
     vscode.window.showErrorMessage(
       `Cannot refresh ${todo.id}: ${error instanceof Error ? error.message : "invalid provenance"}. Re-import the original scope and grouping instead.`,
     );
-    return;
-  }
-  if (!provenance) {
-    vscode.window.showErrorMessage(
-      `Todo ${todo.id} has no scanner provenance. Re-import the original scope and grouping to update it.`,
-    );
-    return;
-  }
-  if (provenance.source === "codeql") {
-    await refreshCodeQLTodo(services, todo, provenance, workspace);
-  } else {
-    await refreshSonarTodo(context, services, todo, provenance, workspace);
+    return undefined;
   }
 }
 
@@ -867,22 +952,11 @@ async function refreshCodeQLTodo(
 async function importAndReportScanningFindings(
   services: CommandServices,
   todo: Todo,
-  scan: { scope: string; branch?: string; findings: ScanningFinding[] },
+  scan: Awaited<ReturnType<typeof fetchSonarQube>>,
   provenance: ScanningProvenance,
   source: ScanningSource,
   displayLabel: string,
 ): Promise<void> {
-  const targetFindings = scan.findings.filter((f) => {
-    if (provenance.grouping === "finding") return f.id === provenance.target;
-    if (provenance.grouping === "file") return f.path === provenance.target;
-    return f.rule === provenance.target;
-  });
-  if (!targetFindings.length) {
-    vscode.window.showInformationMessage(
-      `Finding ${provenance.target} is no longer returned by the scanner; it may have been resolved.`,
-    );
-    return;
-  }
   const result = await importScanningFindings(
     services.config,
     services.repository,
@@ -890,7 +964,12 @@ async function importAndReportScanningFindings(
     scan.scope,
     scan.findings,
     provenance.grouping,
-    { target: provenance.target, branch: provenance.branch },
+    {
+      target: provenance.target,
+      branch: provenance.branch,
+      analyzedAt: scan.analyzedAt,
+      analysisBranch: scan.analysisBranch,
+    },
   );
   showScanningImportResult(displayLabel, todo.id, result);
 }
@@ -915,22 +994,11 @@ async function refreshSonarTodo(
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Refreshing ${todo.id}…` },
     async () => {
-      const scan = sonar.cli
-        ? await fetchSonarQubeCli(
-            workspace.uri.fsPath,
-            sonar.server,
-            sonar.project,
-            undefined,
-            provenance.branch,
-          )
-        : await fetchSonarQube(
-            sonar.server,
-            sonar.project,
-            sonar.token,
-            undefined,
-            undefined,
-            provenance.branch,
-          );
+      const scan = await loadScanningFindings(
+        services.repository, workspace, { label: "SonarQube", source: "sonarqube" },
+        sonar, provenance.branch, provenance.grouping, { target: provenance.target },
+      );
+      if (!scan) return;
       if (scan.scope !== provenance.scope || scan.branch !== provenance.branch) {
         throw new Error(
           `SonarQube target ${scan.scope} (${scan.branch || "default branch"}) does not match todo ${todo.id} (${provenance.scope}, ${provenance.branch || "default branch"}).`,
@@ -955,18 +1023,20 @@ function showScanningImportResult(
     created: number;
     updated: number;
     refreshed: number;
+    autoCompleted: number;
+    reopened: number;
     changes: FindingChanges;
     reviewRequired: string[];
   },
 ): void {
   const parts = [
     `${source} refresh for ${todoId}:`,
-    `${result.created} created, ${result.updated} updated, ${result.refreshed} refreshed`,
+    `${result.created} created, ${result.updated} updated, ${result.refreshed} refreshed, ${result.autoCompleted} completed, ${result.reopened} reopened`,
     `findings: ${result.changes.added} added, ${result.changes.changed} changed, ${result.changes.unchanged} unchanged, ${result.changes.notReturned} no longer returned, ${result.changes.uncompared} uncompared`,
   ];
   if (result.reviewRequired.length) {
     parts.push(
-      `Requires review: ${result.reviewRequired.join(", ")}. These are not auto-marked; update status when you've addressed them.`,
+      `Requires review: ${result.reviewRequired.join(", ")}.`,
     );
   }
   parts.push("Import retrieves current scanner results; it does not trigger a new scan.");
@@ -1073,7 +1143,32 @@ function registerFilterCommands(
   let digestLoading = false;
 
   register(commands.Refresh, async () => {
-    await busy.run("Refreshing todos…", () => repository.refresh(), `${prefix}.refreshing`);
+    await busy.run("Refreshing todos…", async () => {
+      await repository.refresh();
+      const registry = services.rootRegistry;
+      if (registry) {
+        const activeRootId = registry.getActiveRootId();
+        const contexts = registry.getContexts();
+        const activeContext = contexts.find((ctx) => ctx.descriptor.id === activeRootId);
+        const activeRootUri = services.config.getRootUri?.();
+        await Promise.all(
+          contexts.map(async (ctx) => {
+            if (
+              ctx === activeContext &&
+              activeRootUri?.toString() === ctx.config.getRootUri()?.toString()
+            ) {
+              // The shared repository was already scanned above. Mirror that
+              // snapshot into the active root's tree repository instead of
+              // scanning the same directory twice.
+              ctx.repository.copySnapshotFrom(repository);
+            } else {
+              await ctx.repository.refresh();
+            }
+          }),
+        );
+      }
+      treeProvider.refresh();
+    }, `${prefix}.refreshing`);
   });
   register(commands.ShowDigest, async () => {
     if (digestLoading) {
@@ -1508,6 +1603,121 @@ function registerTodoCommands(
   });
 }
 
+/** Choose Root quick-pick item. Root selections carry the stable registry
+ * id; the typed-path action is discriminated by the `enterPath` flag, so it
+ * never collides with a root label. */
+type ChooseRootItem = vscode.QuickPickItem & { rootId?: string; enterPath?: boolean };
+
+/**
+ * Restores the pre-multi-root "specify a specific root" flow inside Choose
+ * Root: prompts for a workspace-relative path (scoped to the active folder
+ * via `agendo.root`, matching the historical contract) or an absolute path
+ * (registered and activated as a manual root). Blank input resets the active
+ * folder's root to the historical default. Cancellation is a no-op.
+ */
+async function enterRootPath(
+  registry: TodoRootRegistry,
+  config: ConfigService,
+  repository: TodoRepository,
+): Promise<void> {
+  const activeFolder = config.getWorkspaceFolder();
+  const value = await vscode.window.showInputBox({
+    prompt: "Workspace-relative path to the todos root folder, or an absolute path",
+    value: activeFolder ? config.root : "",
+    placeHolder: "docs/todos",
+  });
+  if (value === undefined) {
+    return;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    if (!activeFolder) {
+      vscode.window.showErrorMessage(
+        "No active workspace folder; select a registered root or add a manual root.",
+      );
+      return;
+    }
+    await set(Settings.Root, "docs/todos", activeFolder);
+    refreshActiveRoot(registry, config, activeFolder);
+    await config.writeConfigFile();
+    await config.applyGitignore();
+    await repository.rebindRoot();
+    return;
+  }
+  if (path.isAbsolute(trimmed)) {
+    if (!activateAbsoluteRoot(registry, trimmed)) {
+      return;
+    }
+    await config.writeConfigFile();
+    await config.applyGitignore();
+    await repository.rebindRoot();
+    return;
+  }
+  if (!activeFolder) {
+    vscode.window.showErrorMessage(
+      "No active workspace folder for a relative path. Enter an absolute path or select a registered root.",
+    );
+    return;
+  }
+  await set(Settings.Root, trimmed, activeFolder);
+  refreshActiveRoot(registry, config, activeFolder);
+  await config.writeConfigFile();
+  await config.applyGitignore();
+  await repository.rebindRoot();
+}
+
+/** Re-point the registry's persisted active root at the descriptor matching
+ * the folder's current root URI after its `agendo.root` value changed. The
+ * descriptor id is the canonical root path, so a stale id would otherwise
+ * linger until the next fallback. */
+function refreshActiveRoot(
+  registry: TodoRootRegistry,
+  config: ConfigService,
+  folder: vscode.WorkspaceFolder,
+): void {
+  const rootUri = config.getRootUri(folder);
+  if (!rootUri) {
+    return;
+  }
+  const target = path.resolve(rootUri.fsPath);
+  const descriptor = registry.getRoots().find((root) => path.resolve(root.uri.fsPath) === target);
+  if (descriptor) {
+    registry.setActiveRoot(descriptor.id);
+  }
+}
+
+/** Activate an absolute path as a todo root: an existing registered root is
+ * simply activated; anything else is registered as a manual root (the
+ * registry rejects non-directories) and then activated. Returns false when
+ * the path could not be activated, so callers can skip the rebind. */
+function activateAbsoluteRoot(registry: TodoRootRegistry, input: string): boolean {
+  const uri = vscode.Uri.file(input);
+  const target = path.resolve(input);
+  const existing = registry
+    .getRoots()
+    .find((root) => path.resolve(root.uri.fsPath) === target);
+  if (existing) {
+    registry.setActiveRoot(existing.id);
+    return true;
+  }
+  try {
+    registry.addManualRoot(uri);
+  } catch (error) {
+    vscode.window.showErrorMessage(
+      `Cannot use "${input}" as a todo root: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  }
+  const added = registry.getRoots().find(
+    (root) => root.source === "manual" && path.resolve(root.uri.fsPath) === target,
+  );
+  if (!added) {
+    return false;
+  }
+  registry.setActiveRoot(added.id);
+  return true;
+}
+
 function registerConfigCommands(
   register: Register,
   services: CommandServices,
@@ -1529,29 +1739,37 @@ function registerConfigCommands(
 
   register(Command.ChooseRoot, async () => {
     const roots = registry.getRoots();
-    if (roots.length === 0) {
-      vscode.window.showInformationMessage("No roots available.");
-      return;
-    }
     const activeId = registry.getActiveRootId();
-    const items: vscode.QuickPickItem[] = [];
-    const dataMap = new Map<string, TodoRootDescriptor>();
+    const items: ChooseRootItem[] = [];
     for (const root of roots) {
       const isActive = root.id === activeId;
       items.push({
         label: root.label,
         description: `${root.source} · ${root.uri.fsPath}${isActive ? " (active)" : ""}${root.available ? "" : " (unavailable)"}`,
         picked: isActive,
+        rootId: root.id,
       });
-      dataMap.set(root.label, root);
     }
+    // Additive action: type a specific path instead of picking a registered root.
+    // Always offered, including when no roots are registered yet, so the first
+    // absolute or manual root can be added through this flow.
+    items.push({
+      label: "$(pencil) Enter path…",
+      description: "Workspace-relative or absolute todos root path",
+      enterPath: true,
+    });
     const picked = await vscode.window.showQuickPick(items, {
       placeHolder: "Select a todo root",
     });
     if (!picked) {
       return;
     }
-    const root = dataMap.get(picked.label);
+    if (picked.enterPath) {
+      await enterRootPath(registry, config, repository);
+      return;
+    }
+    // Discriminate by the stable registry id carried on the item, never by label.
+    const root = picked.rootId ? registry.getRoot(picked.rootId) : undefined;
     if (!root) {
       return;
     }
@@ -2090,7 +2308,7 @@ function registerTreeCommands(register: Register, services: CommandServices): vo
 function resolveBoardTodo(arg: unknown, todos: readonly Todo[]): Todo | undefined {
   const todoId = (arg as { todoId?: unknown } | undefined)?.todoId;
   const matches = typeof todoId === "string" ? todos.filter((todo) => todo.id === todoId) : [];
-  if (matches.length > 1) {
+  if (matches.length > 1 && typeof todoId === "string") {
     vscode.window.showWarningMessage(
       `Duplicate todo ID ${todoId}: reconcile the conflicting files before opening by ID.`,
     );

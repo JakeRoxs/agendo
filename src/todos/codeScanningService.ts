@@ -4,10 +4,14 @@ import * as vscode from "vscode";
 
 import TurndownService = require("turndown");
 
+import { planTransition } from "../../resources/canvas/agendo-work-session/statusLifecycle.js";
+
 import type { ConfigService } from "./configService";
 import { readText } from "./fileSystem";
 import {
+  DUPLICATION_RULE,
   type FindingChanges,
+  isFindingCleared,
   readScanningProvenance,
   readScanningSnapshot,
   reconcileScanningSnapshot,
@@ -27,7 +31,6 @@ import {
   splitFrontmatter,
   type Todo,
   type TodoPriority,
-  type TodoStatus,
 } from "./todoModel";
 import type { TodoRepository } from "./todoRepository";
 
@@ -190,34 +193,109 @@ function updateImportedGroup(
   return replaceGroup(content, findings[0].path || "Project-level findings");
 }
 
-/** Rewrite the frontmatter `status` field to the given value. */
-function updateFrontmatterStatus(content: string, status: TodoStatus): string {
-  const { data, body } = splitFrontmatter(content);
-  if (!data) return content;
-  const lines = data.split("\n");
-  const statusIndex = lines.findIndex((line) => /^status\s*:/.test(line));
-  if (statusIndex >= 0) {
-    lines[statusIndex] = `status: ${status}`;
-  } else {
-    lines.push(`status: ${status}`);
-  }
-  const newData = lines.join("\n");
-  return `---\n${newData}\n---\n${body}`;
+const RESUME_START = "<!-- agendo:scan-resume:start -->";
+const RESUME_END = "<!-- agendo:scan-resume:end -->";
+
+function updatedFence(line: string, fence: string | undefined): string | undefined {
+  const marker = /^(`{3,}|~{3,})/.exec(line)?.[1];
+  if (!fence) return marker;
+  return marker?.startsWith(fence) && line === marker ? undefined : fence;
 }
 
-/** Append an auto-completion work log entry to the todo's Work Log section. */
-function addWorkLogEntry(content: string, action: string): string {
-  const date = new Date().toISOString();
-  const entry = `\n### ${date} - Auto-completed by scanner import\n\n**By:** Kilo\n\n**Actions:**\n- ${action}\n`;
-  const workLogMatch = /^## Work Log\r?\n(?:\r?\n)?/m.exec(content);
-  if (workLogMatch) {
-    return (
-      content.slice(0, workLogMatch.index + workLogMatch[0].length) +
-      entry +
-      content.slice(workLogMatch.index + workLogMatch[0].length)
-    );
+function sectionHeading(line: string): string | undefined {
+  const heading = /^##\s+/.exec(line);
+  if (!heading) return undefined;
+  const title = line.slice(heading[0].length);
+  let end = title.length;
+  while (end > 1 && title[end - 1] === "#") end--;
+  return title.slice(0, end).trimEnd() || undefined;
+}
+
+function todoSections(lines: string[]) {
+  const sections: Array<{ heading: string; start: number; end: number }> = [];
+  const closeSection = (index: number) => {
+    const previous = sections[sections.length - 1];
+    if (previous?.end === lines.length) previous.end = index;
+  };
+  let fence: string | undefined;
+  let evidence = false;
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (!fence && trimmed === START) {
+      evidence = true;
+      closeSection(index);
+    }
+    if (evidence) {
+      if (trimmed === END) evidence = false;
+      continue;
+    }
+    const inFence = Boolean(fence);
+    fence = updatedFence(trimmed, fence);
+    if (inFence || fence) continue;
+    const heading = sectionHeading(trimmed);
+    if (heading) {
+      closeSection(index);
+      sections.push({ heading, start: index, end: lines.length });
+    }
   }
-  return `${content}\n\n## Work Log\n${entry}`;
+  return sections;
+}
+
+function updateTodoSection(
+  content: string,
+  heading: string,
+  update: (previous: string) => string,
+): string {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content.split(/\r?\n/);
+  const sections = todoSections(lines).filter((section) => section.heading.toLowerCase() === heading.toLowerCase());
+  const previous = sections
+    .map(({ start, end }) => lines.slice(start + 1, end).join(eol).replace(/^\s*\n/, "").trimEnd())
+    .filter(Boolean)
+    .join(eol + eol);
+  const replacement = [`## ${heading}`, "", update(previous).trimEnd(), ""];
+  for (const section of sections.slice(1).reverse()) {
+    lines.splice(section.start, section.end - section.start);
+  }
+  const first = sections[0];
+  if (first) {
+    const trailingBlank = first.end < lines.length ||
+      lines[lines.length - 1] === "";
+    const replacementLines = trailingBlank ? [...replacement, ""] : replacement;
+    lines.splice(first.start, first.end - first.start, ...replacementLines);
+  } else {
+    return `${content.trimEnd()}${eol}${eol}${replacement.join(eol)}`;
+  }
+  return lines.join(eol);
+}
+
+function updateImportNotes(
+  content: string,
+  retrievedAt: string,
+  summary: string,
+  nextStep: string,
+  statusChange: string,
+): string {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const withResume = updateTodoSection(content, "Resume Context", (previous) => {
+    const start = previous.indexOf(RESUME_START);
+    const end = start < 0 ? -1 : previous.indexOf(RESUME_END, start);
+    const notes = end < 0
+      ? previous
+      : (previous.slice(0, start) + previous.slice(end + RESUME_END.length)).trim();
+    const context = [
+      RESUME_START,
+      `**Current state:** Scanner results retrieved at ${retrievedAt}. ${summary}`,
+      `**Next step:** ${nextStep}`,
+      RESUME_END,
+    ].join(eol);
+    if (!notes) return context;
+    const priorContext = end < 0 ? `### Previous context${eol}${eol}${notes}` : notes;
+    return `${priorContext}${eol}${eol}${context}`;
+  });
+  return updateTodoSection(withResume, "Work Log", (previous) =>
+    [`### ${retrievedAt} - Scanner import`, "", summary + statusChange, "", previous].join(eol),
+  );
 }
 
 function findingCriterionLine(finding: ScanningFinding, met: boolean, returned: boolean): string {
@@ -236,57 +314,77 @@ function findingCriterionLine(finding: ScanningFinding, met: boolean, returned: 
 const FINDINGS_SECTION = "### Findings";
 const FINDINGS_END = "### End Findings";
 const FINDING_ENTRY_RE = /^-\s*\[([ xX])\]\s*\[([^\]]+)\]\s(.*)$/;
-
-function parseFindingsChecklist(content: string): Map<string, boolean> {
-  const metByFinding = new Map<string, boolean>();
-  const match = /### Findings[\s\S]*?### End Findings/.exec(content);
-  if (!match) {
-    return metByFinding;
-  }
-  for (const line of match[0].split("\n")) {
-    const entry = FINDING_ENTRY_RE.exec(line);
-    if (entry) {
-      metByFinding.set(entry[2], entry[1].toLowerCase() === "x");
-    }
-  }
-  return metByFinding;
-}
+const FINDINGS_BLOCK = /^### Findings[ \t]*\r?\n[\s\S]*?^### End Findings[ \t]*$/m;
+const REVIEW_CRITERION = "Review each finding and address or document its disposition";
+const VERIFICATION_CRITERION = "Verify changes with tests and a new scan";
 
 export function buildFindingsChecklist(findings: ScanningFinding[]): string {
-  const lines = [FINDINGS_SECTION, ""];
-  for (const finding of findings) {
-    lines.push(findingCriterionLine(finding, false, true));
-  }
-  lines.push("", FINDINGS_END, "");
-  return lines.join("\n");
+  return [
+    FINDINGS_SECTION,
+    "",
+    ...findings.map((finding) => findingCriterionLine(finding, finding.resolved === true, true)),
+    "",
+    FINDINGS_END,
+    "",
+  ].join("\n");
+}
+
+function reconcileCriteria(
+  criteria: string,
+  snapshot: ScanningSnapshot,
+  resetVerification: boolean,
+) {
+  const knownIds = new Set(snapshot.findings.map((finding) => finding.id));
+  const block = FINDINGS_BLOCK.exec(criteria);
+  // Older imports may have a checklist but no snapshot. Keep unobserved IDs visible.
+  const legacyMissing = (block?.[0].split(/\r?\n/) ?? []).flatMap((line) => {
+    const entry = FINDING_ENTRY_RE.exec(line);
+    if (!entry || knownIds.has(entry[2])) return [];
+    const cleared = !entry[3].startsWith(`\`${DUPLICATION_RULE}\` `);
+    const description = entry[3].replace(/ \(not returned\)$/, "");
+    return [{ cleared, line: `- [${cleared ? "x" : " "}] [${entry[2]}] ${description} (not returned)` }];
+  });
+  const eol = criteria.includes("\r\n") ? "\r\n" : "\n";
+  const findingsBlock = [
+    FINDINGS_SECTION,
+    "",
+    ...snapshot.findings.map((finding) =>
+      findingCriterionLine(finding, isFindingCleared(finding), finding.returned),
+    ),
+    ...legacyMissing.map((finding) => finding.line),
+    "",
+    FINDINGS_END,
+  ].join(eol);
+  const otherCriteria = block ? criteria.replace(FINDINGS_BLOCK, "") : criteria;
+  let verificationPending = false;
+  let fence: string | undefined;
+  const humanCriteria = otherCriteria.split(/\r?\n/).map((line) => {
+    const inFence = Boolean(fence);
+    fence = updatedFence(line.trim(), fence);
+    if (inFence || fence) return line;
+    const checkbox = /^(\s*-\s*\[)([ xX])(\]\s+)(.+)/.exec(line);
+    if (!checkbox) return line;
+    const generated = [REVIEW_CRITERION, VERIFICATION_CRITERION].includes(checkbox[4].trim());
+    if (checkbox[2] === " " || (resetVerification && generated)) verificationPending = true;
+    return resetVerification && generated
+      ? `${checkbox[1]} ${checkbox[3]}${checkbox[4]}`
+      : line;
+  }).join(eol).trim();
+  return {
+    content: [findingsBlock, humanCriteria].filter(Boolean).join(eol + eol),
+    legacyCleared: legacyMissing.filter((finding) => finding.cleared).length,
+    legacyUnknown: legacyMissing.filter((finding) => !finding.cleared).length,
+    verificationPending,
+  };
 }
 
 export function updateFindingsChecklist(
   content: string,
-  findings: ScanningFinding[],
   snapshot: ScanningSnapshot,
 ): string {
-  const metByFinding = parseFindingsChecklist(content);
-  const lines = [FINDINGS_SECTION, ""];
-  for (const finding of findings) {
-    lines.push(findingCriterionLine(finding, metByFinding.get(finding.id) ?? false, true));
-  }
-  for (const finding of snapshot.findings) {
-    if (!finding.returned) {
-      lines.push(findingCriterionLine(finding, metByFinding.get(finding.id) ?? false, false));
-    }
-  }
-  lines.push("", FINDINGS_END, "");
-  const block = lines.join("\n");
-  const sectionMatch = /### Findings[\s\S]*?### End Findings/.exec(content);
-  if (!sectionMatch) {
-    const introEnd = content.indexOf("## Acceptance Criteria");
-    if (introEnd === -1) {
-      return content;
-    }
-    return `${content.slice(0, introEnd)}${block}\n${content.slice(introEnd)}`;
-  }
-  return content.replace(/### Findings[\s\S]*?### End Findings/, block);
+  return updateTodoSection(content, "Acceptance Criteria", (previous) =>
+    reconcileCriteria(previous, snapshot, false).content,
+  );
 }
 
 function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): string {
@@ -307,11 +405,21 @@ function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): str
   const rows = [...findings]
     .sort((a, b) => a.id.localeCompare(b.id))
     .map(
-      (finding) =>
-        `#### File: ${text(finding.path || "Project-level finding")} | Line: ${finding.line || "not reported"}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${missing.has(finding.id) ? "**Observation:** Not returned in the latest successful result; resolution is not verified.\n\n" : ""}[View finding ${text(finding.id)}](<${finding.url.replace(/[<>\r\n]/g, "")}>)`,
+      (finding) => {
+        let observation = "";
+        if (missing.has(finding.id)) {
+          observation = finding.rule === DUPLICATION_RULE
+            ? "**Observation:** Duplication status is unknown.\n\n"
+            : "**Observation:** Cleared because it was absent from the latest successful result.\n\n";
+        }
+        return `#### File: ${text(finding.path || "Project-level finding")} | Line: ${finding.line || "not reported"}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${observation}[View finding ${text(finding.id)}](<${finding.url.replace(/[<>\r\n]/g, "")}>)`;
+      },
     );
+  const latestAnalysis = snapshot?.source === "sonarqube"
+    ? `**Latest analysis reported by SonarQube:** ${snapshot.analyzedAt ?? "Unknown"}\n\n`
+    : "";
   const refresh = snapshot
-    ? `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.branch || "Default branch")}\n\n${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`
+    ? `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.analysisBranch || snapshot.branch || "Default branch")}\n\n${latestAnalysis}${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`
     : "";
   const baseline = snapshot ? `\n\n${serializeScanningSnapshot(snapshot)}` : "";
   return `${START}\n## Scanner Evidence\n\n${refresh}### Affected Locations\n\n${rows.join("\n\n")}${problem}${baseline}\n${END}`;
@@ -446,6 +554,16 @@ export async function fetchCodeQL(
     return pages.flat().map((alert) => {
       const url = new URL(`https://github.com/${scope}/security/code-scanning/${alert.number}`);
       if (branch) url.searchParams.set("ref", `refs/heads/${branch}`);
+      let resolved: boolean | undefined;
+      if (
+        alert.state === "closed" ||
+        alert.state === "dismissed" ||
+        alert.state === "fixed"
+      ) {
+        resolved = true;
+      } else if (alert.state === "open") {
+        resolved = false;
+      }
       return {
         id: String(alert.number),
         rule: alert.rule.id,
@@ -454,20 +572,19 @@ export async function fetchCodeQL(
         path: alert.most_recent_instance.location.path,
         line: alert.most_recent_instance.location.start_line,
         url: url.toString(),
-        /** A finding is resolved when the scanner reports it as closed or fixed. */
-        resolved: alert.state === "closed" || alert.state === "fixed",
+        /** Every non-open CodeQL state means the alert is no longer active. */
+        resolved,
       };
     });
   };
 
-  const [openFindings, closedFindings] = await Promise.all([
-    fetchAlerts("open"),
-    fetchAlerts("closed"),
-  ]);
+  const findingsByState = await Promise.all(
+    ["open", "closed", "dismissed", "fixed"].map((state) => fetchAlerts(state)),
+  );
 
-  // Merge and deduplicate by alert number; closed/fixed alerts override open ones.
+  // Merge and deduplicate by alert number across every supported state.
   const findingsById = new Map<string, ScanningFinding>();
-  for (const finding of [...openFindings, ...closedFindings]) {
+  for (const finding of findingsByState.flat()) {
     findingsById.set(finding.id, finding);
   }
 
@@ -513,16 +630,19 @@ export async function fetchSonarQubeCli(
   project: string,
   run: SonarCliRunner = runSonarCli,
   branch?: string,
-): Promise<{ scope: string; branch?: string; findings: ScanningFinding[] }> {
+  reportProgress?: (message: string) => void,
+  trackedDuplications: readonly ScanningFinding[] = [],
+): Promise<{ scope: string; branch?: string; findings: ScanningFinding[] } & SonarAnalysis> {
   return fetchSonarQube(
     server,
     project,
     "",
     createSonarCliRequest(cwd, server, run),
-    undefined,
-    branch,
+    { branch, reportProgress, trackedDuplications },
   );
 }
+
+class SonarCliConnectionChangedError extends Error {}
 
 function createSonarCliRequest(
   cwd: string,
@@ -533,7 +653,7 @@ function createSonarCliRequest(
   const expectedServer = base.toString();
   const checkConnection = async () => {
     if ((await sonarQubeCliServer(cwd, run)) !== expectedServer) {
-      throw new Error("SonarQube CLI connection changed. Start the import again.");
+      throw new SonarCliConnectionChangedError("SonarQube CLI connection changed. Start the import again.");
     }
   };
   return async (url) => {
@@ -596,8 +716,28 @@ interface SonarIssue {
   message: string;
   component: string;
   line?: number;
-  /** Date the issue was resolved, or undefined when still open. */
-  resolved?: string;
+  issueStatus?: string;
+  status?: string;
+  resolution?: string;
+  resolved?: boolean | string;
+}
+
+const SONAR_INACTIVE_STATUSES = new Set(["CLOSED", "RESOLVED", "FIXED", "FALSE_POSITIVE", "ACCEPTED"]);
+const SONAR_ACTIVE_STATUSES = new Set(["OPEN", "CONFIRMED", "REOPENED", "IN_SANDBOX"]);
+
+function isSonarIssueResolved(issue: SonarIssue): boolean | undefined {
+  // Prefer the current issue status over legacy status, resolution or dates.
+  const status = issue.issueStatus ?? issue.status;
+  if (status !== undefined) {
+    if (SONAR_INACTIVE_STATUSES.has(status)) return true;
+    if (SONAR_ACTIVE_STATUSES.has(status)) return false;
+    return undefined;
+  }
+  if (issue.resolved === true || issue.resolved === "true") return true;
+  if (issue.resolved === false || issue.resolved === "false") return false;
+  if (SONAR_INACTIVE_STATUSES.has(issue.resolution ?? "") || issue.resolution === "WONTFIX" ||
+      issue.resolution === "REMOVED") return true;
+  return undefined;
 }
 
 function sonarIssueFinding(
@@ -620,8 +760,7 @@ function sonarIssueFinding(
       : issue.component,
     line: issue.line,
     url: link.toString(),
-    /** A SonarQube issue is resolved when it has a resolved date. */
-    resolved: Boolean(issue.resolved),
+    resolved: isSonarIssueResolved(issue),
   };
 }
 
@@ -631,6 +770,7 @@ async function fetchPaginatedIssues(
   token: string,
   request?: (url: URL) => Promise<unknown>,
   branch?: string,
+  reportProgress?: (message: string) => void,
 ): Promise<ScanningFinding[]> {
   const findings: ScanningFinding[] = [];
   for (let page = 1; ; page++) {
@@ -656,6 +796,7 @@ async function fetchPaginatedIssues(
     for (const issue of payload.issues) {
       findings.push(sonarIssueFinding(issue, base, project, branch));
     }
+    reportProgress?.(`Fetching issues: ${findings.length}/${payload.paging.total}`);
     if (findings.length >= payload.paging.total) {
       break;
     }
@@ -731,6 +872,129 @@ async function readDuplicationMetrics(
   };
 }
 
+async function duplicationFindingForFile(
+  base: URL,
+  project: string,
+  filePath: string,
+  token: string,
+  request: ((url: URL) => Promise<unknown>) | undefined,
+  branch: string | undefined,
+  options: { threshold: number; description: string },
+): Promise<ScanningFinding | undefined> {
+  try {
+    const url = new URL("api/measures/component", base);
+    url.search = new URLSearchParams({
+      component: `${project}:${filePath}`,
+      metricKeys: "duplicated_lines,duplicated_lines_density",
+      ...(branch ? { branch } : {}),
+    }).toString();
+    const measures = await readDuplicationMetrics(url, token, request);
+    if (!measures) return undefined;
+    const { density, duplicatedLines } = measures;
+    if (density < options.threshold || duplicatedLines <= 0) return undefined;
+    const link = new URL("project/issues", base);
+    const linkParams = new URLSearchParams({
+      id: project,
+      view: "duplications",
+      file: filePath,
+    });
+    if (branch) linkParams.set("branch", branch);
+    link.search = linkParams.toString();
+    return {
+      id: `dup-${project}-${filePath}`,
+      rule: DUPLICATION_RULE,
+      severity: "MAJOR",
+      resolved: false,
+      message: `${duplicatedLines} duplicated lines (${Math.round(density)}% density) in ${filePath}`,
+      path: filePath,
+      url: link.toString(),
+      ruleTitle: "Duplicated code detected",
+      ruleDescription: options.description,
+    };
+  } catch (error) {
+    if (error instanceof SonarCliConnectionChangedError) throw error;
+    // Skip files where duplication metrics are unavailable
+    return undefined;
+  }
+}
+
+async function refreshTrackedDuplication(
+  base: URL,
+  project: string,
+  finding: ScanningFinding,
+  token: string,
+  request: ((url: URL) => Promise<unknown>) | undefined,
+  branch?: string,
+): Promise<ScanningFinding | undefined> {
+  const url = new URL("api/duplications/show", base);
+  url.searchParams.set("key", `${project}:${finding.path}`);
+  if (branch) url.searchParams.set("branch", branch);
+  try {
+    const payload = await (request ? request(url) : fetchSonarQubePage(url, token));
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) || "errors" in payload) {
+      return undefined;
+    }
+    // An empty duplication list can be omitted from the JSON response.
+    const omitted = Object.keys(payload).every((key) => key === "files");
+    const emptyDuplications = omitted ? [] : undefined;
+    const duplications = "duplications" in payload ? payload.duplications : emptyDuplications;
+    if (!Array.isArray(duplications) ||
+        !duplications.every((group) => Array.isArray(group?.blocks))) {
+      return undefined;
+    }
+    const groupCount = duplications.filter((group) => group.blocks.length > 0).length;
+    const resolved = groupCount === 0;
+    return {
+      ...finding,
+      resolved,
+      message: resolved
+        ? `SonarQube reported no duplication blocks in ${finding.path}`
+        : `SonarQube reported ${groupCount} duplication groups in ${finding.path}`,
+    };
+  } catch (error) {
+    if (error instanceof SonarCliConnectionChangedError) throw error;
+    return undefined;
+  }
+}
+
+export async function getTrackedSonarDuplications(
+  repository: TodoRepository,
+  server: string,
+  project: string,
+  grouping: ScanningGrouping,
+  branch?: string,
+  target?: string,
+): Promise<ScanningFinding[]> {
+  await repository.refresh();
+  const scope = `${validateSonarUrl(server)}#${project}`;
+  const tracked = new Map<string, ScanningFinding>();
+  for (const todo of repository.getTodos()) {
+    const fields = todo.frontmatter;
+    if (getTodoSource(todo) !== "sonarqube" || fields.scan_scope !== scope ||
+        fields.scan_grouping !== grouping || fields.scan_branch !== branch ||
+        (target !== undefined && fields.scan_target !== target)) {
+      continue;
+    }
+    const content = await readText(todo.uri);
+    const provenance = readScanningProvenance(content);
+    if (!provenance) continue;
+    const start = content.indexOf(START);
+    const end = content.indexOf(END, start);
+    const owned = start >= 0 && end > start ? content.slice(start, end) : "";
+    const snapshot = readScanningSnapshot(owned, provenance);
+    for (const { returned: _returned, ...finding } of snapshot?.findings ?? []) {
+      if (finding.rule !== DUPLICATION_RULE || !finding.path) continue;
+      const rule = snapshot?.rules.find((entry) => entry.id === finding.rule);
+      tracked.set(finding.path, {
+        ...finding,
+        ruleTitle: rule?.title,
+        ruleDescription: rule?.description,
+      });
+    }
+  }
+  return [...tracked.values()];
+}
+
 async function checkDuplicationMetrics(
   base: URL,
   project: string,
@@ -738,46 +1002,54 @@ async function checkDuplicationMetrics(
   token: string,
   request: ((url: URL) => Promise<unknown>) | undefined,
   branch: string | undefined,
-  options: { threshold: number; description: string },
+  options: { threshold: number; description: string; reportProgress?: (message: string) => void; trackedDuplications: readonly ScanningFinding[] },
 ): Promise<ScanningFinding[]> {
-  const duplicationRuleKey = "sonarqube:duplicated_lines";
+  const trackedByPath = new Map(options.trackedDuplications.map((finding) => [finding.path, finding]));
+  for (const path of trackedByPath.keys()) filePaths.add(path);
   const duplicationFindings: ScanningFinding[] = [];
+  let checked = 0;
+  if (filePaths.size) options.reportProgress?.(`Checking duplication: 0/${filePaths.size} files`);
   for (const filePath of filePaths) {
-    try {
-      const url = new URL("api/measures/component", base);
-      url.search = new URLSearchParams({
-        component: `${project}:${filePath}`,
-        metricKeys: "duplicated_lines,duplicated_lines_density",
-        ...(branch ? { branch } : {}),
-      }).toString();
-      const measures = await readDuplicationMetrics(url, token, request);
-      if (!measures) continue;
-      const { density, duplicatedLines } = measures;
-      if (density >= options.threshold && duplicatedLines > 0) {
-        const link = new URL("project/issues", base);
-        const linkParams = new URLSearchParams({
-          id: project,
-          view: "duplications",
-          file: filePath,
-        });
-        if (branch) linkParams.set("branch", branch);
-        link.search = linkParams.toString();
-        duplicationFindings.push({
-          id: `dup-${project}-${filePath}`,
-          rule: duplicationRuleKey,
-          severity: "MAJOR",
-          message: `${duplicatedLines} duplicated lines (${Math.round(density)}% density) in ${filePath}`,
-          path: filePath,
-          url: link.toString(),
-          ruleTitle: "Duplicated code detected",
-          ruleDescription: options.description,
-        });
-      }
-    } catch {
-      // Skip files where duplication metrics are unavailable
-    }
+    const tracked = trackedByPath.get(filePath);
+    const finding = tracked
+      ? await refreshTrackedDuplication(base, project, tracked, token, request, branch)
+      : await duplicationFindingForFile(base, project, filePath, token, request, branch, options);
+    if (finding) duplicationFindings.push(finding);
+    checked++;
+    options.reportProgress?.(`Checking duplication: ${checked}/${filePaths.size} files`);
   }
   return duplicationFindings;
+}
+
+type SonarAnalysis = { analysisBranch?: string; analyzedAt?: string };
+
+async function readSonarAnalysis(
+  base: URL,
+  project: string,
+  token: string,
+  request?: (url: URL) => Promise<unknown>,
+  branch?: string,
+): Promise<SonarAnalysis> {
+  const url = new URL("api/project_branches/list", base);
+  url.searchParams.set("project", project);
+  try {
+    const payload = (await (request ? request(url) : fetchSonarQubePage(url, token))) as {
+      branches?: Array<{ name?: string; isMain?: boolean; analysisDate?: string }>;
+    };
+    const selected = payload.branches?.find((entry) =>
+      branch === undefined ? entry.isMain === true : entry.name === branch,
+    );
+    if (!selected?.name) return {};
+    const timestamp = Date.parse(selected.analysisDate ?? "");
+    return {
+      analysisBranch: selected.name,
+      ...(Number.isFinite(timestamp) ? { analyzedAt: new Date(timestamp).toISOString() } : {}),
+    };
+  } catch (error) {
+    if (error instanceof SonarCliConnectionChangedError) throw error;
+    // Some editions/permissions do not expose branch metadata.
+    return {};
+  }
 }
 
 export async function fetchSonarQube(
@@ -785,36 +1057,49 @@ export async function fetchSonarQube(
   project: string,
   token: string,
   request?: (url: URL) => Promise<unknown>,
-  duplicationThreshold?: number,
-  branch?: string,
-): Promise<{ scope: string; branch?: string; findings: ScanningFinding[] }> {
+  {
+    duplicationThreshold, branch, reportProgress, trackedDuplications = [],
+  }: {
+    duplicationThreshold?: number;
+    branch?: string;
+    reportProgress?: (message: string) => void;
+    trackedDuplications?: readonly ScanningFinding[];
+  } = {},
+): Promise<{ scope: string; branch?: string; findings: ScanningFinding[] } & SonarAnalysis> {
   const base = validateSonarUrl(server);
   const threshold = duplicationThreshold ?? 0.05;
-  const findings = await fetchPaginatedIssues(base, project, token, request, branch);
+  reportProgress?.("Fetching issues…");
+  const findings = await fetchPaginatedIssues(base, project, token, request, branch, reportProgress);
   const rules = new Map<string, { title: string; description: string }>();
-  for (const key of new Set(findings.map((finding) => finding.rule))) {
+  const ruleKeys = new Set(findings.map((finding) => finding.rule));
+  if (ruleKeys.size) reportProgress?.(`Fetching rule details: 0/${ruleKeys.size}`);
+  for (const key of ruleKeys) {
     rules.set(key, await fetchRuleDetail(base, key, token, request));
+    reportProgress?.(`Fetching rule details: ${rules.size}/${ruleKeys.size}`);
   }
   for (const finding of findings) {
     const rule = rules.get(finding.rule);
     finding.ruleTitle = rule?.title;
     finding.ruleDescription = rule?.description;
   }
-  const duplicationRuleKey = "sonarqube:duplicated_lines";
   const duplicationFindings = await checkDuplicationMetrics(
     base,
     project,
-    new Set(findings.map((f) => f.path)),
+    new Set(findings.filter((finding) => finding.resolved !== true).map((finding) => finding.path)),
     token,
     request,
     branch,
     {
       threshold,
-      description: rules.get(duplicationRuleKey)?.description ?? DUPLICATION_RULE_DESCRIPTION,
+      description: rules.get(DUPLICATION_RULE)?.description ?? DUPLICATION_RULE_DESCRIPTION,
+      reportProgress,
+      trackedDuplications,
     },
   );
   findings.push(...duplicationFindings);
-  return { scope: `${base.toString()}#${project}`, ...(branch ? { branch } : {}), findings };
+  reportProgress?.("Reading analysis metadata…");
+  const analysis = await readSonarAnalysis(base, project, token, request, branch);
+  return { scope: `${base.toString()}#${project}`, ...(branch ? { branch } : {}), ...analysis, findings };
 }
 
 async function fetchSonarQubePage(url: URL, token: string): Promise<unknown> {
@@ -837,6 +1122,7 @@ export interface ScanningImportResult {
   updated: number;
   refreshed: number;
   autoCompleted: number;
+  reopened: number;
   changes: FindingChanges;
   reviewRequired: string[];
 }
@@ -852,6 +1138,7 @@ interface ImportGroupWrite {
   reviewRequired: string[];
   /** True when this write auto-completed the todo to completed status. */
   autoCompleted?: boolean;
+  reopened?: boolean;
 }
 
 interface ImportContext {
@@ -860,6 +1147,7 @@ interface ImportContext {
   existing: Todo[];
   root: vscode.Uri;
   retrievedAt: string;
+  analysis: SonarAnalysis;
   /** Completed folder name (e.g. "completed") for moving auto-completed todos. */
   completedFolder: string;
 }
@@ -885,6 +1173,93 @@ async function readImportBaseline(context: ImportContext, provenance: ScanningPr
   return { todo, before, previous };
 }
 
+function importNextStep(todo: Todo, allResolved: boolean, verificationPending: boolean): string {
+  if (todo.status === "cancelled") return "This todo is cancelled.";
+  if (!allResolved) return "Verify the remaining findings against the scanner before completing this todo.";
+  if (verificationPending) return "Complete the remaining review and verification criteria.";
+  return "All findings and recorded acceptance criteria are satisfied.";
+}
+
+function processExistingImportGroup(
+  context: ImportContext,
+  key: string,
+  alerts: ScanningFinding[],
+  { todo, before, previous }: { todo: Todo; before: string; previous?: ScanningSnapshot },
+  snapshot: ScanningSnapshot,
+  observations: ScanningFinding[],
+  changed: boolean,
+): ImportGroupWrite {
+  const { source, grouping } = context.provenance;
+  const resolved = snapshot.findings.filter((finding) => finding.returned && finding.resolved === true).length;
+  const open = snapshot.findings.filter((finding) => finding.returned && finding.resolved === false).length;
+  const clearedByAbsence = snapshot.findings.filter((finding) => !finding.returned && isFindingCleared(finding)).length;
+  const unknown = snapshot.findings.length - resolved - open - clearedByAbsence;
+  const previousById = new Map(previous?.findings.map((finding) => [finding.id, finding]));
+  const newlyUnresolved = previous !== undefined && snapshot.findings.some((finding) => {
+    const prior = previousById.get(finding.id);
+    return finding.returned && !isFindingCleared(finding) && (!prior || isFindingCleared(prior));
+  });
+  let cleared = clearedByAbsence;
+  let remainingUnknown = unknown;
+  let verificationPending = false;
+  const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
+    const resetVerification =
+      newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
+    const reconciled = reconcileCriteria(criteria, snapshot, resetVerification);
+    cleared += reconciled.legacyCleared;
+    remainingUnknown += reconciled.legacyUnknown;
+    verificationPending = reconciled.verificationPending;
+    return reconciled.content;
+  });
+  const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
+  const canComplete = allResolved && !verificationPending;
+  let status = todo.status;
+  if (todo.status === "completed" && !canComplete) status = "in-progress";
+  else if (todo.status !== "cancelled" && canComplete) status = "completed";
+
+  const review = !canComplete;
+  const clearedSummary = cleared ? `, ${cleared} cleared (not returned)` : "";
+  const summary = `Scanner findings: ${resolved} resolved, ${open} open, ${remainingUnknown} unknown${clearedSummary}.`;
+  const nextStep = importNextStep(todo, allResolved, verificationPending);
+  const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
+  const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
+  const annotated = updateImportNotes(
+    updateScanningEvidence(updated, observations, snapshot),
+    snapshot.retrievedAt,
+    summary,
+    nextStep,
+    statusChange,
+  );
+  const content = writeScanningProvenance(annotated, snapshot, review);
+  const transition = planTransition({
+    content,
+    id: todo.id,
+    status: todo.status,
+    priority: todo.priority,
+    description: todo.description,
+    newStatus: status,
+    folders: { completed: context.completedFolder },
+  });
+  const uri = transition
+    ? vscode.Uri.joinPath(
+        context.root,
+        codeScanningBase(todo.folder) ?? "",
+        transition.targetFolder,
+        transition.fileName,
+      )
+    : todo.uri;
+  return {
+    uri,
+    sourceUri: todo.uri,
+    before,
+    after: transition?.newContent ?? content,
+    changed: changed || Boolean(transition) || todo.frontmatter.scan_review_required !== review,
+    reviewRequired: review ? [todo.id] : [],
+    autoCompleted: status === "completed" && todo.status !== status,
+    reopened: status === "in-progress" && todo.status === "completed",
+  };
+}
+
 async function processImportGroup(
   context: ImportContext,
   key: string,
@@ -899,16 +1274,12 @@ async function processImportGroup(
     alerts,
     Boolean(todo),
     context.retrievedAt,
+    context.analysis,
   );
   const changed =
     !previous ||
     JSON.stringify({ ...previous, retrievedAt: "" }) !==
       JSON.stringify({ ...snapshot, retrievedAt: "" });
-  const review = Boolean(
-    todo && ["ready", "completed"].includes(todo.status) && (changed || alerts.length),
-  );
-  const reviewRequired: string[] = [];
-  if (review && todo) reviewRequired.push(todo.id);
   const rules = new Map(snapshot.rules.map((rule) => [rule.id, rule]));
   const observations = snapshot.findings.map(({ returned: _returned, ...finding }) => ({
     ...finding,
@@ -916,64 +1287,11 @@ async function processImportGroup(
     ruleDescription: rules.get(finding.rule)?.description,
   }));
 
-  /** All findings for this todo are resolved by the scanner. */
-  const allResolved =
-    snapshot.findings.length > 0 && snapshot.findings.every((f) => f.resolved === true);
-  const autoComplete = todo && todo.status !== "completed" && allResolved;
-
   if (todo && before !== undefined) {
-    let content = before;
-    let targetUri = todo.uri;
-    let sourceUri = todo.uri;
-    let effectiveReview = review;
-
-    if (autoComplete) {
-      // Transition the todo to completed: update status, add work log, move to completed folder.
-      content = updateFrontmatterStatus(content, "completed");
-      content = addWorkLogEntry(
-        content,
-        "All scanner findings for this todo are resolved; auto-completed by import.",
-      );
-      const sourceFolder = codeScanningBase(todo.folder);
-      const completedFolderPath = sourceFolder
-        ? `${sourceFolder}/${context.completedFolder}`
-        : context.completedFolder;
-      targetUri = vscode.Uri.joinPath(
-        context.root,
-        completedFolderPath,
-        buildFileName(todo.id, "completed", todo.priority, todo.description),
-      );
-      sourceUri = todo.uri;
-      effectiveReview = false;
-    }
-
-    const updatedContent = updateImportedGroup(
-      content,
-      provenance.source,
-      provenance.grouping,
-      key,
-      alerts,
-      previous,
-    );
-    const after = writeScanningProvenance(
-      updateFindingsChecklist(
-        updateScanningEvidence(updatedContent, observations, snapshot),
-        observations,
-        snapshot,
-      ),
-      snapshot,
-      effectiveReview,
-    );
     return {
-      write: {
-        uri: targetUri,
-        sourceUri,
-        before,
-        after,
-        changed,
-        reviewRequired,
-        ...(autoComplete ? { autoCompleted: true } : {}),
-      },
+      write: processExistingImportGroup(
+        context, key, alerts, { todo, before, previous }, snapshot, observations, changed,
+      ),
       changes,
       nextId,
     };
@@ -1036,28 +1354,45 @@ function newImportWrite(
     "",
     buildFindingsChecklist(observations),
     "",
-    "- [ ] Review each finding and address or document its disposition",
-    "- [ ] Verify changes with tests and a new scan",
+    `- [ ] ${REVIEW_CRITERION}`,
+    `- [ ] ${VERIFICATION_CRITERION}`,
     "",
     "## Work Log",
     "",
   ].join("\n");
-  const after = writeScanningProvenance(content, snapshot, false);
-  return { uri, after, changed: false, reviewRequired: [] };
+  const resolved = snapshot.findings.filter((finding) => finding.resolved === true).length;
+  const open = snapshot.findings.filter((finding) => finding.resolved === false).length;
+  const unknown = snapshot.findings.length - resolved - open;
+  const after = writeScanningProvenance(
+    updateImportNotes(
+      content,
+      snapshot.retrievedAt,
+      `Scanner findings: ${resolved} resolved, ${open} open, ${unknown} unknown.`,
+      "Review the imported findings and verify any changes.",
+      "",
+    ),
+    snapshot,
+    true,
+  );
+  return { uri, after, changed: false, reviewRequired: [id] };
+}
+
+function assertCleanImportDocuments(write: ImportGroupWrite): void {
+  const paths = new Set([write.uri.toString(), write.sourceUri?.toString()]);
+  if (vscode.workspace.textDocuments.some((document) =>
+    document.isDirty && paths.has(document.uri.toString()),
+  )) {
+    throw new Error("Save todo changes before refreshing scanner evidence.");
+  }
 }
 
 async function preflightWrites(writes: ImportGroupWrite[]): Promise<void> {
   for (const write of writes) {
-    if (
-      vscode.workspace.textDocuments.some(
-        (document) => document.uri.toString() === write.uri.toString() && document.isDirty,
-      )
-    )
-      throw new Error("Save todo changes before refreshing scanner evidence.");
+    assertCleanImportDocuments(write);
     const sourceUri = write.sourceUri ?? write.uri;
     if (write.before !== undefined && (await readText(sourceUri)) !== write.before)
       throw new Error("A scanner todo changed while preparing the refresh; retry.");
-    if (write.before === undefined) {
+    if (write.before === undefined || sourceUri.toString() !== write.uri.toString()) {
       await assertNewImportPath(write.uri);
     }
   }
@@ -1082,25 +1417,34 @@ async function writeImportResults(
   }
 }
 
+async function moveScannerTodo(write: ImportGroupWrite, sourceUri: vscode.Uri, before: string): Promise<void> {
+  await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(write.uri, ".."));
+  await vscode.workspace.fs.rename(sourceUri, write.uri, { overwrite: false });
+  try {
+    await vscode.workspace.fs.writeFile(write.uri, Buffer.from(write.after, "utf8"));
+  } catch (error) {
+    try {
+      await vscode.workspace.fs.writeFile(write.uri, Buffer.from(before, "utf8"));
+      await vscode.workspace.fs.rename(write.uri, sourceUri, { overwrite: false });
+    } catch (rollbackError) {
+      throw new Error(`Scanner todo move could not be rolled back for ${write.uri.fsPath}: ${String(rollbackError)}`);
+    }
+    throw error;
+  }
+}
+
 async function writeScannerTodo(
   write: ImportGroupWrite,
   root: vscode.Uri,
   source: ScanningSource,
 ): Promise<void> {
-  if (
-    vscode.workspace.textDocuments.some(
-      (document) => document.uri.toString() === write.uri.toString() && document.isDirty,
-    )
-  )
-    throw new Error("Save todo changes before refreshing scanner evidence.");
+  assertCleanImportDocuments(write);
   if (write.before !== undefined) {
     const sourceUri = write.sourceUri ?? write.uri;
     if ((await readText(sourceUri)) !== write.before)
       throw new Error("A scanner todo changed during refresh; retry.");
     if (write.sourceUri && write.sourceUri.toString() !== write.uri.toString()) {
-      // Move the file to a new location (e.g. completed folder) and write the updated content.
-      await vscode.workspace.fs.rename(sourceUri, write.uri, { overwrite: false });
-      await vscode.workspace.fs.writeFile(write.uri, Buffer.from(write.after, "utf8"));
+      await moveScannerTodo(write, sourceUri, write.before);
     } else {
       await vscode.workspace.fs.writeFile(write.uri, Buffer.from(write.after, "utf8"));
     }
@@ -1145,7 +1489,8 @@ async function addExistingImportGroups(
   groups: Map<string, ScanningFinding[]>,
   existing: Todo[],
   scope: Omit<ScanningProvenance, "target">,
-): Promise<void> {
+): Promise<Set<string>> {
+  const targets = new Set<string>();
   for (const todo of existing) {
     if (
       getTodoSource(todo) !== scope.source ||
@@ -1158,8 +1503,10 @@ async function addExistingImportGroups(
     const provenance = readScanningProvenance(await readText(todo.uri));
     if (provenance?.source !== scope.source)
       throw new Error("Invalid scanner provenance for an existing import.");
+    targets.add(provenance.target);
     if (!groups.has(provenance.target)) groups.set(provenance.target, []);
   }
+  return targets;
 }
 
 function accumulateImportResult(
@@ -1178,6 +1525,20 @@ function accumulateImportResult(
   }
   result.reviewRequired.push(...write.reviewRequired);
   if (write.autoCompleted) result.autoCompleted++;
+  if (write.reopened) result.reopened++;
+}
+
+function filterResolvedSonarQubeFindings(
+  groups: Map<string, ScanningFinding[]>,
+  existingTargets: Set<string>,
+): void {
+  for (const [key, alerts] of groups) {
+    if (existingTargets.has(key)) continue;
+    // Keep terminal observations for reconciliation, not as new active work.
+    const active = alerts.filter((finding) => finding.resolved !== true);
+    if (active.length) groups.set(key, active);
+    else groups.delete(key);
+  }
 }
 
 export async function importScanningFindings(
@@ -1190,7 +1551,10 @@ export async function importScanningFindings(
   options: {
     target?: string;
     branch?: string;
+    analysisBranch?: string;
+    analyzedAt?: string;
     onProgress?: (progress: { completed: number; total: number; label: string }) => void;
+    onWriting?: () => void;
     isCancellationRequested?: () => boolean;
   } = {},
 ): Promise<ScanningImportResult> {
@@ -1217,7 +1581,8 @@ export async function importScanningFindings(
     grouping,
     ...(options.branch === undefined ? {} : { branch: options.branch }),
   };
-  await addExistingImportGroups(groups, existing, provenance);
+  const existingTargets = await addExistingImportGroups(groups, existing, provenance);
+  filterResolvedSonarQubeFindings(groups, existingTargets);
   if (options.target !== undefined) {
     const findingsForTarget = groups.get(options.target) ?? [];
     groups.clear();
@@ -1231,6 +1596,7 @@ export async function importScanningFindings(
     updated: 0,
     refreshed: 0,
     autoCompleted: 0,
+    reopened: 0,
     changes: { added: 0, changed: 0, unchanged: 0, notReturned: 0, uncompared: 0 },
     reviewRequired: [],
   };
@@ -1241,6 +1607,10 @@ export async function importScanningFindings(
     existing,
     root,
     retrievedAt: new Date().toISOString(),
+    analysis: {
+      analysisBranch: options.analysisBranch,
+      analyzedAt: options.analyzedAt,
+    },
     completedFolder: config.completedFolder,
   };
   for (const [index, [key, alerts]] of importGroups.entries()) {
@@ -1260,6 +1630,7 @@ export async function importScanningFindings(
   }
   await preflightWrites(writes);
   if (options.isCancellationRequested?.()) throw new ScanningImportCancelledError();
+  if (writes.length) options.onWriting?.();
   await writeImportResults(writes, root, source);
   if (result.created) {
     await config.writeConfigFile({ force: true });

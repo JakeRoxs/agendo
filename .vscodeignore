@@ -29,3 +29,5 @@ sonar-project.properties
 **/*.map
 **/*.ts
 *.vsix
+
+scripts/**
