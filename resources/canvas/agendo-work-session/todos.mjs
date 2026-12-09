@@ -150,6 +150,15 @@ export function todoRootLocations(workspaceRoot, rootMode = "workspace") {
   return roots.map(dir => resolve(workspaceRoot, dir));
 }
 
+/** Resolve the configured primary todo root, honoring legacy defaults only when no custom root is set. */
+export function primaryTodoRoot(workspaceRoot, rootMode = "workspace") {
+  if (rootMode === "manual") return workspaceRoot;
+  const custom = configuredRoot(workspaceRoot);
+  if (custom) return resolve(workspaceRoot, custom);
+  const roots = todoRootLocations(workspaceRoot, rootMode);
+  return roots.find(root => existsSync(root)) ?? roots[0];
+}
+
 /** Resolve the state-folder names from a `.agendo-config.json` projection, falling back to defaults. */
 function folderNames(config) {
   const name = (value, fallback) => (typeof value === 'string' && /^[\w.-]+$/.test(value) ? value : fallback);
