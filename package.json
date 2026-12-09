@@ -840,6 +840,12 @@
           "default": "https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/canvas/agendo-work-session",
           "description": "HTTPS base URL for checking and installing the canvas from source. Defaults to GitHub/main, which can differ from the version bundled in this extension."
         },
+        "agendo.canvas.showAskAgent": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Show the Ask Agent panel in Agendo's VS Code work-session canvas."
+        },
         "agendo.showDependencyNodes": {
           "type": "boolean",
           "default": false,

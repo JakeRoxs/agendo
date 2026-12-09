@@ -295,7 +295,8 @@
     return res.json();
   };
   const showAgentState = state => {
-    agentSend.disabled = agentStale || agentSubmitted || agentSending || !state.supported || ['busy', 'sending', 'queued', 'closed'].includes(state.status);
+    if (agentSend) agentSend.disabled = agentStale || agentSubmitted || agentSending || !state.supported || ['busy', 'sending', 'queued', 'closed'].includes(state.status);
+    if (!agentSession) return;
     agentSession.textContent = !state.supported
       ? 'Direct sending is unavailable in this host. Use Copy Request with your preferred agent.'
       : state.message || `Owning session: ${state.status}. Sending admits a request, not proof that work started or finished.`;
@@ -694,21 +695,39 @@
     activityDot.className = 'agent-activity-dot' + (info.class ? ' ' + info.class : '');
   }
 
+  // Todo and group pages carry an explicit visibility marker so a preference
+  // change is honored even before the first baseline or while a dialog is open.
+  // Views without the marker skip the check and cannot reload-loop on it.
+  const agentVisible = document.body.dataset.agentVisible;
+  const versionVisibility = text => {
+    const index = text.lastIndexOf('|');
+    const suffix = index === -1 ? '' : text.slice(index + 1);
+    return suffix === 'true' || suffix === 'false' ? suffix : null;
+  };
   let version = null;
   setInterval(async () => {
     try {
       const next = await (await fetch('/version')).text();
+      if (agentVisible !== undefined) {
+        const visible = versionVisibility(next);
+        if (visible !== null && visible !== agentVisible) {
+          location.reload();
+          return;
+        }
+      }
       if (version !== null && next !== version) {
         // Keep the inspected packet visible; the server rejects stale submissions.
         if (agentDialog?.open) {
           agentStale = true;
-          agentSend.disabled = true;
-          agentMessage.textContent = 'The selection or workspace changed. Close and preview again before sending.';
+          if (agentSend) agentSend.disabled = true;
+          agentMessage.textContent = 'The selection or workspace changed. Close and preview again before sending or copying.';
           return;
         }
         location.reload();
       }
       version = next;
+      // Non-agent hosts render no indicator; skip state polling entirely there.
+      if (!activityEl) return;
       const state = await requestJson('/agent/state', {});
       updateActivityIndicator(state);
       if (agentDialog?.open && !agentStale) showAgentState(state);

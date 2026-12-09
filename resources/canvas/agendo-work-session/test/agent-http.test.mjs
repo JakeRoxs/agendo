@@ -10,7 +10,7 @@ async function fixture(t, actions = {}) {
   const dir = join(root, 'docs', 'todos');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'sq-001-pending-p1-finding.md');
-  writeFileSync(file, '---\nstatus: pending\npriority: p1\ngroup: security\n---\n\n# Scanner finding\n\n## Problem Statement\n\nInvestigate the query.\n\n## Acceptance Criteria\n\n- [ ] Test the fix\n');
+  writeFileSync(file, '---\nstatus: pending\npriority: p1\ngroup: security\nscan_source: sonarqube\n---\n\n# Scanner finding\n\n## Problem Statement\n\nInvestigate the query.\n\n## Acceptance Criteria\n\n- [ ] Test the fix\n');
   writeFileSync(join(dir, '002-ready-p2-other.md'), '---\nstatus: ready\npriority: p2\ngroup: security\n---\n\n# Other work\n');
   const entry = createInstanceServer(root, actions);
   navigate(entry, 'sq-001');
@@ -40,6 +40,8 @@ test('rendering and previewing never submit; only explicit send uses the exact p
   const original = readFileSync(file, 'utf8');
   const html = await (await fetch(entry.url)).text();
   assert.match(html, /data-agent-preview/);
+  assert.match(html, /data-agent-activity/);
+  assert.match(html, /data-agent-send/);
   const packet = await preview();
   assert.match(packet.prompt, /sq-001/);
   assert.equal(prompts.length, 0);
@@ -52,11 +54,47 @@ test('rendering and previewing never submit; only explicit send uses the exact p
 });
 
 test('unsupported hosts expose a copyable preview without sending', async t => {
-  const { post, preview } = await fixture(t);
+  const { entry, post, preview } = await fixture(t);
+  const html = await (await fetch(entry.url)).text();
+  assert.match(html, /data-agent-copy/);
+  assert.doesNotMatch(html, /data-agent-activity|data-agent-send/);
   const packet = await preview('suggest-fix');
   assert.equal(packet.state.supported, false);
   assert.ok(packet.prompt.length > 0);
   assert.equal((await (await post('/agent/send', { requestId: packet.requestId })).json()).reason, 'unsupported');
+});
+
+test('a host that only reports status does not expose direct-send controls', async t => {
+  const { entry } = await fixture(t, { getAgentState: () => ({ supported: false, status: 'unavailable' }) });
+  const html = await (await fetch(entry.url)).text();
+  assert.match(html, /data-agent-copy/);
+  assert.doesNotMatch(html, /data-agent-activity|data-agent-send/);
+});
+
+test('the host preference hides Ask Agent on todos and groups without hiding the todo', async t => {
+  let visible = true;
+  let sent = 0;
+  const { entry, post, preview } = await fixture(t, {
+    getShowAskAgent: () => visible,
+    getAgentState: () => ({ supported: true, status: 'idle' }),
+    sendAgentRequest: async () => { sent++; return { success: true }; }
+  });
+  const version = async () => (await fetch(new URL('/version', entry.url))).text();
+  const before = await version();
+  const request = await preview();
+  visible = false;
+  assert.notEqual(await version(), before);
+  const todo = await (await fetch(entry.url)).text();
+  assert.match(todo, /Scanner finding/);
+  assert.doesNotMatch(todo, /data-agent-preview/);
+  assert.equal((await post('/agent/preview', { view: entry.view, intent: 'explain' })).status, 400);
+  assert.equal((await post('/agent/send', { requestId: request.requestId })).status, 400);
+  assert.equal(sent, 0);
+
+  navigate(entry, { kind: 'group', groupName: 'security' });
+  assert.doesNotMatch(await (await fetch(entry.url)).text(), /data-agent-preview/);
+  visible = true;
+  assert.match(await (await fetch(entry.url)).text(), /data-agent-preview/);
 });
 
 test('request endpoints require the canvas protection header', async t => {
@@ -115,10 +153,20 @@ test('expired previews require a new explicit preview', async t => {
 test('group request scope matches active filters without unrelated todos', async t => {
   const { entry, preview } = await fixture(t);
   navigate(entry, { kind: 'group', groupName: 'security' });
+  const presetMenu = async () => {
+    const html = await (await fetch(entry.url)).text();
+    const menu = /<select\b[^>]*\bdata-agent-intent\b[^>]*>([\s\S]*?)<\/select>/.exec(html);
+    assert.ok(menu);
+    return menu[1];
+  };
+  const mixedMenu = await presetMenu();
+  const mixed = await preview('investigate');
   entry.filters = { status: 'pending' };
+  assert.notEqual(await presetMenu(), mixedMenu, 'presets should follow visible group members');
   const packet = await preview('investigate');
   assert.match(packet.prompt, /sq-001/);
   assert.doesNotMatch(packet.prompt, /Other work/);
+  assert.notEqual(packet.prompt.split('\n')[0], mixed.prompt.split('\n')[0]);
 });
 
 test('in-flight duplicate clicks are rejected and failed sends can be explicitly retried', async t => {

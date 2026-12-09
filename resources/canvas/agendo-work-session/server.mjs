@@ -207,15 +207,17 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
   });
   let agentPreview;
   const agentState = () => actions.getAgentState?.() ?? { supported: false, status: 'unavailable' };
+  const showAskAgent = () => actions.getShowAskAgent?.() !== false;
   const agentSelection = () => ({ view: entry.view, filters: entry.filters });
+  const groupMembers = groupName => loadGroupTodos(groupName, workspaceRoot, entry.rootMode).filter(todo =>
+    (!entry.filters.status || todo.status === entry.filters.status) &&
+    (!entry.filters.priority || todo.priority === entry.filters.priority) &&
+    (!entry.filters.group || todo.group === entry.filters.group));
   const agentPrompt = intent => {
     let todos;
     if (entry.view?.kind === 'todo') todos = [loadTodo(entry.todoId, workspaceRoot, entry.rootMode)];
     else if (entry.view?.kind === 'group') {
-      todos = loadGroupTodos(entry.groupName, workspaceRoot, entry.rootMode).filter(todo =>
-        (!entry.filters.status || todo.status === entry.filters.status) &&
-        (!entry.filters.priority || todo.priority === entry.filters.priority) &&
-        (!entry.filters.group || todo.group === entry.filters.group));
+      todos = groupMembers(entry.groupName);
     } else throw new CanvasError('unsupported', 'Select a todo or group before requesting agent help');
     return buildAgentPrompt({ intent, todos, selection: agentSelection() });
   };
@@ -244,7 +246,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
       if (req.method === 'GET' && ASSETS[path]) {
         send(res, 200, ASSETS[path].type, readFileSync(join(assetsDir, ASSETS[path].file)));
       } else if (req.method === 'GET' && path === '/version') {
-        send(res, 200, 'text/plain', `${viewKey(entry.view)}|${JSON.stringify(entry.filters)}|${todoFingerprint(workspaceRoot, entry.rootMode)}|${proposalVersion()}`);
+        send(res, 200, 'text/plain', `${viewKey(entry.view)}|${JSON.stringify(entry.filters)}|${todoFingerprint(workspaceRoot, entry.rootMode)}|${proposalVersion()}|${showAskAgent()}`);
       } else if (req.method === 'GET' && path === '/board-snapshot') {
         const snapshot = await actions.getBoardSnapshot(boardScope());
         send(res, 200, 'application/json', JSON.stringify(snapshot));
@@ -307,6 +309,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
         } else if (path === '/agent/state') {
           return send(res, 200, 'application/json', JSON.stringify(agentState()));
         } else if (path === '/agent/preview') {
+          if (!showAskAgent()) throw new CanvasError('unsupported', 'Ask Agent is hidden in Settings');
           if (agentPreview?.status === 'sending') throw new CanvasError('busy', 'A request is already being submitted');
           if (viewKey(normalizeView(payload.view)) !== viewKey(entry.view)) throw new CanvasError('stale_selection', 'The selection changed. Reload and preview again');
           const prompt = agentPrompt(payload.intent);
@@ -318,6 +321,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
             requestId: agentPreview.requestId, prompt, state: agentState()
           }));
         } else if (path === '/agent/send') {
+          if (!showAskAgent()) throw new CanvasError('unsupported', 'Ask Agent is hidden in Settings');
           const preview = agentPreview;
           if (!preview || payload.requestId !== preview.requestId) throw new CanvasError('invalid_input', 'Preview this request before sending');
           if (preview.result) return send(res, 200, 'application/json', JSON.stringify(preview.result));
@@ -458,13 +462,10 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
           return;
         } else if (entry.groupName !== undefined) {
           // Group overview view
-          let members = loadGroupTodos(entry.groupName, workspaceRoot, entry.rootMode);
-          if (entry.filters?.status) members = members.filter(m => m.status === entry.filters.status);
-          if (entry.filters?.priority) members = members.filter(m => m.priority === entry.filters.priority);
-          if (entry.filters?.group && entry.filters.group !== entry.groupName) members = members.filter(m => m.group === entry.filters.group);
+          const members = groupMembers(entry.groupName);
           const nav = buildNav(entry, workspaceRoot);
           if (!actions.returnToBoard && !hasBoard) nav.returnTo = undefined;
-          html = renderGroupCanvas(entry.groupName, members, nav, actions, entry.filters);
+          html = renderGroupCanvas(entry.groupName, members, nav, { ...actions, showAskAgent: showAskAgent() }, entry.filters);
         } else {
           let todo = null;
           let relations = null;
@@ -478,7 +479,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
           }
           const nav = buildNav(entry, workspaceRoot);
           if (!actions.returnToBoard && !hasBoard) nav.returnTo = undefined;
-          html = renderCanvas(todo, relations, nav, actions, groups, todo ? entry.approval.list(todo.id) : [], entry.approval.getPolicy());
+          html = renderCanvas(todo, relations, nav, { ...actions, showAskAgent: showAskAgent() }, groups, todo ? entry.approval.list(todo.id) : [], entry.approval.getPolicy());
         }
         send(res, 200, 'text/html; charset=utf-8', html, { 'Content-Security-Policy': CSP });
       } else {

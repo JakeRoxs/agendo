@@ -298,6 +298,33 @@ describe('renderSettingsPage', () => {
     assert.match(on, /data-setting="set-default-update-check" checked/);
   });
 
+  it('renders the Show Ask Agent checkbox reflecting the configured default', () => {
+    const on = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      defaults: { showAskAgent: true },
+    });
+    assert.match(on, /data-setting="set-show-ask-agent" checked/);
+    const fallback = renderSettingsPage({ extensionVersion: '0.3.0' });
+    assert.match(fallback, /data-setting="set-show-ask-agent" checked/);
+    const off = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      defaults: { showAskAgent: false },
+    });
+    assert.match(off, /data-setting="set-show-ask-agent">/);
+    assert.ok(!off.match(/data-setting="set-show-ask-agent" checked/));
+  });
+
+  it('keeps the Show Ask Agent control reachable in settings-only mode', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      settingsOnly: true,
+      defaults: { showAskAgent: false },
+    });
+    assert.ok(html.includes('User Defaults'));
+    assert.match(html, /data-setting="set-show-ask-agent">/);
+    assert.ok(html.includes('Show Ask Agent panel'));
+  });
+
   it('renders existing navigation links', () => {
     const html = renderSettingsPage({ extensionVersion: '0.3.0' });
     assert.ok(html.includes('href="/"'));
@@ -614,5 +641,30 @@ describe('settings client JS behavior', () => {
     assert.strictEqual(state.select.disabled, false);
     assert.strictEqual(state.message.textContent, 'Could not save setting: Invalid setting <value>');
     assert.strictEqual(state.select.dataset.saving, undefined);
+  });
+
+  it('dispatches the Show Ask Agent checkbox as a boolean global action', async () => {
+    const checkbox = control({setting: 'set-show-ask-agent'}, {type: 'checkbox', checked: true});
+    const message = {textContent: ''};
+    const requests = [];
+    let reloads = 0;
+    new Script(readFileSync(new URL('../assets/settings.js', import.meta.url), 'utf8')).runInNewContext({
+      document: {
+        getElementById: () => message,
+        querySelectorAll: selector =>
+          selector === '[data-action]' ? [] : selector === 'form[data-setting]' ? [] : [checkbox],
+      },
+      fetch: async (path, options) => {
+        assert.strictEqual(path, '/settings/action');
+        requests.push(JSON.parse(options.body));
+        return {ok: true, json: async () => ({success: true})};
+      },
+      location: {reload: () => { reloads++; }},
+    });
+    checkbox.checked = false;
+    await checkbox.listeners.change();
+    assert.deepStrictEqual(requests, [{action: 'set-show-ask-agent', value: false}]);
+    assert.strictEqual(reloads, 1);
+    assert.strictEqual(checkbox.disabled, false);
   });
 });

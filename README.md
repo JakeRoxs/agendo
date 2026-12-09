@@ -1,10 +1,10 @@
 <h1><img src="resources/images/agendo-icon.png" alt="A" width="44" height="44" align="absmiddle">gendo</h1>
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
-![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Extension Version](https://img.shields.io/badge/extension-0.3.6-blue.svg)
 ![Skill Version](https://img.shields.io/badge/skill-1.9.5-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.17-purple.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.18-purple.svg)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
 Agendo is a VS Code extension for managing Markdown-backed engineering work. Todos stay as ordinary
 files in your workspace, while the Activity Bar tree, board, work-session canvas, and optional
@@ -173,6 +173,11 @@ the same Markdown file and displays acceptance criteria, dependencies, resume co
 navigation history. Pending todos emphasize problem context and triage; active work emphasizes
 implementation progress.
 
+**Ask Agent** offers different presets for regular todos and code-scanning findings. In the VS Code
+canvas, you can preview and copy the request without an owning agent session. To hide the panel, turn
+off **Show Ask Agent panel** in **Settings and About → User Defaults**
+(`agendo.canvas.showAskAgent`).
+
 ### MCP server
 
 Agendo includes a local stdio MCP server for compatible clients. Run **Agendo: Show MCP Configuration**
@@ -202,6 +207,9 @@ SonarQube authentication can use the active `sonar` CLI connection or a direct u
 | **By individual issue** | One todo per scanner finding                                |
 
 Re-importing the same source, branch, and grouping refreshes the existing todos by stable finding ID. The importer checks findings explicitly reported as resolved and clears ordinary findings absent from a successful refresh of the same scope. Open or unknown findings stay unchecked. For tracked SonarQube duplications, it queries the file's duplication details on the selected branch. A successful response with no blocks clears the finding, including when the duplication list is omitted. Failed requests leave it flagged for review.
+
+A refresh that finds nothing to update leaves the todo file unchanged, including its retrieval date
+and work log. The date in Scanner Evidence belongs to the saved evidence, not the most recent check.
 
 An import can complete a todo when every finding is cleared and its remaining acceptance criteria are checked. A completed todo that no longer meets those conditions moves back to **In Progress**. The import updates Resume Context and records the observed results in the work log. Review and test verification require their own checks. Other branches and groupings use separate todos.
 

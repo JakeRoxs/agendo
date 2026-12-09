@@ -1256,8 +1256,12 @@ suite("native code scanning", () => {
     await vscode.workspace.applyEdit(edit);
     try {
       assert.ok(document.isDirty);
+      // A materially changed finding must still hit the dirty-editor guard,
+      // even though byte-identical no-op refreshes now skip preflight writes.
       await assert.rejects(
-        importScanningFindings(config, repository, "codeql", "owner/repo", [finding]),
+        importScanningFindings(config, repository, "codeql", "owner/repo", [
+          { ...finding, message: "Updated evidence" },
+        ]),
         /Save todo changes/,
       );
       assert.ok(document.getText().startsWith("Unsaved note"));
@@ -2549,5 +2553,45 @@ suite("native code scanning", () => {
     assert.match(content, /scan_identity:/);
     assert.match(content, /<!-- agendo:scan-evidence:start -->/);
     assert.match(content, /<!-- agendo:scan-evidence:end -->/);
+  });
+
+  test("byte-identical active refresh counts as refreshed but performs no write", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "finding");
+    const uri = repository.getTodos()[0].uri;
+    const before = await readText(uri);
+    const { line, ...fields } = finding;
+    let writing = 0;
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [{ line, ...fields }],
+      "finding",
+      { onWriting: () => writing++ },
+    );
+    assert.strictEqual(result.refreshed, 1);
+    assert.strictEqual(result.updated, 0);
+    assert.strictEqual(writing, 0, "a no-op refresh must not trigger onWriting");
+    assert.strictEqual(await readText(uri), before);
+    await repository.refresh();
+    const todo = repository.getTodos()[0];
+    assert.ok(todo);
+    assert.strictEqual(todo.status, "pending");
+  });
+
+  test("unchanged scanner results still reconcile a changed finding checkbox", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    const { uri } = repository.getTodos()[0];
+    const unchecked = `- [ ] [${finding.id}]`;
+    const checked = `- [x] [${finding.id}]`;
+    const original = await readText(uri);
+    assert.ok(original.includes(unchecked));
+    await fs.writeFile(uri.fsPath, original.replace(unchecked, checked));
+
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+
+    assert.strictEqual(result.updated, 1);
+    assert.ok((await readText(uri)).includes(unchecked));
   });
 });

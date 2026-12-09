@@ -1034,7 +1034,7 @@ function showScanningImportResult(
 ): void {
   const parts = [
     `${source} refresh for ${todoId}:`,
-    `${result.created} created, ${result.updated} updated, ${result.refreshed} refreshed, ${result.autoCompleted} completed, ${result.reopened} reopened`,
+    `${result.created} created, ${result.updated} updated, ${result.refreshed} existing checked, ${result.autoCompleted} completed, ${result.reopened} reopened`,
     `findings: ${result.changes.added} added, ${result.changes.changed} changed, ${result.changes.unchanged} unchanged, ${result.changes.notReturned} no longer returned, ${result.changes.uncompared} uncompared`,
   ];
   if (result.reviewRequired.length) {

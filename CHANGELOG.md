@@ -2,8 +2,8 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.3.6] - 2026-12-08
-Includes work-session canvas **0.1.17**
+## [0.3.6] - 2026-12-09
+Includes work-session canvas **0.1.18**
 
 ### Changed
 
@@ -11,10 +11,12 @@ Includes work-session canvas **0.1.17**
 - Remove the deprecated `agendo.openInPreview` setting and use `agendo.viewMode` directly
 - Apply newer bundled Skill and Canvas versions on activation without downgrading local installs or contacting update sources
 - Move component management from the Skill sidebar into Settings and About, accessible without a workspace
+- Tailor Ask Agent presets to the selected todos, hide the session indicator when sending is unavailable, and let users hide the panel in VS Code Settings
 
 ### Fixed
 
 - Restore the standalone MCP build command and derive the server version from the extension manifest
+- Leave unchanged code-scanning todos untouched when refreshing scanner results
 
 ## [0.3.5] - 2026-12-08
 Includes Agendo skill **1.9.5** and work-session canvas **0.1.16**

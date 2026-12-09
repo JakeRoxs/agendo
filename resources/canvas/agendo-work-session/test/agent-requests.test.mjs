@@ -1,6 +1,6 @@
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildAgentPrompt, createSessionBridge } from '../agent-requests.mjs';
+import { buildAgentPrompt, createSessionBridge, selectionContext, PRESET_LABELS } from '../agent-requests.mjs';
 
 describe('buildAgentPrompt', () => {
   const makeTodos = (n) => Array.from({ length: n }, (_, i) => ({
@@ -49,18 +49,133 @@ describe('buildAgentPrompt', () => {
 
   it('uses correct intent text', () => {
     const explain = buildAgentPrompt({ intent: 'explain', todos: makeTodos(1), selection: {} });
-    assert.match(explain, /Explain the selected finding/);
+    assert.match(explain, /Explain the selected scanner finding/);
+    assert.match(explain, /do not re-run scans or reproduce the issue/);
 
     const investigate = buildAgentPrompt({ intent: 'investigate', todos: makeTodos(1), selection: {} });
-    assert.match(investigate, /Investigate the selected evidence/);
+    assert.match(investigate, /Investigate the selected scanner finding/);
+    assert.match(investigate, /recorded evidence and rule context only/);
+    assert.match(investigate, /reproduce or exploit the issue, or execute commands/);
 
     const suggest = buildAgentPrompt({ intent: 'suggest-fix', todos: makeTodos(1), selection: {} });
-    assert.match(suggest, /Suggest a fix plan/);
-    assert.match(suggest, /Do not implement the plan/);
+    assert.match(suggest, /bounded remediation plan/);
+    assert.match(suggest, /Do not implement the plan or re-run scans/);
 
     const verify = buildAgentPrompt({ intent: 'verify', todos: makeTodos(1), selection: {} });
     assert.match(verify, /assess the acceptance criteria/);
+    assert.match(verify, /coverage, branch, and freshness/);
     assert.match(verify, /Do not claim verification without evidence/);
+    assert.match(verify, /do not request a new scan/);
+  });
+
+  it('classifies selection context from legacy id prefixes', () => {
+    const todo = id => ({ id });
+    assert.equal(selectionContext([todo('sq-001')]), 'scanner');
+    assert.equal(selectionContext([todo('cql-002')]), 'scanner');
+    assert.equal(selectionContext([todo('sq-001'), todo('cql-002')]), 'scanner');
+    assert.equal(selectionContext([todo('003-regular')]), 'todo');
+    assert.equal(selectionContext([todo('sq-001'), todo('003-regular')]), 'mixed');
+    assert.equal(selectionContext([]), 'todo');
+    assert.equal(selectionContext(undefined), 'todo');
+  });
+
+  it('classifies selection context from declared scan metadata', () => {
+    const scanner = source => ({ id: '001', scan: { source } });
+    assert.equal(selectionContext([scanner('sonarqube')]), 'scanner');
+    assert.equal(selectionContext([scanner('codeql')]), 'scanner');
+    // Any declared scan source marks a scanner import, even an unknown one.
+    assert.equal(selectionContext([scanner('semgrep')]), 'scanner');
+    // Declared metadata wins over a conflicting legacy id prefix.
+    assert.equal(selectionContext([{ id: 'sq-001', scan: { source: 'codeql' } }]), 'scanner');
+    // Blank or non-string declared sources fall back to the id prefix.
+    assert.equal(selectionContext([{ id: 'sq-001', scan: { source: '  ' } }]), 'scanner');
+    assert.equal(selectionContext([{ id: '002', scan: { source: 42 } }]), 'todo');
+    assert.equal(selectionContext([scanner('sonarqube'), { id: '003' }]), 'mixed');
+    assert.equal(selectionContext([scanner('sonarqube'), { id: '004', scan: {} }]), 'mixed');
+  });
+
+  it('adapts the first prompt line to the selection context', () => {
+    const firstLine = (intent, todos) => buildAgentPrompt({ intent, todos, selection: {} }).split('\n')[0];
+    const scanner = { id: 'sq-001', title: 'T' };
+    const regular = { id: '003-regular', title: 'T' };
+    assert.equal(firstLine('explain', [scanner]), 'Explain the selected scanner finding: the rule that flagged it and the recorded evidence behind it. Use only the evidence below; do not re-run scans or reproduce the issue.');
+    assert.equal(firstLine('explain', [regular]), 'Explain the selected todo and its evidence.');
+    assert.equal(firstLine('explain', [scanner, regular]), 'Explain the selected finding or work item and its evidence.');
+    assert.notEqual(firstLine('investigate', [scanner]), firstLine('investigate', [regular]));
+    assert.notEqual(firstLine('suggest-fix', [scanner]), firstLine('suggest-fix', [regular]));
+    assert.notEqual(firstLine('verify', [scanner]), firstLine('verify', [regular]));
+    // The read-only constraints stay identical across contexts.
+    for (const todos of [[scanner], [regular], [scanner, regular]]) {
+      const prompt = buildAgentPrompt({ intent: 'verify', todos, selection: {} });
+      assert.match(prompt, /read-only/);
+      assert.match(prompt, /Do not claim verification without evidence/);
+    }
+  });
+
+  it('exposes distinct preset labels per context', () => {
+    assert.equal(PRESET_LABELS.scanner.explain, 'Explain Finding');
+    assert.equal(PRESET_LABELS.todo.explain, 'Explain Todo');
+    assert.equal(PRESET_LABELS.mixed.explain, 'Explain Selection');
+    // Scanner presets name scanner-specific activities, not noun swaps.
+    assert.equal(PRESET_LABELS.scanner['suggest-fix'], 'Plan Bounded Fix');
+    assert.equal(PRESET_LABELS.scanner.verify, 'Check Scan Results');
+    assert.notEqual(PRESET_LABELS.scanner['suggest-fix'], PRESET_LABELS.todo['suggest-fix']);
+    assert.notEqual(PRESET_LABELS.scanner.verify, PRESET_LABELS.todo.verify);
+    assert.notEqual(PRESET_LABELS[selectionContext([{ id: 'sq-001' }])].explain, PRESET_LABELS[selectionContext([{ id: '003' }])].explain);
+  });
+
+  it('records the source of each todo in the packet', () => {
+    // Legacy imports without scan metadata still resolve through id prefixes.
+    const legacy = buildAgentPrompt({
+      intent: 'explain',
+      todos: [{ id: 'sq-001', title: 'A' }, { id: 'cql-002', title: 'B' }, { id: '003', title: 'C' }],
+      selection: {}
+    });
+    assert.match(legacy, /source: sonarqube/);
+    assert.match(legacy, /source: codeql/);
+    assert.match(legacy, /source: todo/);
+    // Declared scan metadata is authoritative and wins over a conflicting prefix.
+    const declared = buildAgentPrompt({
+      intent: 'explain',
+      todos: [{ id: '001', title: 'A', scan: { source: 'codeql' } }, { id: 'sq-002', title: 'B', scan: { source: 'sonarqube' } }],
+      selection: {}
+    });
+    assert.match(declared, /source: codeql/);
+    assert.match(declared, /source: sonarqube/);
+    assert.ok(!declared.includes('source: todo'));
+  });
+
+  it('normalizes declared sources so arbitrary frontmatter never reaches the packet', () => {
+    // Declared values are untrusted; this field bypasses boundedText, so only
+    // known sources are emitted verbatim and unknown ones become 'scanner'.
+    const prompt = buildAgentPrompt({
+      intent: 'explain',
+      todos: [
+        { id: '001', title: 'A', scan: { source: 'CodeQL' } },
+        { id: '002', title: 'B', scan: { source: ' sonarqube ' } },
+        { id: '003', title: 'C', scan: { source: 'semgrep' } },
+        { id: '004', title: 'D', scan: { source: 'password=hunter2 secret' } },
+        { id: '005', title: 'E', scan: { source: 'sk-abcdefghijklmnopqrstuvwx' } }
+      ],
+      selection: {}
+    });
+    assert.match(prompt, /source: codeql/);
+    assert.match(prompt, /source: sonarqube/);
+    assert.match(prompt, /source: scanner/);
+    assert.ok(!prompt.includes('semgrep'));
+    assert.ok(!prompt.includes('hunter2'));
+    assert.ok(!prompt.includes('sk-abcdefghijklmnopqrstuvwx'));
+    // Case-insensitive and trimmed matching still normalizes to the literal value.
+    assert.match(prompt, /source: scanner/);
+  });
+
+  it('omits the source field for the report intent', () => {
+    const report = buildAgentPrompt({
+      intent: 'report',
+      todos: [{ id: 'sq-001', title: 'A' }, { id: '002', title: 'B', scan: { source: 'codeql' } }],
+      selection: {}
+    });
+    assert.ok(!report.includes('source:'), 'report packets must not carry a source field');
   });
 
   it('includes todo identifiers and fields in TOON', () => {

@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
+import { Settings } from "../configuration";
 import { CanvasViewer } from "../todos/canvasViewer";
 import { ConfigService } from "../todos/configService";
 import { FilterService } from "../todos/filterService";
@@ -258,6 +259,7 @@ suite("Shared workspace host boundary", () => {
     let actions: {
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getShowAskAgent?: () => boolean;
     } = {};
     const shown: string[] = [];
     const internals = viewer as unknown as {
@@ -284,9 +286,17 @@ suite("Shared workspace host boundary", () => {
     };
     internals.show = (url) => shown.push(url);
     const original = Object.getOwnPropertyDescriptor(vscode.env, "asExternalUri");
+    const originalConfig = Object.getOwnPropertyDescriptor(vscode.workspace, "getConfiguration");
+    let showAskAgent: boolean | undefined;
     Object.defineProperty(vscode.env, "asExternalUri", {
       configurable: true,
       value: async (uri: vscode.Uri) => uri,
+    });
+    Object.defineProperty(vscode.workspace, "getConfiguration", {
+      configurable: true,
+      value: () => ({
+        get: (key: string) => (key === Settings.ShowAskAgent ? showAskAgent : undefined),
+      }),
     });
     try {
       await viewer.openSettings(undefined);
@@ -300,7 +310,11 @@ suite("Shared workspace host boundary", () => {
       assert.strictEqual(info.extensionVersion, "1.0.0");
 
       await actions.handleSettingsAction?.({ action: "set-default-root", value: "docs/todos" });
-      assert.strictEqual(handled.length, 1, "Allowlisted actions reach the host handler");
+      await actions.handleSettingsAction?.({ action: "set-show-ask-agent", value: false });
+      assert.deepStrictEqual(handled, [
+        { action: "set-default-root", value: "docs/todos" },
+        { action: "set-show-ask-agent", value: false },
+      ]);
 
       await assert.rejects(
         async () => {
@@ -309,7 +323,7 @@ suite("Shared workspace host boundary", () => {
         /not available without a todo root/,
         "Workspace-scoped actions must be filtered out",
       );
-      assert.strictEqual(handled.length, 1, "Filtered actions never reach the host handler");
+      assert.strictEqual(handled.length, 2, "Filtered actions never reach the host handler");
 
       // Re-opening reuses the settings-only server instead of rebuilding it.
       await viewer.openSettings(undefined);
@@ -319,13 +333,17 @@ suite("Shared workspace host boundary", () => {
       await viewer.openSettings(root);
       assert.strictEqual(created.length, 2, "Rooted server should also be reused");
       assert.strictEqual(created[1].root, root);
-      assert.strictEqual((await actions.getSettingsInfo?.() as Record<string, unknown>).settingsOnly, undefined);
+      assert.deepStrictEqual(await actions.getSettingsInfo?.(), { extensionVersion: "1.0.0" });
+      assert.strictEqual(actions.getShowAskAgent?.(), true);
+      showAskAgent = false;
+      assert.strictEqual(actions.getShowAskAgent?.(), false);
 
       await viewer.openSettings(undefined);
       assert.strictEqual(created.length, 3, "Returning to rootless must create a restricted server");
       assert.deepStrictEqual(created[2], { root: undefined, options: { settingsOnly: true } });
     } finally {
       if (original) Object.defineProperty(vscode.env, "asExternalUri", original);
+      if (originalConfig) Object.defineProperty(vscode.workspace, "getConfiguration", originalConfig);
       viewer.dispose();
     }
   });

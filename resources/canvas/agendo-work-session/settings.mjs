@@ -166,6 +166,7 @@ export function renderSettingsPage(info) {
         ${selectSetting('Default priority', 'set-default-priority', defaults.priority ?? 'p3', [['p1', 'P1 — Critical'], ['p2', 'P2 — Important'], ['p3', 'P3 — Nice-to-have']])}
         ${selectSetting('Default todo view', 'set-default-preview', defaults.viewMode ?? 'default', VIEW_MODES)}
         ${checkboxSetting('Notify about bundled skill and canvas updates', 'set-default-update-check', defaults.skillUpdateCheck ?? true)}
+        ${checkboxSetting('Show Ask Agent panel', 'set-show-ask-agent', defaults.showAskAgent ?? true)}
       </section>
 
       ${settingsOnly ? '' : boardSettings(info.boards)}

@@ -195,6 +195,7 @@ export class SettingsService {
         priority: this.globalValue<"p1" | "p2" | "p3">(Settings.DefaultPriority) ?? "p3",
         viewMode: this.globalValue<ViewMode>(Settings.ViewMode) ?? "default",
         skillUpdateCheck: this.globalValue<boolean>(Settings.SkillUpdateCheck) ?? true,
+        showAskAgent: this.globalValue<boolean>(Settings.ShowAskAgent) ?? true,
       },
       boards: [
         {
@@ -249,6 +250,7 @@ export class SettingsService {
       case "set-default-priority":
       case "set-default-preview":
       case "set-default-update-check":
+      case "set-show-ask-agent":
         return this.handleDefaultSetting(action, payload);
       case "set-skill-update-check":
         return this.handleSkillUpdateCheckAction(payload);
@@ -459,6 +461,11 @@ export class SettingsService {
       await this.setDefault(Settings.SkillUpdateCheck, enabled);
       return { success: true };
     }
+    if (action === "set-show-ask-agent") {
+      const enabled = this.requireBoolean(payload, "value");
+      await this.setDefault(Settings.ShowAskAgent, enabled);
+      return { success: true };
+    }
     const mode = this.requireString(payload, "value");
     if (!isViewMode(mode)) {
       throw new Error(`Invalid default preview mode: ${mode}`);
@@ -632,6 +639,7 @@ export interface SettingsInfo {
     priority: string;
     viewMode: string;
     skillUpdateCheck: boolean;
+    showAskAgent: boolean;
   };
   boards: Array<{
     scope: "todos" | "code-scanning";

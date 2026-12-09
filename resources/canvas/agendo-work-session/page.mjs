@@ -1,4 +1,5 @@
 import { escapeHtml, inlineMarkdown, renderMarkdown } from './markdown.mjs';
+import { PRESET_LABELS, selectionContext } from './agent-requests.mjs';
 
 const VISIBLE_LOG_ENTRIES = 3;
 
@@ -220,21 +221,33 @@ function renderScannerEvidence(markdown, expanded) {
     ${contextContainer}`;
 }
 
-function renderAgentControls() {
+// Preset labels and prompt wording follow what the selection actually contains.
+// Agent-only affordances (activity indicator, session status, Send) render only
+// when the host exposes both a status callback and a real send bridge; preview
+// and copy always work.
+function renderAgentControls(todos = [], actions = {}) {
+  if (actions.showAskAgent === false) return '';
+  const labels = PRESET_LABELS[selectionContext(todos)];
+  const agentCapable = typeof actions.getAgentState === 'function' && typeof actions.sendAgentRequest === 'function';
+  const activity = agentCapable
+    ? '<span class="agent-activity" data-agent-activity><span class="agent-activity-dot" data-agent-dot></span><span data-agent-status-text></span></span>'
+    : '';
+  const sessionNote = agentCapable ? '<p data-agent-session role="status" aria-live="polite"></p>' : '';
+  const sendButton = agentCapable ? '<button type="button" data-agent-send disabled>Send to Owning Copilot Session</button>' : '';
   return `<section class="agent-controls" aria-label="Ask agent">
     <label>Ask agent <select data-agent-intent aria-label="Request intent">
-      <option value="explain">Explain Finding</option><option value="investigate">Investigate Selection</option>
-      <option value="suggest-fix">Suggest Fix Plan</option><option value="verify">Help Verify</option>
+      <option value="explain">${labels.explain}</option><option value="investigate">${labels.investigate}</option>
+      <option value="suggest-fix">${labels['suggest-fix']}</option><option value="verify">${labels.verify}</option>
     </select></label>
     <button type="button" data-agent-preview>Preview Request</button>
-    <span class="agent-activity" data-agent-activity><span class="agent-activity-dot" data-agent-dot></span><span data-agent-status-text></span></span>
+    ${activity}
     <dialog class="agent-dialog" data-agent-dialog aria-labelledby="agent-preview-title">
       <h2 id="agent-preview-title">Review Agent Request</h2>
       <p>Review for sensitive information before sending or copying. This request does not authorize implementation or bypass approvals.</p>
       <textarea data-agent-prompt readonly aria-label="Exact agent request" rows="14"></textarea>
-      <p data-agent-session role="status" aria-live="polite"></p>
+      ${sessionNote}
       <p data-agent-message role="status" aria-live="polite"></p>
-      <div class="agent-buttons"><button type="button" data-agent-send disabled>Send to Owning Copilot Session</button>
+      <div class="agent-buttons">${sendButton}
       <button type="button" data-agent-copy>Copy Request</button><button type="button" data-agent-close>Close</button></div>
     </dialog>
   </section>`;
@@ -381,7 +394,7 @@ export function renderCanvas(todo, relations, nav, actions = {}, groups = [], pr
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(displayTitle(todo))}</title>
   <link rel="stylesheet" href="/page.css"></head>
-  <body data-todo-id="${escapeHtml(todo.id)}" data-status="${escapeHtml(todo.status)}" data-percent="${percent}">
+  <body data-todo-id="${escapeHtml(todo.id)}" data-status="${escapeHtml(todo.status)}" data-percent="${percent}" data-agent-visible="${actions.showAskAgent !== false}">
     <main>
       ${navigation || editButton || settingsButton || copyContextButton ? `<div class="canvas-toolbar">${navigation}<div class="toolbar-actions">${editButton}${copyContextButton}${settingsButton}</div></div>` : ''}
       ${validationBanner}
@@ -395,7 +408,7 @@ export function renderCanvas(todo, relations, nav, actions = {}, groups = [], pr
         ${todo.group ? `<button type="button" data-open-group="${escapeHtml(todo.group)}" title="Open group overview">Group overview</button>` : ''}
         ${importPill}
       </div>
-      ${renderAgentControls()}
+      ${renderAgentControls([todo], actions)}
       ${proposals.length > 0 ? `<details class="proposal-details"><summary>Proposed Criteria Changes (${proposals.length})</summary>${renderProposalPanel(proposals, typeof actions.assertWritable === 'function', policy)}</details>` : ''}
       ${sections}
       <p class="error" id="status-message" role="status" aria-live="polite"></p>
@@ -404,7 +417,7 @@ export function renderCanvas(todo, relations, nav, actions = {}, groups = [], pr
   </body></html>`;
 }
 
-export function renderGroupCanvas(groupName, members, nav, _actions = {}, filters = {}) {
+export function renderGroupCanvas(groupName, members, nav, actions = {}, filters = {}) {
   const navigation = renderNavigation(nav, { id: `group:${groupName}`, title: `Group: ${groupName}`, status: 'pending', group: groupName });
   const settingsButton = '<button type="button" class="edit-button" data-settings title="Settings and About" aria-label="Settings and About"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.68 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg><span>Settings</span></button>';
 
@@ -450,7 +463,7 @@ export function renderGroupCanvas(groupName, members, nav, _actions = {}, filter
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Group: ${escapeHtml(groupName)}</title>
   <link rel="stylesheet" href="/page.css"></head>
-  <body data-group="${escapeHtml(groupName)}">
+  <body data-group="${escapeHtml(groupName)}" data-agent-visible="${actions.showAskAgent !== false}">
     <main>
       ${toolbar}
       ${filterBanner}
@@ -460,7 +473,7 @@ export function renderGroupCanvas(groupName, members, nav, _actions = {}, filter
         <span class="badge">${members.length} todos</span>
       </div>
       <p class="group-summary">${escapeHtml(summary)}</p>
-      ${renderAgentControls()}
+      ${renderAgentControls(members, actions)}
       ${renderGroupSection('Active', activeMembers, renderTodoRow)}
       ${renderGroupSection('Terminal', terminalMembers, renderTodoRow)}
       ${emptyMessage}

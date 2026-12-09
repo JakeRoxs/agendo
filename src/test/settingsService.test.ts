@@ -409,6 +409,26 @@ suite("settings service", () => {
     assert.strictEqual(setCalls.length, 0);
   });
 
+  test("set-show-ask-agent requires boolean and writes the global default", async () => {
+    const { service, setCalls, setDefaultCalls } = makeService();
+    for (const value of ["yes", 1, null]) {
+      await assert.rejects(
+        service.handleSettingsAction({ action: "set-show-ask-agent", value }),
+      );
+    }
+    assert.strictEqual(setDefaultCalls.length, 0);
+
+    await service.handleSettingsAction({ action: "set-show-ask-agent", value: false });
+    assert.deepStrictEqual(setDefaultCalls, [{ key: "canvas.showAskAgent", value: false }]);
+    assert.strictEqual(setCalls.length, 0);
+
+    await service.handleSettingsAction({ action: "set-show-ask-agent", value: true });
+    assert.deepStrictEqual(setDefaultCalls, [
+      { key: "canvas.showAskAgent", value: false },
+      { key: "canvas.showAskAgent", value: true },
+    ]);
+  });
+
   test("set-view-mode validates enum and writes workspace setting", async () => {
     const { service, setCalls } = makeService();
     await assert.rejects(service.handleSettingsAction({ action: "set-view-mode", value: "bogus" }));
@@ -599,6 +619,7 @@ suite("settings service", () => {
       priority: "p1",
       viewMode: "editor",
       skillUpdateCheck: true,
+      showAskAgent: true,
     });
   });
 
@@ -610,6 +631,7 @@ suite("settings service", () => {
       priority: "p3",
       viewMode: "default",
       skillUpdateCheck: true,
+      showAskAgent: true,
     });
   });
 
@@ -619,6 +641,14 @@ suite("settings service", () => {
     });
     const info = await service.getSettingsInfo();
     assert.strictEqual(info.defaults.skillUpdateCheck, false);
+  });
+
+  test("defaults surface a configured global show-ask-agent value", async () => {
+    const { service } = makeService({
+      globalValues: { "canvas.showAskAgent": false },
+    });
+    const info = await service.getSettingsInfo();
+    assert.strictEqual(info.defaults.showAskAgent, false);
   });
 
   test("component status normalizes unknown, versions, and derived availability", async () => {
@@ -700,6 +730,7 @@ suite("settings service", () => {
       priority: "p1",
       viewMode: "canvas",
       skillUpdateCheck: true,
+      showAskAgent: true,
     });
   });
 

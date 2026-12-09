@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import * as vscode from "vscode";
 
 import TurndownService = require("turndown");
@@ -166,6 +166,11 @@ function replaceGroup(content: string, group: string | undefined): string {
   }
   const replacement = `---${lineEnding}${lines.join(lineEnding)}${lineEnding}---`;
   return content.slice(0, match.index) + replacement + content.slice(match.index + match[0].length);
+}
+
+function scannerGroup(content: string): string | undefined {
+  const group = parseFrontmatter(splitFrontmatter(content).data).group;
+  return typeof group === "string" ? group : undefined;
 }
 
 function updateImportedGroup(
@@ -345,13 +350,16 @@ function reconcileCriteria(
     return [{ cleared, line: `- [${cleared ? "x" : " "}] [${entry[2]}] ${description} (not returned)` }];
   });
   const eol = criteria.includes("\r\n") ? "\r\n" : "\n";
-  const findingsBlock = [
-    FINDINGS_SECTION,
-    "",
+  const findingRows = [
     ...snapshot.findings.map((finding) =>
       findingCriterionLine(finding, isFindingCleared(finding), finding.returned),
     ),
     ...legacyMissing.map((finding) => finding.line),
+  ];
+  const findingsBlock = [
+    FINDINGS_SECTION,
+    "",
+    ...findingRows,
     "",
     FINDINGS_END,
   ].join(eol);
@@ -375,6 +383,10 @@ function reconcileCriteria(
     legacyCleared: legacyMissing.filter((finding) => finding.cleared).length,
     legacyUnknown: legacyMissing.filter((finding) => !finding.cleared).length,
     verificationPending,
+    findingsChanged: !block || !isDeepStrictEqual(
+      block[0].split(/\r?\n/).filter((line) => FINDING_ENTRY_RE.test(line)),
+      findingRows,
+    ),
   };
 }
 
@@ -1202,6 +1214,7 @@ function processExistingImportGroup(
   let cleared = clearedByAbsence;
   let remainingUnknown = unknown;
   let verificationPending = false;
+  let findingsChecklistChanged = false;
   const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
     const resetVerification =
       newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
@@ -1209,6 +1222,7 @@ function processExistingImportGroup(
     cleared += reconciled.legacyCleared;
     remainingUnknown += reconciled.legacyUnknown;
     verificationPending = reconciled.verificationPending;
+    findingsChecklistChanged = reconciled.findingsChanged;
     return reconciled.content;
   });
   const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
@@ -1223,6 +1237,7 @@ function processExistingImportGroup(
   const nextStep = importNextStep(todo, allResolved, verificationPending);
   const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
   const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
+  const groupChanged = scannerGroup(before) !== scannerGroup(updated);
   const annotated = updateImportNotes(
     updateScanningEvidence(updated, observations, snapshot),
     snapshot.retrievedAt,
@@ -1248,12 +1263,20 @@ function processExistingImportGroup(
         transition.fileName,
       )
     : todo.uri;
+  // Do not rewrite a todo when neither the snapshot nor reconciled scanner
+  // state changed. A new fetch timestamp alone is not a material change.
+  const materialChange =
+    changed ||
+    Boolean(transition) ||
+    groupChanged ||
+    findingsChecklistChanged ||
+    todo.frontmatter.scan_review_required !== review;
   return {
     uri,
     sourceUri: todo.uri,
     before,
-    after: transition?.newContent ?? content,
-    changed: changed || Boolean(transition) || todo.frontmatter.scan_review_required !== review,
+    after: materialChange ? transition?.newContent ?? content : before,
+    changed: materialChange,
     reviewRequired: review ? [todo.id] : [],
     autoCompleted: status === "completed" && todo.status !== status,
     reopened: status === "in-progress" && todo.status === "completed",
@@ -1278,8 +1301,11 @@ async function processImportGroup(
   );
   const changed =
     !previous ||
-    JSON.stringify({ ...previous, retrievedAt: "" }) !==
-      JSON.stringify({ ...snapshot, retrievedAt: "" });
+    // Compare the persisted JSON shape, ignoring both key order and the fetch time.
+    !isDeepStrictEqual(
+      previous,
+      JSON.parse(JSON.stringify({ ...snapshot, retrievedAt: previous.retrievedAt })),
+    );
   const rules = new Map(snapshot.rules.map((rule) => [rule.id, rule]));
   const observations = snapshot.findings.map(({ returned: _returned, ...finding }) => ({
     ...finding,
@@ -1620,7 +1646,7 @@ export async function importScanningFindings(
       nextId: nextIdAfter,
     } = await processImportGroup(context, key, alerts, nextId);
     nextId = nextIdAfter;
-    writes.push(write);
+    if (write.before === undefined || write.changed) writes.push(write);
     accumulateImportResult(result, write, changes);
     options.onProgress?.({
       completed: index + 1,

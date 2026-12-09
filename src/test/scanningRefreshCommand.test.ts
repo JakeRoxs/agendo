@@ -689,6 +689,10 @@ suite("scanning refresh command", () => {
     assert.match(content, /- \[x\] \[100\].*\(not returned\)/);
     assert.match(content, /1 cleared \(not returned\)/);
     assert.match(content, /scan_review_required: false/);
+
+    await handler({ kind: "todo", todo: refreshed });
+    assert.match(infoMessages[infoMessages.length - 1] ?? "", /0 updated, 1 existing checked/);
+    assert.strictEqual(await fs.readFile(refreshed.uri.fsPath, "utf8"), content);
   });
 
   test("missing scan_scope shows re-import diagnostic", async () => {

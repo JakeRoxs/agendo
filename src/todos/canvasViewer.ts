@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
 import { Command } from "../commands";
+import { get, Settings } from "../configuration";
 import { out } from "../output";
 import { createCanvasHostActions } from "./canvasHostActions";
 import type { CanvasHostActions } from "./canvasHostActions";
@@ -39,6 +40,7 @@ interface CanvasServerModule {
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getShowAskAgent?: () => boolean;
     },
     options?: { rootMode?: "workspace" | "manual"; settingsOnly?: boolean },
   ): InstanceServer;
@@ -59,6 +61,7 @@ const ROOTLESS_SETTINGS_ALLOWLIST = new Set([
   "install-source",
   "install",
   "set-default-update-check",
+  "set-show-ask-agent",
   "set-default-root",
   "set-default-priority",
   "set-default-preview",
@@ -230,6 +233,7 @@ export class CanvasViewer implements vscode.Disposable {
     );
     const entry = this.module.createInstanceServer(workspaceRoot, {
       ...(actions ?? this.actions),
+      getShowAskAgent: () => get<boolean>(Settings.ShowAskAgent) !== false,
       returnToBoard: async (scope) => {
         await vscode.commands.executeCommand(
           scope === "code-scanning" ? Command.CodeScanningOpenBoard : Command.OpenBoard,
