@@ -128,11 +128,6 @@ async function applyAllRootConfigProjections(
 export async function activate(context: vscode.ExtensionContext) {
   out`${Settings.Identifier} activated`;
 
-  // Refresh existing client configurations without changing their server path.
-  await installMcpServer(context).catch((error: unknown) => {
-    out`Could not prepare the Agendo MCP server: ${String(error)}`;
-  });
-
   const config = new ConfigService(context.workspaceState);
   const repository = new TodoRepository(config);
   const filter = new FilterService(context.workspaceState);
@@ -146,13 +141,12 @@ export async function activate(context: vscode.ExtensionContext) {
   const links = new LinkService(config);
   const skill = new SkillManager(context.extensionUri);
   const canvas = new CanvasManager(context.extensionUri);
-  // Provision the local bundle before registering canvas actions. Source updates
-  // remain explicit, and a newer installed canvas is never downgraded.
-  try {
-    await canvas.ensureBundledInstalled();
-  } catch (error) {
-    out`Could not install the bundled work-session canvas automatically: ${error}`;
-  }
+  await prepareBundledComponents([
+    // Preserve the stable server path; MCP always follows the extension release.
+    ["MCP server", () => installMcpServer(context)],
+    ["skill", () => skill.ensureBundledInstalled()],
+    ["work-session canvas", () => canvas.ensureBundledInstalled()],
+  ]);
   const taskActions = createCanvasHostActions({ repository, status, links });
   const canvasViewer = new CanvasViewer(context.extensionUri, {
     ...taskActions,
@@ -510,104 +504,78 @@ export async function activate(context: vscode.ExtensionContext) {
   await vscode.commands.executeCommand("setContext", "agendo.loading", false);
   await vscode.commands.executeCommand("setContext", "agendo.codeScanning.loading", false);
 
-  // Auto-check for skill and canvas updates. Not awaited: the prompt only resolves when the
-  // user dismisses it, and activation must finish first or the views never load.
-  // Each bundled version is reported at most once; a newer bundled version can notify again.
+  // Only offer review if a newer bundle remains available after provisioning.
+  // Don't block activation on dismissal of a notification.
   if (get(Settings.SkillUpdateCheck)) {
     void promptForSkillUpdate(context, skill);
     void promptForCanvasUpdate(context, canvas);
   }
 }
 
+export async function prepareBundledComponents(
+  components: ReadonlyArray<readonly [name: string, prepare: () => Promise<unknown>]>,
+): Promise<void> {
+  await Promise.all(
+    components.map(async ([name, prepare]) => {
+      try {
+        await prepare();
+      } catch (error) {
+        out`Could not prepare the bundled Agendo ${name}: ${String(error)}`;
+      }
+    }),
+  );
+}
+
 export async function promptForSkillUpdate(
   context: vscode.ExtensionContext,
   skill: SkillManager,
 ): Promise<void> {
-  try {
-    const skillStatus = await skill.getStatus();
-    if (!skillStatus.updateAvailable) {
-      return;
-    }
-    const bundledVersion = skillStatus.bundledVersion;
-    if (!bundledVersion) {
-      return;
-    }
-    // Do not repeat the notice for a bundled version already reported on a
-    // previous activation. A newer bundled version can notify again.
-    let notified: string | undefined;
-    try {
-      notified = await getNotifiedBundledVersion(context, SKILL_NOTIFIED_VERSION_KEY);
-    } catch {
-      // Persistence read failure: do not suppress the notice.
-      notified = undefined;
-    }
-    if (notified === bundledVersion) {
-      return;
-    }
-    const updateButton = "Review Versions";
-    const result = await vscode.window.showInformationMessage(
-      `Agendo skill: installed v${skillStatus.installedVersion}; bundled v${bundledVersion} (included in this extension) is newer. GitHub/source has not been checked.`,
-      updateButton,
-    );
-    if (result === updateButton) {
-      await vscode.commands.executeCommand(Command.ManageSkill);
-    }
-    // Record the bundled version so the same notice is not repeated until a
-    // newer bundled version ships. A persistence failure must not suppress the
-    // notice that was just shown.
-    try {
-      await recordNotifiedBundledVersion(context, SKILL_NOTIFIED_VERSION_KEY, bundledVersion);
-    } catch {
-      // Non-critical: keep the notice visible rather than silently suppressing.
-    }
-  } catch {
-    // Non-critical: don't surface update check failures
-  }
+  await promptForBundledUpdate(
+    context,
+    skill,
+    "skill",
+    SKILL_NOTIFIED_VERSION_KEY,
+    Command.ManageSkill,
+  );
 }
 
 export async function promptForCanvasUpdate(
   context: vscode.ExtensionContext,
   canvas: CanvasManager,
 ): Promise<void> {
+  await promptForBundledUpdate(
+    context,
+    canvas,
+    "canvas",
+    CANVAS_NOTIFIED_VERSION_KEY,
+    Command.ManageCanvas,
+  );
+}
+
+async function promptForBundledUpdate(
+  context: vscode.ExtensionContext,
+  manager: Pick<SkillManager | CanvasManager, "getStatus">,
+  name: string,
+  notifiedKey: string,
+  manageCommand: Command,
+): Promise<void> {
   try {
-    const canvasStatus = await canvas.getStatus();
-    if (!canvasStatus.updateAvailable) {
-      return;
-    }
-    const bundledVersion = canvasStatus.bundledVersion;
-    if (!bundledVersion) {
-      return;
-    }
-    // Do not repeat the notice for a bundled version already reported on a
-    // previous activation. A newer bundled version can notify again.
-    let notified: string | undefined;
-    try {
-      notified = await getNotifiedBundledVersion(context, CANVAS_NOTIFIED_VERSION_KEY);
-    } catch {
-      // Persistence read failure: do not suppress the notice.
-      notified = undefined;
-    }
-    if (notified === bundledVersion) {
-      return;
-    }
+    const { updateAvailable, bundledVersion, installedVersion } = await manager.getStatus();
+    if (!updateAvailable || !bundledVersion) return;
+    const notified = await getNotifiedBundledVersion(context, notifiedKey).catch(() => undefined);
+    if (notified === bundledVersion) return;
+
     const updateButton = "Review Versions";
     const result = await vscode.window.showInformationMessage(
-      `Agendo canvas: installed v${canvasStatus.installedVersion}; bundled v${bundledVersion} (included in this extension) is newer. GitHub/source has not been checked.`,
+      `Agendo ${name}: installed v${installedVersion}; bundled v${bundledVersion} (included in this extension) is newer. GitHub/source has not been checked.`,
       updateButton,
     );
+    await recordNotifiedBundledVersion(context, notifiedKey, bundledVersion).catch(() => {});
     if (result === updateButton) {
-      await vscode.commands.executeCommand(Command.ManageCanvas);
-    }
-    // Record the bundled version so the same notice is not repeated until a
-    // newer bundled version ships. A persistence failure must not suppress the
-    // notice that was just shown.
-    try {
-      await recordNotifiedBundledVersion(context, CANVAS_NOTIFIED_VERSION_KEY, bundledVersion);
-    } catch {
-      // Non-critical: keep the notice visible rather than silently suppressing.
+      await vscode.commands.executeCommand(manageCommand);
     }
   } catch {
-    // Non-critical: don't surface update check failures
+    // Non-critical: don't surface notification failures.
   }
 }
 

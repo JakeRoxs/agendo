@@ -13,7 +13,6 @@ export enum Settings {
   CompletedFolder = "completedFolder",
   CancelledFolder = "cancelledFolder",
   BackloggedFolder = "backloggedFolder",
-  OpenInPreview = "openInPreview",
   ViewMode = "viewMode",
   GitignoreTodos = "gitignoreTodos",
   SkillUpdateSource = "skillUpdateSource",

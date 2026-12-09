@@ -43,7 +43,7 @@ export enum Command {
   SetStatusPending = "agendo.setStatus.pending",
   SetStatusReady = "agendo.setStatus.ready",
   SetStatusBacklogged = "agendo.setStatus.backlogged",
-  SetStatusComplete = "agendo.setStatus.complete",
+  SetStatusCompleted = "agendo.setStatus.completed",
   SetStatusCancelled = "agendo.setStatus.cancelled",
   SetPriority = "agendo.setPriority",
   SetDependency = "agendo.setDependency",

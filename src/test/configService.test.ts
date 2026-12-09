@@ -228,9 +228,9 @@ suite("config service active root", () => {
     restore.push(restoreFolders);
 
     const restoreConfig = mockGetConfiguration({
-      get: (_key) => undefined,
+      get: (key) => (key === Settings.ViewMode ? "editor" : undefined),
       update: () => Promise.resolve(),
-      inspect: () => ({ workspaceValue: "editor" }),
+      inspect: () => undefined,
     });
     restore.push(restoreConfig);
 
@@ -238,13 +238,13 @@ suite("config service active root", () => {
     assert.strictEqual(config.viewMode, "editor");
   });
 
-  test("viewMode falls back to openInPreview when no explicit value is configured", () => {
+  test("viewMode defaults to VS Code's default behavior when unset", () => {
     const folders = [makeFolder("folder-a", "/path/a")];
     const restoreFolders = mockWorkspaceFolders(folders);
     restore.push(restoreFolders);
 
     const restoreConfig = mockGetConfiguration({
-      get: (key) => (key === Settings.OpenInPreview ? false : undefined),
+      get: () => undefined,
       update: () => Promise.resolve(),
       inspect: () => undefined,
     });

@@ -8,7 +8,7 @@ import {
   recordNotifiedBundledVersion,
   SKILL_NOTIFIED_VERSION_KEY,
 } from "../updateNotification";
-import { promptForCanvasUpdate, promptForSkillUpdate } from "../extension";
+import { prepareBundledComponents, promptForCanvasUpdate, promptForSkillUpdate } from "../extension";
 import { Command } from "../commands";
 
 function mock(target: object, key: string, value: unknown, restore: Array<() => void> = []) {
@@ -96,6 +96,24 @@ suite("update notification suppression", () => {
       fn();
     }
     restore = [];
+  });
+
+  test("startup preparation awaits each component even when one fails", async () => {
+    const prepared: string[] = [];
+    await prepareBundledComponents([
+      ["MCP server", async () => {
+        throw new Error("test preparation failure");
+      }],
+      ["skill", async () => {
+        await Promise.resolve();
+        prepared.push("skill");
+      }],
+      ["canvas", async () => {
+        await Promise.resolve();
+        prepared.push("canvas");
+      }],
+    ]);
+    assert.deepStrictEqual(prepared.sort(), ["canvas", "skill"]);
   });
 
   test("getNotifiedBundledVersion returns undefined when nothing is recorded", async () => {

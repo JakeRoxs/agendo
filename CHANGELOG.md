@@ -2,6 +2,18 @@
 
 All notable changes to the Agendo extension are documented here.
 
+## [0.3.6] - 2026-12-08
+
+### Changed
+
+- Align the completed-status command ID with the lifecycle status name
+- Remove the deprecated `agendo.openInPreview` setting and use `agendo.viewMode` directly
+- Apply newer bundled Skill and Canvas versions on activation without downgrading local installs or contacting update sources
+
+### Fixed
+
+- Restore the standalone MCP build command and derive the server version from the extension manifest
+
 ## [0.3.5] - 2026-12-08
 Includes Agendo skill **1.9.5** and work-session canvas **0.1.16**
 

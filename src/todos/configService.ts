@@ -207,29 +207,10 @@ export class ConfigService {
     ];
   }
 
-  get openInPreview(): boolean {
-    const value = get<boolean>(Settings.OpenInPreview);
-    return value ?? true;
-  }
-
-  /**
-   * The active view mode. Honors an explicit `viewMode` setting first;
-   * otherwise derives from the deprecated `openInPreview` flag so existing
-   * users keep their behavior (a `false` flag historically meant "don't force
-   * preview", i.e. let VS Code open it its normal way).
-   */
+  /** The active view mode, using VS Code's scoped setting and package default. */
   get viewMode(): ViewMode {
-    const folder = this.activeFolder;
-    const config = folder
-      ? vscode.workspace.getConfiguration(Settings.Identifier, folder)
-      : vscode.workspace.getConfiguration(Settings.Identifier);
-    const inspect = config.inspect<ViewMode>(Settings.ViewMode);
-    const explicit =
-      inspect?.workspaceFolderValue ?? inspect?.workspaceValue ?? inspect?.globalValue;
-    if (isViewMode(explicit)) {
-      return explicit;
-    }
-    return this.openInPreview ? "preview" : "default";
+    const configured = get<unknown>(Settings.ViewMode, this.activeFolder);
+    return isViewMode(configured) ? configured : "default";
   }
 
   setCanvasOpener(

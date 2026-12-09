@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -64,6 +64,8 @@ Extra context.
     await writeFile(join(root, '003-pending-p2-second.md'), '# Second\n');
 
     await client.connect(transport);
+    const manifest = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url)));
+    assert.equal(client.getServerVersion()?.version, manifest.version);
     async function call(name, args) {
       const result = await client.callTool({ name, arguments: args });
       assert.ok(!result.isError, JSON.stringify(result.content));

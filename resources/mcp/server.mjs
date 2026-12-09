@@ -10,6 +10,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import extensionManifest from '../../package.json' with { type: 'json' };
 import { archiveSessions, captureSession, getSession, listSessions } from './sessions.mjs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -260,7 +261,7 @@ function getTodoFileHandler(args, workspaceRoot, rootMode) {
 
 const server = new McpServer({
   name: 'agendo',
-  version: '0.3.5',
+  version: extensionManifest.version,
 });
 
 const sessionTopic = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);

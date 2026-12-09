@@ -3,19 +3,20 @@ import * as os from "node:os";
 import * as vscode from "vscode";
 import { get, Settings } from "../configuration";
 import { out } from "../output";
-import { checkSourceVersion, compareVersions, type SourceVersion } from "./componentVersions";
+import { checkSourceVersion, shouldInstallBundled, type SourceVersion } from "./componentVersions";
+import { readText } from "./fileSystem";
 
 export { compareVersions } from "./componentVersions";
 
-import { readText } from "./fileSystem";
+const SKILL_META_FILE = ".skill-meta.json";
 
-/** Relative files that make up the bundled skill. */
+/** Write metadata last so an incomplete write does not advertise the new version. */
 const SKILL_FILES = [
-  ".skill-meta.json",
   "SKILL.md",
   "reconcile.md",
   "subagent-workflow.md",
   "assets/todo-template.md",
+  SKILL_META_FILE,
 ];
 
 /** Result of comparing the bundled skill against the installed one. */
@@ -55,9 +56,52 @@ export class SkillManager {
     }
   }
 
+  /**
+   * True when any evidence of a skill install exists — metadata or the
+   * entry point — so automatic updates never downgrade partial or foreign
+   * copies.
+   */
+  private async hasSkillCopy(dir: vscode.Uri): Promise<boolean> {
+    for (const file of [SKILL_META_FILE, "SKILL.md"]) {
+      try {
+        await vscode.workspace.fs.stat(vscode.Uri.joinPath(dir, file));
+        return true;
+      } catch (error) {
+        if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") {
+          throw error;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Refresh an already-installed skill from the bundled copy: installs only
+   * when the bundled version is valid and strictly newer. Never provisions a
+   * first-time install (that stays user opt-in) and never contacts the remote
+   * source. Returns whether the installed copy was replaced.
+   */
+  async ensureBundledInstalled(): Promise<boolean> {
+    const bundledVersion = await this.readVersion(this.bundledDir);
+    const installedVersion = await this.readVersion(this.installDir);
+    const hasCopy = await this.hasSkillCopy(this.installDir);
+    if (
+      !shouldInstallBundled({
+        bundledVersion,
+        installedVersion,
+        hasCopy,
+        installMissing: false,
+      })
+    ) {
+      return false;
+    }
+    await this.install();
+    return true;
+  }
+
   private async readVersion(dir: vscode.Uri): Promise<string | undefined> {
     try {
-      const meta = JSON.parse(await readText(vscode.Uri.joinPath(dir, ".skill-meta.json")));
+      const meta = JSON.parse(await readText(vscode.Uri.joinPath(dir, SKILL_META_FILE)));
       return typeof meta.version === "string" ? meta.version : undefined;
     } catch {
       return undefined;
@@ -71,19 +115,26 @@ export class SkillManager {
     const installedVersion = installed ? await this.readVersion(this.installDir) : undefined;
     const sourceUrl = (get<string>(Settings.SkillUpdateSource) || "").trim();
     if (checkSource)
-      this.sourceStatus = await checkSourceVersion(sourceUrl, ".skill-meta.json", fetchText);
+      this.sourceStatus = await checkSourceVersion(sourceUrl, SKILL_META_FILE, fetchText);
     return {
       installed,
       installedVersion,
       bundledVersion,
-      updateAvailable: Boolean(
-        installedVersion && bundledVersion && compareVersions(bundledVersion, installedVersion) > 0,
-      ),
+      updateAvailable: shouldInstallBundled({
+        bundledVersion,
+        installedVersion,
+        hasCopy: installed,
+        installMissing: false,
+      }),
       ...(this.sourceStatus?.sourceUrl === sourceUrl ? this.sourceStatus : { sourceUrl }),
     };
   }
 
-  /** Copy the bundled skill files into the install directory. */
+  /**
+   * Copy the bundled skill files into the install directory. The payload is
+   * written first and `.skill-meta.json` last so a partially failed update is
+   * never recorded as a successful version.
+   */
   async install(): Promise<void> {
     await vscode.workspace.fs.createDirectory(this.installDir);
     await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(this.installDir, "assets"));
@@ -113,10 +164,11 @@ export class SkillManager {
         body: await fetchText(`${baseUrl}/${relative}`),
       })),
     );
-    await vscode.workspace.fs.createDirectory(this.installDir);
-    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(this.installDir, "assets"));
+    const dir = this.installDir;
+    await vscode.workspace.fs.createDirectory(dir);
+    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(dir, "assets"));
     for (const { relative, body } of files) {
-      const target = vscode.Uri.joinPath(this.installDir, ...relative.split("/"));
+      const target = vscode.Uri.joinPath(dir, ...relative.split("/"));
       await vscode.workspace.fs.writeFile(target, Buffer.from(body, "utf8"));
     }
     out`Updated agendo skill from ${baseUrl}`;

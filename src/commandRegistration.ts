@@ -26,7 +26,11 @@ import {
   sonarQubeEnvironmentToken,
   validateSonarUrl,
 } from "./todos/codeScanningService";
-import { compareVersions, versionRelationship } from "./todos/componentVersions";
+import {
+  compareVersions,
+  isValidComponentVersion,
+  versionRelationship,
+} from "./todos/componentVersions";
 import {
   type ConfigService,
   VIEW_MODES,
@@ -2074,6 +2078,66 @@ async function promptAccomplishmentsFilter(): Promise<AccomplishmentsFilter> {
   return filter;
 }
 
+/** Explicit install/update target shared by the skill and canvas managers. */
+interface ExplicitComponentSpec {
+  name: string;
+  manager: Pick<SkillManager, "getStatus" | "install" | "updateFromSource">;
+  installCommand: Command;
+  updateCommand: Command;
+  installingKey: string;
+  updatingKey: string;
+}
+
+/**
+ * Single code path behind the explicit install/update commands. The bundled
+ * action replaces the installed copy unconditionally — including downgrades —
+ * and never checks the remote source. The source action re-checks the
+ * configured source first and aborts without writes when the check fails.
+ * Both refresh the status panel after a successful mutation and report the
+ * outcome with identical wording.
+ */
+async function runExplicitComponent(
+  spec: ExplicitComponentSpec,
+  action: "bundled" | "source",
+  busy: BusyIndicator,
+  refreshSkillStatus: () => void,
+): Promise<void> {
+  const fromSource = action === "source";
+  try {
+    const previous = await spec.manager.getStatus(fromSource);
+    if (fromSource && previous.sourceError) throw new Error(previous.sourceError);
+    await busy.run(
+      `${fromSource ? "Updating" : "Installing"} ${spec.name}…`,
+      async () => {
+        if (fromSource) await spec.manager.updateFromSource();
+        else await spec.manager.install();
+        refreshSkillStatus();
+      },
+      fromSource ? spec.updatingKey : spec.installingKey,
+    );
+    const next = await spec.manager.getStatus();
+    const replaced = fromSource
+      ? Boolean(previous.installedVersion && next.installedVersion)
+      : Boolean(previous.installedVersion);
+    const available = fromSource
+      ? next.installedVersion
+      : (next.bundledVersion ?? previous.bundledVersion);
+    const version = available ?? "?";
+    const detail = fromSource
+      ? `source v${version} from ${previous.sourceUrl}`
+      : `bundled v${version} (included in this extension)`;
+    vscode.window.showInformationMessage(
+      replaced
+        ? `Agendo ${spec.name} replaced: installed v${previous.installedVersion} → ${detail}.`
+        : `Agendo ${spec.name} installed: ${detail}.`,
+    );
+  } catch (error) {
+    vscode.window.showErrorMessage(
+      `Failed to ${fromSource ? "update" : "install"} ${spec.name}: ${error}`,
+    );
+  }
+}
+
 function registerSkillCommands(
   register: Register,
   services: CommandServices,
@@ -2099,15 +2163,19 @@ function registerSkillCommands(
             }
             const status = result.value;
             if (!status.installed) return `${name}: not installed`;
-            const available = [status.bundledVersion, status.sourceVersion].some((version) =>
-              Boolean(
-                version &&
-                  status.installedVersion &&
-                  compareVersions(version, status.installedVersion) > 0,
-              ),
+            // Malformed metadata is never proof of an available update.
+            const available = [status.bundledVersion, status.sourceVersion].some(
+              (version) =>
+                isValidComponentVersion(version) &&
+                isValidComponentVersion(status.installedVersion) &&
+                compareVersions(version, status.installedVersion) > 0,
             );
             if (available) updates++;
-            if (status.sourceError || !status.installedVersion || !status.bundledVersion)
+            if (
+              status.sourceError ||
+              !isValidComponentVersion(status.installedVersion) ||
+              !isValidComponentVersion(status.bundledVersion)
+            )
               uncertain = true;
             const sourceDetail = status.sourceVersion
               ? `v${status.sourceVersion} (${versionRelationship(status.installedVersion, status.sourceVersion)})`
@@ -2173,105 +2241,32 @@ function registerSkillCommands(
     });
   }
 
-  register(Command.EnableSkill, async () => {
-    const status = await skill.getStatus();
-    try {
-      const previousVersion = status.installedVersion;
-      await busy.run(
-        "Installing skill…",
-        async () => {
-          await skill.install();
-          refreshSkillStatus();
-        },
-        "agendo.skillInstalling",
-      );
-      const newVersion = status.bundledVersion ?? "?";
-      if (previousVersion) {
-        vscode.window.showInformationMessage(
-          `Agendo skill replaced: installed v${previousVersion} → bundled v${newVersion} (included in this extension).`,
-        );
-      } else {
-        vscode.window.showInformationMessage(
-          `Agendo skill installed: bundled v${newVersion} (included in this extension).`,
-        );
-      }
-    } catch (error) {
-      vscode.window.showErrorMessage(`Failed to install skill: ${error}`);
-    }
-  });
-  register(Command.InstallCanvas, async () => {
-    try {
-      const previous = await canvas.getStatus();
-      await busy.run(
-        "Installing canvas…",
-        async () => {
-          await canvas.install();
-          refreshSkillStatus();
-        },
-        "agendo.canvasInstalling",
-      );
-      const version = (await canvas.getStatus()).bundledVersion ?? "?";
-      vscode.window.showInformationMessage(
-        previous.installedVersion
-          ? `Agendo canvas replaced: installed v${previous.installedVersion} → bundled v${version} (included in this extension).`
-          : `Agendo canvas installed: bundled v${version} (included in this extension).`,
-      );
-    } catch (error) {
-      vscode.window.showErrorMessage(`Failed to install canvas: ${error}`);
-    }
-  });
-  register(Command.UpdateSkill, async () => {
-    try {
-      const previousStatus = await skill.getStatus(true);
-      if (previousStatus.sourceError) throw new Error(previousStatus.sourceError);
-      await busy.run(
-        "Updating skill…",
-        async () => {
-          await skill.updateFromSource();
-          refreshSkillStatus();
-        },
-        "agendo.skillUpdating",
-      );
-      const newStatus = await skill.getStatus();
-      if (previousStatus.installedVersion && newStatus.installedVersion) {
-        vscode.window.showInformationMessage(
-          `Agendo skill replaced: installed v${previousStatus.installedVersion} → source v${newStatus.installedVersion} from ${previousStatus.sourceUrl}.`,
-        );
-      } else {
-        vscode.window.showInformationMessage(
-          `Agendo skill installed: source v${newStatus.installedVersion ?? "?"} from ${previousStatus.sourceUrl}.`,
-        );
-      }
-    } catch (error) {
-      vscode.window.showErrorMessage(`Failed to update skill: ${error}`);
-    }
-  });
-  register(Command.UpdateCanvas, async () => {
-    try {
-      const previousStatus = await canvas.getStatus(true);
-      if (previousStatus.sourceError) throw new Error(previousStatus.sourceError);
-      await busy.run(
-        "Updating canvas…",
-        async () => {
-          await canvas.updateFromSource();
-          refreshSkillStatus();
-        },
-        "agendo.canvasUpdating",
-      );
-      const newStatus = await canvas.getStatus();
-      if (previousStatus.installedVersion && newStatus.installedVersion) {
-        vscode.window.showInformationMessage(
-          `Agendo canvas replaced: installed v${previousStatus.installedVersion} → source v${newStatus.installedVersion} from ${previousStatus.sourceUrl}.`,
-        );
-      } else {
-        vscode.window.showInformationMessage(
-          `Agendo canvas installed: source v${newStatus.installedVersion ?? "?"} from ${previousStatus.sourceUrl}.`,
-        );
-      }
-    } catch (error) {
-      vscode.window.showErrorMessage(`Failed to update canvas: ${error}`);
-    }
-  });
+  const specs: ExplicitComponentSpec[] = [
+    {
+      name: "skill",
+      manager: skill,
+      installCommand: Command.EnableSkill,
+      updateCommand: Command.UpdateSkill,
+      installingKey: "agendo.skillInstalling",
+      updatingKey: "agendo.skillUpdating",
+    },
+    {
+      name: "canvas",
+      manager: canvas,
+      installCommand: Command.InstallCanvas,
+      updateCommand: Command.UpdateCanvas,
+      installingKey: "agendo.canvasInstalling",
+      updatingKey: "agendo.canvasUpdating",
+    },
+  ];
+  for (const spec of specs) {
+    register(spec.installCommand, () =>
+      runExplicitComponent(spec, "bundled", busy, refreshSkillStatus),
+    );
+    register(spec.updateCommand, () =>
+      runExplicitComponent(spec, "source", busy, refreshSkillStatus),
+    );
+  }
   register(Command.ToggleSkillUpdateCheck, async () => {
     const config = vscode.workspace.getConfiguration(Settings.Identifier);
     const enabled = config.get<boolean>(Settings.SkillUpdateCheck, true);

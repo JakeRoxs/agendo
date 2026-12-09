@@ -271,7 +271,6 @@ suite("todoModel", () => {
       get: (key: string) => {
         if (key === Settings.Root) return "docs\\todos";
         if (key === Settings.DefaultPriority) return "p2";
-        if (key === Settings.OpenInPreview) return false;
         if (key === Settings.GitignoreTodos) return true;
         if (key === Settings.CompletedFolder) return "completed";
         if (key === Settings.CancelledFolder) return "cancelled";
@@ -293,7 +292,6 @@ suite("todoModel", () => {
       await setDefault(Settings.DefaultPriority, "p1");
       assert.strictEqual(get<string>(Settings.Root), "docs\\todos");
       assert.strictEqual(get<string>(Settings.DefaultPriority), "p2");
-      assert.strictEqual(get<boolean>(Settings.OpenInPreview), false);
       assert.strictEqual(get<boolean>(Settings.GitignoreTodos), true);
       assert.deepStrictEqual(updates[0], {
         key: Settings.Root,
@@ -522,15 +520,10 @@ suite("todoModel", () => {
     const executed: string[] = [];
     const shownTextDocs: vscode.Uri[] = [];
 
-    function mockConfig(viewMode: unknown, openInPreview: boolean) {
+    function mockConfig(viewMode: unknown) {
       Object.defineProperty(vscode.workspace, "getConfiguration", {
         value: () => ({
-          get: (key: string) =>
-            key === Settings.ViewMode
-              ? viewMode
-              : key === Settings.OpenInPreview
-                ? openInPreview
-                : undefined,
+          get: (key: string) => (key === Settings.ViewMode ? viewMode : undefined),
           update: async () => undefined,
           inspect: (key: string) =>
             key === Settings.ViewMode && viewMode !== undefined
@@ -556,38 +549,35 @@ suite("todoModel", () => {
     });
 
     try {
-      // Explicit viewMode wins.
-      mockConfig("editor", false);
+      // The scoped viewMode setting is authoritative.
+      mockConfig("editor");
       assert.strictEqual(new ConfigService().viewMode, "editor");
 
-      // Falls back to openInPreview when viewMode is not explicitly set. A
-      // false flag historically meant "don't force preview" = VS Code default.
-      mockConfig(undefined, true);
-      assert.strictEqual(new ConfigService().viewMode, "preview");
-      mockConfig(undefined, false);
+      // Without an explicit value, use the package default.
+      mockConfig(undefined);
       assert.strictEqual(new ConfigService().viewMode, "default");
 
       const service = new ConfigService();
       const uri = vscode.Uri.file("/tmp/t.md");
 
       // "default" delegates to VS Code's own open command.
-      mockConfig("default", true);
+      mockConfig("default");
       await service.openTodo(uri);
       assert.ok(executed.includes("vscode.open"));
 
       // "editor" forces the plain text editor via showTextDocument.
-      mockConfig("editor", false);
+      mockConfig("editor");
       await service.openTodo(uri);
       assert.strictEqual(shownTextDocs.length, 1);
       assert.ok(shownTextDocs[0].fsPath === uri.fsPath);
 
       // "preview" delegates to markdown.showPreview.
-      mockConfig("preview", true);
+      mockConfig("preview");
       await service.openTodo(uri);
       assert.ok(executed.includes("markdown.showPreview"));
 
       // "canvas" uses the opener, and falls back to the editor when it declines.
-      mockConfig("canvas", false);
+      mockConfig("canvas");
       const opened: string[] = [];
       service.setCanvasOpener(async (u) => {
         opened.push(u.fsPath);
@@ -2860,6 +2850,9 @@ suite("todoModel", () => {
     const originalOpenTextDocument = vscode.workspace.openTextDocument;
     const originalExecuteCommand = vscode.commands.executeCommand;
     const originalGetConfiguration = vscode.workspace.getConfiguration;
+    const originalHome = process.env.HOME;
+    const originalUserProfile = process.env.USERPROFILE;
+    const originalCopilotHome = process.env.COPILOT_HOME;
 
     const registrations = new Map<string, (...args: any[]) => any>();
     const executedCommands: string[] = [];
@@ -2974,7 +2967,7 @@ suite("todoModel", () => {
     });
     Object.defineProperty(vscode.workspace, "getConfiguration", {
       value: () => ({
-        get: (key: string) => (key === "openInPreview" ? true : undefined),
+        get: (key: string) => (key === "viewMode" ? "preview" : undefined),
         update: async () => undefined,
         inspect: () => undefined,
       }),
@@ -3005,15 +2998,11 @@ suite("todoModel", () => {
             workspaceState.set(key, value);
           },
         },
-        extensionUri: vscode.Uri.file(
-          path.join(os.tmpdir(), "agendo-extension-tests", "extension"),
-        ),
+        extensionUri: vscode.Uri.joinPath(workspaceRoot, "extension"),
         subscriptions: [] as vscode.Disposable[],
       };
       const canvasFixture = path.join(
-        os.tmpdir(),
-        "agendo-extension-tests",
-        "extension",
+        context.extensionUri.fsPath,
         "resources",
         "canvas",
         "agendo-work-session",
@@ -3045,12 +3034,30 @@ suite("todoModel", () => {
           name.endsWith(".json") ? '{"version":"0.1.0"}' : "",
         );
       }
-      const originalCopilotHome = process.env.COPILOT_HOME;
-      process.env.COPILOT_HOME = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-copilot-home-"));
+      process.env.COPILOT_HOME = path.join(workspaceRoot.fsPath, "copilot-home");
       // The skill commands write under the home directory, so keep them away from the real one.
-      const originalHome = process.env.HOME;
-      process.env.HOME = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-home-"));
+      process.env.HOME = path.join(workspaceRoot.fsPath, "skill-home");
+      if (process.platform === "win32") process.env.USERPROFILE = process.env.HOME;
+      const installedSkill = path.join(os.homedir(), ".agents", "skills", "agendo");
+      const bundledSkill = path.join(context.extensionUri.fsPath, "resources", "skill");
+      await fs.mkdir(installedSkill, { recursive: true });
+      await fs.mkdir(path.join(bundledSkill, "assets"), { recursive: true });
+      await fs.writeFile(path.join(installedSkill, ".skill-meta.json"), '{"version":"1.0.0"}');
+      await fs.writeFile(path.join(installedSkill, "SKILL.md"), "# Original skill");
+      await fs.writeFile(path.join(bundledSkill, ".skill-meta.json"), '{"version":"1.1.0"}');
+      for (const file of [
+        "SKILL.md",
+        "reconcile.md",
+        "subagent-workflow.md",
+        "assets/todo-template.md",
+      ]) {
+        await fs.writeFile(path.join(bundledSkill, file), "# Bundled skill");
+      }
       await activate(context as never);
+      assert.strictEqual(
+        await fs.readFile(path.join(installedSkill, "SKILL.md"), "utf8"),
+        "# Bundled skill",
+      );
       assert.strictEqual(
         JSON.parse(
           await fs.readFile(
@@ -3279,12 +3286,6 @@ suite("todoModel", () => {
       await registrations.get(Command.CollapseNode)?.({ id: "status:ready" });
       await registrations.get(Command.ExpandNode)?.({ id: "status:ready" });
       deactivate();
-      process.env.HOME = originalHome;
-      if (originalCopilotHome === undefined) {
-        delete process.env.COPILOT_HOME;
-      } else {
-        process.env.COPILOT_HOME = originalCopilotHome;
-      }
 
       assert.ok(registrations.has(Command.Refresh));
       assert.ok(registrations.has(Command.ShowDigest));
@@ -3322,6 +3323,12 @@ suite("todoModel", () => {
         ),
       );
     } finally {
+      if (originalHome === undefined) delete process.env.HOME;
+      else process.env.HOME = originalHome;
+      if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = originalUserProfile;
+      if (originalCopilotHome === undefined) delete process.env.COPILOT_HOME;
+      else process.env.COPILOT_HOME = originalCopilotHome;
       Object.defineProperty(vscode.workspace, "workspaceFolders", {
         value: originalWorkspaceFolders,
         configurable: true,

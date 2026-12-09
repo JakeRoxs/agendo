@@ -48,6 +48,40 @@ function comparePrereleaseIdentifier(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
+/** Valid semver-like component version carried by bundled or installed metadata. */
+const COMPONENT_VERSION_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** True when the value is a well-formed component version string. */
+export function isValidComponentVersion(value: unknown): value is string {
+  return typeof value === "string" && COMPONENT_VERSION_REGEX.test(value);
+}
+
+export interface BundledInstallDecision {
+  bundledVersion?: string;
+  installedVersion?: string;
+  hasCopy: boolean;
+  installMissing: boolean;
+  repairEqual?: boolean;
+}
+
+/**
+ * Single policy for copying a bundled component over an installed one:
+ * an invalid or missing bundle never installs; a missing copy installs only
+ * when the caller allows it; an existing copy with missing or malformed
+ * metadata is preserved unconditionally; a strictly newer bundled version
+ * updates a valid installed copy; equal versions reinstall only when the
+ * caller opts into `repairEqual`.
+ */
+export function shouldInstallBundled(options: BundledInstallDecision): boolean {
+  const { bundledVersion, installedVersion, hasCopy, installMissing, repairEqual } = options;
+  if (!isValidComponentVersion(bundledVersion)) return false;
+  if (!hasCopy) return installMissing;
+  if (!isValidComponentVersion(installedVersion)) return false;
+  const comparison = compareVersions(bundledVersion, installedVersion);
+  if (comparison > 0) return true;
+  return comparison === 0 && repairEqual === true;
+}
+
 export interface SourceVersion {
   sourceUrl?: string;
   sourceVersion?: string;
@@ -56,7 +90,9 @@ export interface SourceVersion {
 
 /** Compare versions only when both are known; a mismatch does not establish origin. */
 export function versionRelationship(installed?: string, available?: string): string {
-  if (!installed || !available) return "comparison unknown";
+  if (!isValidComponentVersion(installed) || !isValidComponentVersion(available)) {
+    return "comparison unknown";
+  }
   const comparison = compareVersions(installed, available);
   if (comparison > 0) return "installed is newer; differs";
   if (comparison < 0) return "newer version available";

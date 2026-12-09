@@ -3,7 +3,7 @@
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
   "description": "Agendo — view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "publisher": "jakemorgeson",
   "license": "MIT",
   "repository": {
@@ -348,7 +348,7 @@
         "category": "Agendo"
       },
       {
-        "command": "agendo.setStatus.complete",
+        "command": "agendo.setStatus.completed",
         "title": "Set Status: Complete",
         "category": "Agendo"
       },
@@ -813,7 +813,7 @@
           "group": "2_status@4"
         },
         {
-          "command": "agendo.setStatus.complete",
+          "command": "agendo.setStatus.completed",
           "when": "(view == agendo.todos || view == agendo.codeScanning) && viewItem =~ /todoItem|todoItemBlocked/",
           "group": "2_status@5"
         },
@@ -897,12 +897,6 @@
           "default": "backlogged",
           "description": "Subfolder name (under the root) for backlogged todos."
         },
-        "agendo.openInPreview": {
-          "type": "boolean",
-          "default": true,
-          "deprecationMessage": "Use 'agendo.viewMode' instead. This setting is kept as a fallback when viewMode is not explicitly set.",
-          "description": "Deprecated. Use 'agendo.viewMode' instead. Open todos in preview mode using your default markdown editor. Requires 'Files: Enable Preview' enabled in VS Code settings."
-        },
         "agendo.viewMode": {
           "type": "string",
           "enum": [
@@ -945,7 +939,7 @@
         "agendo.skillUpdateCheck": {
           "type": "boolean",
           "default": true,
-          "description": "Notify on activation once per bundled version when the bundled skill is newer than installed. The same notice is suppressed for repeated activations until a newer bundled version ships; dismissal or Review Versions records the reported version. The canvas is installed locally on activation when missing, the same version, or older; newer installed versions are preserved. GitHub/source checks remain explicit in Versions and Update Actions."
+          "description": "Notify once per bundled version when a newer bundled Skill or Canvas version is still available after activation. Automatic local updates and explicit source checks are independent of this setting."
         },
         "agendo.sortByDate": {
           "type": "boolean",
@@ -1004,13 +998,13 @@
     "lint": "biome lint .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
-    "bundle": "esbuild out/extension.js --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=out/extension.bundle.js && node -e \"require('node:fs').copyFileSync('out/extension.bundle.js','out/extension.js')\" && esbuild resources/mcp/server.mjs --bundle --platform=node --format=esm --target=node18 --outfile=resources/mcp/server.bundle.mjs",
+    "bundle": "esbuild out/extension.js --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=out/extension.bundle.js && node -e \"require('node:fs').copyFileSync('out/extension.bundle.js','out/extension.js')\" && npm run mcp:compile",
     "test": "node ./out/test/runTest.js",
     "test:canvas": "node --test resources/canvas/agendo-work-session/test/*.test.mjs",
     "test:coverage": "npm run compile && c8 --reporter=lcov --report-dir=coverage node ./out/test/runTest.js",
     "package:vsix": "node -e \"const fs=require('fs'); fs.mkdirSync('.artifacts', { recursive: true });\" && npx @vscode/vsce package --out .artifacts/agendo-${npm_package_version}.vsix",
     "mcp": "node resources/mcp/server.mjs",
-    "mcp:compile": "tsc src/mcp/server.ts --outDir out/mcp --module commonjs --target es2020 --esModuleInterop"
+    "mcp:compile": "esbuild resources/mcp/server.mjs --bundle --platform=node --format=esm --target=node18 --outfile=resources/mcp/server.bundle.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

@@ -2,7 +2,7 @@
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
-![Extension Version](https://img.shields.io/badge/extension-0.3.5-blue.svg)
+![Extension Version](https://img.shields.io/badge/extension-0.3.6-blue.svg)
 ![Skill Version](https://img.shields.io/badge/skill-1.9.5-orange.svg)
 ![Canvas Version](https://img.shields.io/badge/canvas-0.1.16-purple.svg)
 
@@ -114,7 +114,7 @@ tracking keys are displayed and searchable when present.
 | `agendo.sortByDate`                        | `false`      | Sort regular todos by modification date                                                   |
 | `agendo.showDependencyNodes`               | `false`      | Nest blocked todos under their blockers                                                   |
 | `agendo.gitignoreTodos`                    | `true`       | Ignore todo files except Agendo configuration                                             |
-| `agendo.skillUpdateCheck`                  | `true`       | Notify about bundled skill updates or canvas updates that could not install automatically |
+| `agendo.skillUpdateCheck`                  | `true`       | Notify when a newer bundled Skill or Canvas version is still available after startup      |
 | `agendo.codeScanning.sortByDate`           | `false`      | Sort scanning todos by modification date                                                  |
 | `agendo.codeScanning.sonarqube.url`        | empty        | SonarQube server URL                                                                      |
 | `agendo.codeScanning.sonarqube.projectKey` | empty        | SonarQube project key                                                                     |
@@ -146,17 +146,20 @@ Regular todos and each scanner source use independent ID sequences (`003`, `cql-
 
 The bundled Agendo skill helps compatible agent hosts create todos, resume interrupted work, keep
 work logs, and review todos against the current codebase. Install it from the **Skill** section, then
-invoke it with requests such as `/agendo triage` or `/agendo what's next`.
+invoke it with requests such as `/agendo triage` or `/agendo what's next`. Once installed, the skill
+receives newer bundled versions automatically on extension activation.
 
 See [docs/skill.md](docs/skill.md) for Resume Context and the advisory reconciliation workflow.
 
 ### Work-session canvas
 
 On extension activation, Agendo automatically installs the bundled canvas into
-`<COPILOT_HOME or ~/.copilot>/extensions/agendo-work-session` when missing, or refreshes
-an equal or older version. Newer independently installed versions are preserved; copies
-with unknown versions require manual review. This local installation does not contact GitHub
-and is independent of the update-notification setting.
+`<COPILOT_HOME or ~/.copilot>/extensions/agendo-work-session` when missing, upgrades older
+versions, and repairs incomplete copies of the same version. For both Skill and Canvas,
+newer or unknown local versions are preserved. Automatic updates use only the extension
+bundle, independent of the update-notification setting. Checks and installs from a configured
+source remain explicit. A source install does not pin that version: a newer bundled version
+can replace it on a later activation.
 
 The canvas remains independently versioned. **Install Work Session Canvas from Configured
 Source** can install GitHub fixes without a new VSIX release. Agendo's embedded canvas is

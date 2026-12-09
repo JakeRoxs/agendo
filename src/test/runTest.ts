@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { runTests } from "@vscode/test-electron";
 
 async function main() {
-  const copilotHome = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-test-copilot-"));
+  const testHome = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-test-home-"));
   try {
     const extensionDevelopmentPath = path.resolve(__dirname, "../../");
     const extensionTestsPath = path.resolve(__dirname, "./suite/index");
@@ -16,14 +16,22 @@ async function main() {
     await runTests({
       extensionDevelopmentPath,
       extensionTestsPath,
-      // Startup activation provisions the canvas; never touch the user's installation in tests.
-      extensionTestsEnv: { COPILOT_HOME: copilotHome },
+      launchArgs: [
+        `--user-data-dir=${path.join(testHome, "user-data")}`,
+        `--extensions-dir=${path.join(testHome, "extensions")}`,
+      ],
+      // Startup activation can write bundled components; isolate both install locations.
+      extensionTestsEnv: {
+        HOME: testHome,
+        USERPROFILE: testHome,
+        COPILOT_HOME: path.join(testHome, ".copilot"),
+      },
     });
   } catch (err) {
     console.error("Failed to run tests:", err);
     process.exitCode = 1;
   } finally {
-    await fs.rm(copilotHome, { recursive: true, force: true });
+    await fs.rm(testHome, { recursive: true, force: true });
   }
 }
 
