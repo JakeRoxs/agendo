@@ -28,6 +28,21 @@ class TestConfig extends ConfigService {
   override async applyGitignore() {}
 }
 
+class WorkspaceRootsConfig extends ConfigService {
+  constructor(
+    private readonly folders: readonly vscode.WorkspaceFolder[],
+    memento?: vscode.Memento,
+  ) {
+    super(memento);
+  }
+  override get workspaceFolders() {
+    return this.folders;
+  }
+  override getRootUri(folder?: vscode.WorkspaceFolder) {
+    return folder?.uri;
+  }
+}
+
 const codeqlFinding: ScanningFinding = {
   id: "100",
   rule: "js/test-rule",
@@ -263,6 +278,121 @@ suite("scanning refresh command", () => {
     await handler({ todoId: id });
     assert.strictEqual(fetchedBranch, "dev");
     assert.strictEqual(importedBranch, "dev");
+  });
+
+  test("refreshes a selected non-active workspace todo through its owning root context", async () => {
+    const rootA = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-owner-a-"));
+    const rootB = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-owner-b-"));
+    restore.push(
+      () => fs.rm(rootA, { recursive: true, force: true }),
+      () => fs.rm(rootB, { recursive: true, force: true }),
+    );
+    const folders = [rootA, rootB].map((root, index) => ({
+      uri: vscode.Uri.file(root),
+      name: `root-${index}`,
+      index,
+    })) as vscode.WorkspaceFolder[];
+    const originalWorkspaceFolders = vscode.workspace.workspaceFolders;
+    Object.defineProperty(vscode.workspace, "workspaceFolders", {
+      value: folders,
+      configurable: true,
+    });
+    restore.push(() => {
+      Object.defineProperty(vscode.workspace, "workspaceFolders", {
+        value: originalWorkspaceFolders,
+        configurable: true,
+      });
+    });
+    const { filePath } = await createScanningTodoFile(
+      rootB,
+      "codeql",
+      "src/test.ts",
+      "file",
+      "owner/repo",
+    );
+    const state: Record<string, unknown> = {};
+    const memento = {
+      get: <T>(key: string) => state[key] as T | undefined,
+      update: async (key: string, value: unknown) => {
+        state[key] = value;
+      },
+    } as unknown as vscode.Memento;
+    const registryConfig = new WorkspaceRootsConfig(folders, memento);
+    const registry = new TodoRootRegistry(registryConfig, memento);
+    const descriptors = registry.getRoots();
+    assert.strictEqual(descriptors.length, 2);
+    registry.setActiveRoot(descriptors[0].id);
+    const contexts = registry.getContexts();
+    const selectedContext = contexts.find(
+      (ctx) => ctx.descriptor.uri.fsPath === rootB,
+    );
+    assert.ok(selectedContext, "Expected context for the non-active workspace");
+    await selectedContext.repository.refresh();
+    const todo = selectedContext.repository.getTodos()[0];
+    assert.ok(todo, "Expected scanner todo in the non-active root");
+    const activeRepository = new TodoRepository(new ConfigService(memento, vscode.Uri.file(rootA)));
+    restore.push(() => activeRepository.dispose(), () => registry.dispose());
+    await activeRepository.refresh();
+
+    let fetchedWorkspace: string | undefined;
+    let importedConfig: ConfigService | undefined;
+    let importedRepository: TodoRepository | undefined;
+    mock(
+      vscode.window,
+      "withProgress",
+      async (_options: unknown, work: () => Promise<void>) => work(),
+      restore,
+    );
+    mock(vscode.window, "showInformationMessage", async () => undefined, restore);
+    mock(
+      require("../todos/codeScanningService"),
+      "fetchCodeQL",
+      async (workspacePath: string) => {
+        fetchedWorkspace = workspacePath;
+        return { scope: "owner/repo", findings: [codeqlFinding] };
+      },
+      restore,
+    );
+    mock(
+      require("../todos/codeScanningService"),
+      "importScanningFindings",
+      async (config: ConfigService, repository: TodoRepository) => {
+        importedConfig = config;
+        importedRepository = repository;
+        return {
+          created: 0,
+          updated: 0,
+          refreshed: 1,
+          changes: { added: 0, changed: 1, unchanged: 0, notReturned: 0, uncompared: 0 },
+          reviewRequired: [],
+        };
+      },
+      restore,
+    );
+    const callbacks = new Map<string, (...args: any[]) => Promise<void>>();
+    const subscriptions: vscode.Disposable[] = [];
+    mock(
+      vscode.commands,
+      "registerCommand",
+      (id: string, callback: (...args: any[]) => Promise<void>) => {
+        callbacks.set(id, callback);
+        return new vscode.Disposable(() => {});
+      },
+    );
+    registerCommands(
+      { subscriptions } as never,
+      {
+        config: new ConfigService(memento, vscode.Uri.file(rootA)),
+        repository: activeRepository,
+        rootRegistry: registry,
+      } as never,
+    );
+
+    await callbacks.get(Command.RefreshScanningTodo)?.({ kind: "todo", todo });
+    assert.strictEqual(fetchedWorkspace, rootB);
+    assert.strictEqual(importedConfig, selectedContext.config);
+    assert.strictEqual(importedRepository, selectedContext.repository);
+    assert.strictEqual(filePath.startsWith(rootB), true);
   });
 
   test("rejects non-scanner todo for refresh", async () => {
@@ -1228,6 +1358,7 @@ suite("scanning refresh command", () => {
     const descriptorB = registry.getRoots().find((root) => root.uri.fsPath === rootB);
     assert.ok(descriptorA, "Expected a descriptor for root A");
     assert.ok(descriptorB, "Expected a descriptor for root B");
+    registry.setActiveRoot(descriptorA.id);
     const repoA = contexts.find((context) => context.descriptor.id === descriptorA.id)?.repository;
     const repoB = contexts.find((context) => context.descriptor.id === descriptorB.id)?.repository;
     assert.ok(repoA, "Expected a root context for root A");
@@ -1236,6 +1367,10 @@ suite("scanning refresh command", () => {
     // Refresh repositories to populate the cache from disk
     await repoA.refresh();
     await repoB.refresh();
+    const activeConfig = new ConfigService(memento, vscode.Uri.file(rootA));
+    const activeRepository = new TodoRepository(activeConfig);
+    await activeRepository.refresh();
+    restore.push(() => activeRepository.dispose(), () => registry.dispose());
 
     // Verify todos exist in both roots before deletion
     assert.ok(
@@ -1252,11 +1387,16 @@ suite("scanning refresh command", () => {
     await fs.unlink(todoFileA);
 
     // Track refresh calls to verify every repository is refreshed
-    let legacyRefreshCount = 0;
+    let activeRefreshCount = 0;
     let rootARefreshCount = 0;
     let rootBRefreshCount = 0;
+    const originalActiveRefresh = activeRepository.refresh.bind(activeRepository);
     const originalRefreshA = repoA.refresh.bind(repoA);
     const originalRefreshB = repoB.refresh.bind(repoB);
+    activeRepository.refresh = async () => {
+      activeRefreshCount++;
+      await originalActiveRefresh();
+    };
     repoA.refresh = async () => {
       rootARefreshCount++;
       await originalRefreshA();
@@ -1274,6 +1414,7 @@ suite("scanning refresh command", () => {
       busy,
       "code-scanning",
     );
+    restore.push(() => scanningTreeProvider.dispose());
     const rootNodeA = { kind: "root" as const, rootId: descriptorA.id };
     const rootNodeB = { kind: "root" as const, rootId: descriptorB.id };
     assert.ok(
@@ -1308,13 +1449,8 @@ suite("scanning refresh command", () => {
     registerCommands(
       { subscriptions } as never,
       {
-        config: { getWorkspaceFolder: () => ({ uri: vscode.Uri.file(rootA) }) },
-        repository: {
-          getTodos: () => [],
-          refresh: async () => {
-            legacyRefreshCount++;
-          },
-        },
+        config: activeConfig,
+        repository: activeRepository,
         rootRegistry: registry,
         busy,
         treeProvider: {
@@ -1359,8 +1495,12 @@ suite("scanning refresh command", () => {
     );
 
     // Verify all repositories were refreshed (legacy + both roots)
-    assert.strictEqual(legacyRefreshCount, 1, "Legacy repository was not refreshed");
-    assert.strictEqual(rootARefreshCount, 1, "Root A repository was not refreshed");
+    assert.strictEqual(activeRefreshCount, 1, "Active root should be scanned only once");
+    assert.strictEqual(
+      rootARefreshCount,
+      0,
+      "Active root context should receive the shared repository snapshot instead of scanning again",
+    );
     assert.strictEqual(rootBRefreshCount, 1, "Root B repository was not refreshed");
   });
 });

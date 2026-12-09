@@ -33,7 +33,7 @@ import {
   type ViewMode,
   viewModeLabel,
 } from "./todos/configService";
-import { TodoRootRegistry, type TodoRootDescriptor } from "./todos/rootRegistry";
+import { TodoRootRegistry, type RootContext, type TodoRootDescriptor } from "./todos/rootRegistry";
 import type { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
 import {
@@ -214,11 +214,7 @@ export function registerCommands(
     }
     scanning = true;
     try {
-      try {
-        await runScanningTodoRefresh(context, services, arg);
-      } finally {
-        await services.repository.refresh();
-      }
+      await runScanningTodoRefresh(context, services, arg);
     } catch (error) {
       vscode.window.showErrorMessage(
         `Scanner refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`,
@@ -777,71 +773,153 @@ async function runScanningTodoRefresh(
   services: CommandServices,
   arg: unknown,
 ): Promise<void> {
-  const { repository } = services;
   if (!vscode.workspace.isTrusted) {
     vscode.window.showWarningMessage("Trust this workspace before refreshing scanner todos.");
     return;
   }
-  const { path: source, rootMode } = resolveActiveRoot(services.rootRegistry, services.config);
-  if (rootMode === "manual") {
+  const registry = services.rootRegistry;
+  if (arg === undefined && registry?.getActiveRoot()?.source === "manual") {
     vscode.window.showWarningMessage(
       "The active root is a manual todo directory with no associated workspace folder. " +
         "Scanner refresh operates on source-code workspaces; select a workspace folder root instead.",
     );
     return;
   }
-  if (!source) {
+  const todo = await selectTodoForRefresh(arg, services.repository);
+  if (!todo) {
     return;
   }
-  const workspace = { uri: vscode.Uri.file(source) } as vscode.WorkspaceFolder;
+
+  const target = resolveScannerRefreshTarget(services, todo);
+  if (!target) {
+    return;
+  }
+
+  const provenance = await readTodoScanningProvenance(todo);
+  if (!provenance) {
+    return;
+  }
+
+  if (provenance.source === "codeql") {
+    await refreshCodeQLTodo(target.services, todo, provenance, target.workspace);
+  } else {
+    await refreshSonarTodo(context, target.services, todo, provenance, target.workspace);
+  }
+
+  // Keep the active-root board cache in sync without another disk scan. The
+  // root-context repository performed the import refresh above.
+  const rootContext = target.rootContext;
+  if (rootContext && rootContext.descriptor.id === registry?.getActiveRootId()) {
+    services.repository.copySnapshotFrom(rootContext.repository);
+  }
+}
+
+interface ScannerRefreshTarget {
+  services: CommandServices;
+  workspace: vscode.WorkspaceFolder;
+  rootContext?: RootContext;
+}
+
+async function selectTodoForRefresh(
+  arg: unknown,
+  repository: CommandServices["repository"],
+): Promise<Todo | undefined> {
+  const todos = repository.getTodos();
+  const todo = resolveRefreshableTodo(arg, todos);
+  if (todo || arg !== undefined) {
+    return todo;
+  }
+  const scanningTodos = todos.filter((candidate) => matchesTodoScope(candidate, "code-scanning"));
+  const picked = await vscode.window.showQuickPick(
+    scanningTodos.map((candidate) => ({
+      label: `${candidate.id} · ${candidate.title}`,
+      description: `[${candidate.status}] ${candidate.folder}`,
+      todo: candidate,
+    })),
+    { placeHolder: "Select an imported scanner todo to refresh" },
+  );
+  return picked?.todo;
+}
+
+function resolveScannerRefreshTarget(
+  services: CommandServices,
+  todo: Todo,
+): ScannerRefreshTarget | undefined {
+  const registry = services.rootRegistry;
+  registry?.getContexts();
+  const rootContext = registry?.resolveRootForTodo(todo);
+  if (registry && !rootContext) {
+    vscode.window.showErrorMessage(
+      `Could not resolve the owning workspace root for ${todo.id}; refresh was cancelled.`,
+    );
+    return undefined;
+  }
+
+  let targetServices = services;
+  let workspace: vscode.WorkspaceFolder;
+  if (rootContext) {
+    const descriptor = rootContext.descriptor;
+    if (descriptor.source !== "workspace" || !descriptor.folder) {
+      vscode.window.showWarningMessage(
+        "The selected todo belongs to a manual todo directory with no associated workspace folder. " +
+          "Scanner refresh operates on source-code workspaces.",
+      );
+      return undefined;
+    }
+    if (!descriptor.available) {
+      vscode.window.showWarningMessage(
+        `Workspace root ${descriptor.label} is not available on disk.`,
+      );
+      return undefined;
+    }
+    workspace = descriptor.folder;
+    targetServices = {
+      ...services,
+      config: rootContext.config,
+      repository: rootContext.repository,
+    };
+  } else {
+    const { path: source, rootMode } = resolveActiveRoot(registry, services.config);
+    if (rootMode === "manual") {
+      vscode.window.showWarningMessage(
+        "The active root is a manual todo directory with no associated workspace folder. " +
+          "Scanner refresh operates on source-code workspaces; select a workspace folder root instead.",
+      );
+      return undefined;
+    }
+    if (!source) {
+      return undefined;
+    }
+    workspace = { uri: vscode.Uri.file(source) } as vscode.WorkspaceFolder;
+  }
   if (workspace.uri.scheme !== "file") {
     vscode.window.showWarningMessage(
       "Open a filesystem workspace before refreshing scanner todos.",
     );
-    return;
+    return undefined;
   }
-  const scanningTodos = repository.getTodos().filter((t) => matchesTodoScope(t, "code-scanning"));
-  let todo = resolveRefreshableTodo(arg, repository.getTodos());
-  if (!todo && arg === undefined) {
-    const picked = await vscode.window.showQuickPick(
-      scanningTodos.map((t) => ({
-        label: `${t.id} · ${t.title}`,
-        description: `[${t.status}] ${t.folder}`,
-        todo: t,
-      })),
-      { placeHolder: "Select an imported scanner todo to refresh" },
-    );
-    todo = picked?.todo;
-  }
-  if (!todo) {
-    return;
-  }
-  const expectedSource = getTodoSource(todo);
-  if (!expectedSource) {
+  return { services: targetServices, workspace, rootContext };
+}
+
+async function readTodoScanningProvenance(todo: Todo): Promise<ScanningProvenance | undefined> {
+  if (!getTodoSource(todo)) {
     vscode.window.showErrorMessage(`Todo ${todo.id} is not a scanner-imported todo.`);
-    return;
+    return undefined;
   }
-  const content = await vscode.workspace.fs.readFile(todo.uri);
-  const textContent = Buffer.from(content).toString("utf8");
-  let provenance: ScanningProvenance | undefined;
   try {
-    provenance = readScanningProvenance(textContent);
+    const content = await vscode.workspace.fs.readFile(todo.uri);
+    const provenance = readScanningProvenance(Buffer.from(content).toString("utf8"));
+    if (!provenance) {
+      vscode.window.showErrorMessage(
+        `Todo ${todo.id} has no scanner provenance. Re-import the original scope and grouping to update it.`,
+      );
+    }
+    return provenance;
   } catch (error) {
     vscode.window.showErrorMessage(
       `Cannot refresh ${todo.id}: ${error instanceof Error ? error.message : "invalid provenance"}. Re-import the original scope and grouping instead.`,
     );
-    return;
-  }
-  if (!provenance) {
-    vscode.window.showErrorMessage(
-      `Todo ${todo.id} has no scanner provenance. Re-import the original scope and grouping to update it.`,
-    );
-    return;
-  }
-  if (provenance.source === "codeql") {
-    await refreshCodeQLTodo(services, todo, provenance, workspace);
-  } else {
-    await refreshSonarTodo(context, services, todo, provenance, workspace);
+    return undefined;
   }
 }
 
@@ -1067,12 +1145,27 @@ function registerFilterCommands(
   register(commands.Refresh, async () => {
     await busy.run("Refreshing todos…", async () => {
       await repository.refresh();
-      // Refresh each unique registered root repository so every root-scoped
-      // child provider's cache is updated (external deletions removed).
-      if (services.rootRegistry) {
-        for (const ctx of services.rootRegistry.getContexts()) {
-          await ctx.repository.refresh();
-        }
+      const registry = services.rootRegistry;
+      if (registry) {
+        const activeRootId = registry.getActiveRootId();
+        const contexts = registry.getContexts();
+        const activeContext = contexts.find((ctx) => ctx.descriptor.id === activeRootId);
+        const activeRootUri = services.config.getRootUri?.();
+        await Promise.all(
+          contexts.map(async (ctx) => {
+            if (
+              ctx === activeContext &&
+              activeRootUri?.toString() === ctx.config.getRootUri()?.toString()
+            ) {
+              // The shared repository was already scanned above. Mirror that
+              // snapshot into the active root's tree repository instead of
+              // scanning the same directory twice.
+              ctx.repository.copySnapshotFrom(repository);
+            } else {
+              await ctx.repository.refresh();
+            }
+          }),
+        );
       }
       treeProvider.refresh();
     }, `${prefix}.refreshing`);

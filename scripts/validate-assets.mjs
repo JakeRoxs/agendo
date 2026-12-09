@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
+import JSZip from 'jszip';
 
 const skill = 'resources/skill';
 const canvas = 'resources/canvas/agendo-work-session';
@@ -59,15 +59,16 @@ function validateSources() {
   }
 }
 
-function validateArchive(archive) {
-  const entries = new Set(execFileSync('/usr/bin/unzip', ['-Z1', archive], { encoding: 'utf8' }).split(/\r?\n/));
+async function validateArchive(archive) {
+  const zip = await JSZip.loadAsync(readFileSync(archive));
+  const entries = new Set(Object.keys(zip.files));
   const missing = required.filter(file => !entries.has(`extension/${file}`));
   if (missing.length) throw new Error(`${archive}: missing packaged assets:\n${missing.join('\n')}`);
 }
 
 try {
   validateSources();
-  if (process.argv[2]) validateArchive(process.argv[2]);
+  if (process.argv[2]) await validateArchive(process.argv[2]);
   console.log('Agendo skill and canvas assets validated.');
 } catch (error) {
   console.error(error.message);

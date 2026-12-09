@@ -66,6 +66,32 @@ suite("todo repository active root", () => {
     assert.strictEqual(todos[0].title, "Test Todo");
   });
 
+  test("copySnapshotFrom mirrors a same-root scan and rejects a different root", async () => {
+    const fileName = buildFileName("004", "pending", "p3", "snapshot-copy");
+    await vscode.workspace.fs.createDirectory(root);
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(root, fileName),
+      Buffer.from("---\nstatus: pending\n---\n# Snapshot\n\nBody", "utf8"),
+    );
+
+    const target = new TodoRepository(new RootConfig(root));
+    const otherRoot = vscode.Uri.file(await fs.mkdtemp(path.join(os.tmpdir(), "agendo-other-repo-")));
+    const other = new TodoRepository(new RootConfig(otherRoot));
+    restore.push(
+      () => target.dispose(),
+      () => other.dispose(),
+      () => fs.rm(otherRoot.fsPath, { recursive: true, force: true }),
+    );
+    let changes = 0;
+    target.onDidChange(() => changes++);
+
+    await repository.refresh();
+    target.copySnapshotFrom(repository);
+    assert.strictEqual(target.getTodos()[0]?.id, "004");
+    assert.strictEqual(changes, 1);
+    assert.throws(() => other.copySnapshotFrom(repository), /different roots/);
+  });
+
   test("rebindRoot rebinds the watcher to the new root without leaking", async () => {
     const watcher = makeWatchWatcher();
     const restoreWatcher = mockCreateFileSystemWatcher(watcher);

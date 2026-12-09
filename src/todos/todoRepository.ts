@@ -99,6 +99,24 @@ export class TodoRepository implements vscode.Disposable {
     this.onDidChangeEmitter.fire();
   }
 
+  /**
+   * Copy a fresh snapshot from another repository bound to the same root.
+   * This lets the active-root repository and its registry context share one
+   * disk scan while keeping both caches and their listeners current.
+   */
+  copySnapshotFrom(source: TodoRepository): void {
+    const rootUri = this.config.getRootUri();
+    const sourceRootUri = source.config.getRootUri();
+    if (!rootUri || rootUri.toString() !== sourceRootUri?.toString()) {
+      throw new Error("Cannot copy a todo snapshot between different roots.");
+    }
+
+    this.todos = [...source.todos];
+    this.dependencyGraph = source.dependencyGraph;
+    this.groups = source.groups;
+    this.onDidChangeEmitter.fire();
+  }
+
   private computeDependencyGraph(): DependencyGraph {
     const todosById = new Map(this.todos.map((todo) => [todo.id, todo]));
     const idCounts = new Map<string, number>();
