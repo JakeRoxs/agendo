@@ -98,14 +98,12 @@ suite("root registry", () => {
   let restore: Array<() => void> = [];
 
   teardown(() => {
-    for (const fn of restore) {
-      fn();
-    }
+    for (const fn of restore.reverse()) fn();
     restore = [];
   });
 
   test("returns no roots with no workspace folders and no persisted manual roots", () => {
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     assert.deepStrictEqual(registry.getRoots(), []);
     assert.strictEqual(registry.getActiveRootId(), undefined);
@@ -116,7 +114,7 @@ suite("root registry", () => {
   test("derives a workspace root per folder from folder-scoped agendo.root", () => {
     const folderA = makeFolder("folder-a", "/path/a");
     const folderB = makeFolder("folder-b", "/path/b");
-    setupFolders([folderA, folderB], "docs/todos");
+    restore.push(setupFolders([folderA, folderB], "docs/todos"));
 
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     const roots = registry.getRoots();
@@ -137,7 +135,7 @@ suite("root registry", () => {
 
   test("respects a custom per-folder agendo.root via RootConfig", () => {
     const folder = makeFolder("folder-a", "/path/a");
-    setupFolders([folder], "docs/todos");
+    restore.push(setupFolders([folder], "docs/todos"));
     const config = new RootConfig(
       new Map([[folder.uri.toString(), vscode.Uri.file("/path/a/custom/root")]]),
     );
@@ -155,7 +153,7 @@ suite("root registry", () => {
     const manualDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-manual-"));
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
 
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const memento = makeMemento();
     const registry = new TodoRootRegistry(new ConfigService(), memento);
     assert.deepStrictEqual(registry.getRoots(), []);
@@ -195,7 +193,7 @@ suite("root registry", () => {
     const manualDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-dedup-"));
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
 
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     registry.addManualRoot(vscode.Uri.file(manualDir), "First");
     registry.addManualRoot(vscode.Uri.file(manualDir), "Second");
@@ -206,7 +204,7 @@ suite("root registry", () => {
 
   test("prefers the workspace descriptor when a manual root overlaps a workspace root", () => {
     const folder = makeFolder("folder-a", "/path/a");
-    setupFolders([folder], "docs/todos");
+    restore.push(setupFolders([folder], "docs/todos"));
     const memento = makeMemento();
     memento.update(ROOT_REGISTRY_KEY, [
       { uri: "/path/a/docs/todos", label: "Manual Overlap" },
@@ -226,7 +224,7 @@ suite("root registry", () => {
     const availableDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-available-"));
     restore.push(() => fs.rm(availableDir, { recursive: true, force: true }));
 
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const memento = makeMemento();
     memento.update(ROOT_REGISTRY_KEY, [
       { uri: "/path/nonexistent/manual", label: "Missing" },
@@ -250,7 +248,7 @@ suite("root registry", () => {
 
   test("persists and falls back the active root per workspace", async () => {
     const folder = makeFolder("folder-a", "/path/a");
-    setupFolders([folder], "docs/todos");
+    restore.push(setupFolders([folder], "docs/todos"));
     const memento = makeMemento();
     const registry = new TodoRootRegistry(new ConfigService(), memento);
 
@@ -284,7 +282,7 @@ suite("root registry", () => {
   });
 
   test("persists the tree mode per workspace", () => {
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const memento = makeMemento();
     const registry = new TodoRootRegistry(new ConfigService(), memento);
     assert.strictEqual(registry.getMode(), "single");
@@ -305,7 +303,7 @@ suite("root registry", () => {
   test("disambiguates duplicate labels with a parent-path hint", () => {
     const folderA = makeFolder("folder-a", "/path/a");
     const folderB = makeFolder("folder-b", "/path/b");
-    setupFolders([folderA, folderB], "docs/todos");
+    restore.push(setupFolders([folderA, folderB], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     const roots = registry.getRoots();
     assert.strictEqual(roots.length, 2);
@@ -319,13 +317,13 @@ suite("root registry", () => {
   });
 
   test("getRoot returns undefined for an unknown id", () => {
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     assert.strictEqual(registry.getRoot("/unknown"), undefined);
   });
 
   test("fires onDidChange when roots, active root, or mode change", async () => {
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     let count = 0;
     const disposable = registry.onDidChange(() => {
@@ -347,7 +345,7 @@ suite("root registry", () => {
   });
 
   test("rejects invalid URIs and non-directories when adding manual roots", async () => {
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
 
     // Non-file scheme.
@@ -391,7 +389,7 @@ suite("root registry", () => {
 
     const folder1 = makeFolder("root1", dir1);
     const folder2 = makeFolder("root2", dir2);
-    setupFolders([folder1, folder2], "docs/todos");
+    restore.push(setupFolders([folder1, folder2], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     const contexts = registry.getContexts();
     assert.strictEqual(contexts.length, 2);
@@ -419,7 +417,7 @@ suite("root registry", () => {
 
   test("workspace root context honors per-folder agendo.root", () => {
     const folder = makeFolder("folder-a", "/path/a");
-    setupFolders([folder], "docs/todos");
+    restore.push(setupFolders([folder], "docs/todos"));
     const config = new RootConfig(
       new Map([[folder.uri.toString(), vscode.Uri.file("/path/a/custom/root")]]),
     );
@@ -439,7 +437,7 @@ suite("root registry", () => {
     const manualDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-manual-"));
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
 
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     registry.addManualRoot(vscode.Uri.file(manualDir), "Manual Root");
     const contexts = registry.getContexts();
@@ -456,7 +454,7 @@ suite("root registry", () => {
     const manualDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-remove-"));
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
 
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     registry.addManualRoot(vscode.Uri.file(manualDir), "Manual Root");
     const contexts = registry.getContexts();
@@ -471,7 +469,7 @@ suite("root registry", () => {
   });
 
   test("getContext returns undefined for an unknown root", () => {
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     assert.strictEqual(registry.getContext("/unknown"), undefined);
     registry.dispose();
@@ -481,7 +479,7 @@ suite("root registry", () => {
     const manualDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-manual-"));
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
 
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const config = new ConfigService();
     const registry = new TodoRootRegistry(config, makeMemento());
     registry.addManualRoot(vscode.Uri.file(manualDir), "Manual Root");
@@ -496,7 +494,7 @@ suite("root registry", () => {
 
     // Selecting a workspace folder clears the manual override and sets the active folder.
     const folder = makeFolder("folder-a", "/path/a");
-    setupFolders([folder], "docs/todos");
+    restore.push(setupFolders([folder], "docs/todos"));
     const registry2 = new TodoRootRegistry(config, makeMemento());
     registry2.addManualRoot(vscode.Uri.file(manualDir), "Manual Root");
     registry2.setActiveRoot(manualDir);
@@ -518,7 +516,7 @@ suite("root registry", () => {
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
 
     const folder = makeFolder("folder-a", "/path/a");
-    setupFolders([folder], "docs/todos");
+    restore.push(setupFolders([folder], "docs/todos"));
     const registry = new TodoRootRegistry(new ConfigService(), makeMemento());
     registry.addManualRoot(vscode.Uri.file(manualDir), "Manual Root");
 
@@ -546,7 +544,7 @@ suite("root registry", () => {
     const manualDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-restore-"));
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
 
-    setupFolders([], "docs/todos");
+    restore.push(setupFolders([], "docs/todos"));
     const config = new ConfigService();
     const memento = makeMemento();
     const registry = new TodoRootRegistry(config, memento);
@@ -566,7 +564,7 @@ suite("root registry", () => {
     const manualDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-canvas-opener-"));
     restore.push(() => fs.rm(manualDir, { recursive: true, force: true }));
     const folder = makeFolder("folder-a", "/path/a");
-    setupFolders([folder], "docs/todos");
+    restore.push(setupFolders([folder], "docs/todos"));
     const memento = makeMemento();
     const registry = new TodoRootRegistry(new ConfigService(), memento);
     registry.addManualRoot(vscode.Uri.file(manualDir), "Manual Root");

@@ -99,6 +99,13 @@ function mockGetConfiguration(config: {
 }
 
 suite("todoModel", () => {
+  const restores: Array<() => void> = [];
+
+  teardown(() => {
+    for (const restore of restores.reverse()) restore();
+    restores.length = 0;
+  });
+
   test("isTodoFileName matches the naming contract", () => {
     assert.ok(isTodoFileName("060-pending-p3-vscode-extension.md"));
     assert.ok(isTodoFileName("001-completed-p1-done.md"));
@@ -4093,15 +4100,13 @@ suite("todoModel", () => {
   });
 
   test("tree provider renders dependency nodes when showDependencyNodes is enabled", async () => {
-    const originalGetConfiguration = vscode.workspace.getConfiguration;
-    Object.defineProperty(vscode.workspace, "getConfiguration", {
-      value: () => ({
+    restores.push(
+      mockGetConfiguration({
         get: (key: string) => (key === Settings.ShowDependencyNodes ? true : undefined),
         update: async () => undefined,
         inspect: () => undefined,
       }),
-      configurable: true,
-    });
+    );
 
     const todos: Todo[] = [
       {
@@ -4162,22 +4167,16 @@ suite("todoModel", () => {
     assert.strictEqual((depNode as { todo: Todo }).todo.id, "001");
     assert.strictEqual((depNode as { dependents: Todo[] }).dependents.length, 1);
 
-    Object.defineProperty(vscode.workspace, "getConfiguration", {
-      value: originalGetConfiguration,
-      configurable: true,
-    });
   });
 
   test("tree provider renders flat todos when showDependencyNodes is disabled", async () => {
-    const originalGetConfiguration = vscode.workspace.getConfiguration;
-    Object.defineProperty(vscode.workspace, "getConfiguration", {
-      value: () => ({
+    restores.push(
+      mockGetConfiguration({
         get: (key: string) => (key === Settings.ShowDependencyNodes ? false : undefined),
         update: async () => undefined,
         inspect: () => undefined,
       }),
-      configurable: true,
-    });
+    );
 
     const todos: Todo[] = [
       {
@@ -4238,22 +4237,16 @@ suite("todoModel", () => {
     assert.strictEqual((children[0] as { kind: string }).kind, "todo");
     assert.strictEqual((children[1] as { kind: string }).kind, "todo");
 
-    Object.defineProperty(vscode.workspace, "getConfiguration", {
-      value: originalGetConfiguration,
-      configurable: true,
-    });
   });
 
   test("tree provider dependency item has resourceUri for opening", async () => {
-    const originalGetConfiguration = vscode.workspace.getConfiguration;
-    Object.defineProperty(vscode.workspace, "getConfiguration", {
-      value: () => ({
+    restores.push(
+      mockGetConfiguration({
         get: (key: string) => (key === Settings.ShowDependencyNodes ? true : undefined),
         update: async () => undefined,
         inspect: () => undefined,
       }),
-      configurable: true,
-    });
+    );
 
     const todos: Todo[] = [
       {
@@ -4314,10 +4307,6 @@ suite("todoModel", () => {
     );
     assert.strictEqual(item.resourceUri.fsPath, "/tmp/001-pending-p1-blocker.md");
 
-    Object.defineProperty(vscode.workspace, "getConfiguration", {
-      value: originalGetConfiguration,
-      configurable: true,
-    });
   });
 
   test("untrusted scanner imports stop before resolving workspace or fetching findings", async () => {

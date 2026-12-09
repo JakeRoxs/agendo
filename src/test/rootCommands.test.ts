@@ -426,6 +426,12 @@ suite("root commands", () => {
     const folder = makeFolder("folder-a", "/path/a");
     const restoreFolders = mockWorkspaceFolders([folder]);
     restores.push(restoreFolders);
+    const restoreInformationMessage = mock(
+      vscode.window,
+      "showInformationMessage",
+      async () => undefined,
+    );
+    restores.push(restoreInformationMessage);
 
     const restoreConfig = mockGetConfiguration({
       get: () => undefined,
@@ -638,7 +644,7 @@ suite("root commands", () => {
 
   test("ChooseRoot offers a typed-path action alongside registered roots", async () => {
     const folder = makeFolder("folder-a", "/path/a");
-    mockWorkspaceFolders([folder]);
+    restores.push(mockWorkspaceFolders([folder]));
     restores.push(mockGetConfiguration({
       get: () => undefined,
       update: () => Promise.resolve(),
@@ -672,7 +678,7 @@ suite("root commands", () => {
 
   test("ChooseRoot Enter path sets the folder-scoped root for a relative path", async () => {
     const folder = makeFolder("folder-a", "/path/a");
-    mockWorkspaceFolders([folder]);
+    restores.push(mockWorkspaceFolders([folder]));
     const updates: unknown[][] = [];
     restores.push(mockGetConfiguration({
       get: () => undefined,
@@ -704,7 +710,7 @@ suite("root commands", () => {
 
   test("ChooseRoot Enter path resets to the default root on blank input", async () => {
     const folder = makeFolder("folder-a", "/path/a");
-    mockWorkspaceFolders([folder]);
+    restores.push(mockWorkspaceFolders([folder]));
     const updates: unknown[][] = [];
     restores.push(mockGetConfiguration({
       get: () => undefined,
@@ -737,7 +743,7 @@ suite("root commands", () => {
 
   test("ChooseRoot Enter path is a no-op when the input is cancelled", async () => {
     const folder = makeFolder("folder-a", "/path/a");
-    mockWorkspaceFolders([folder]);
+    restores.push(mockWorkspaceFolders([folder]));
     const updates: unknown[][] = [];
     restores.push(mockGetConfiguration({
       get: () => undefined,
@@ -766,7 +772,7 @@ suite("root commands", () => {
   });
 
   test("ChooseRoot Enter path rejects a relative path when no workspace folder is active", async () => {
-    mockWorkspaceFolders([]);
+    restores.push(mockWorkspaceFolders([]));
     restores.push(mockGetConfiguration({
       get: () => undefined,
       update: () => Promise.resolve(),
@@ -806,7 +812,7 @@ suite("root commands", () => {
   });
 
   test("ChooseRoot Enter path registers and activates an absolute directory", async () => {
-    mockWorkspaceFolders([]);
+    restores.push(mockWorkspaceFolders([]));
     restores.push(mockGetConfiguration({
       get: () => undefined,
       update: () => Promise.resolve(),
@@ -842,7 +848,7 @@ suite("root commands", () => {
   });
 
   test("ChooseRoot Enter path rejects an absolute path that is not a directory", async () => {
-    mockWorkspaceFolders([]);
+    restores.push(mockWorkspaceFolders([]));
     restores.push(mockGetConfiguration({
       get: () => undefined,
       update: () => Promise.resolve(),
