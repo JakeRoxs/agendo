@@ -9,8 +9,8 @@ scan_source: codeql
 scan_scope: "JakeRoxs/agendo"
 scan_grouping: file
 scan_target: "src/todos/todoModel.ts"
-scan_refreshed_at: "2026-11-23T23:15:34.700Z"
-scan_review_required: true
+scan_refreshed_at: "2026-12-09T02:36:20.548Z"
+scan_review_required: false
 ---
 
 # src/todos/todoModel.ts
@@ -20,7 +20,7 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-11-23T23:15:34.700Z
+**Retrieved:** 2026-12-09T02:36:20.548Z
 
 **Branch:** Default branch
 
@@ -49,7 +49,7 @@ Review these scanner findings and verify any fix before completing this todo.
 [View finding 2](<https://github.com/JakeRoxs/agendo/security/code-scanning/2>)
 
 <!-- agendo:scan-snapshot
-{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/todos/todoModel.ts","version":1,"retrievedAt":"2026-11-23T23:15:34.700Z","findings":[{"id":"1","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":122,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/1","resolved":true,"returned":true},{"id":"2","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":180,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/2","resolved":true,"returned":true}],"rules":[]}
+{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/todos/todoModel.ts","version":1,"retrievedAt":"2026-12-09T02:36:20.548Z","findings":[{"id":"1","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":122,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/1","resolved":true,"returned":true},{"id":"2","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":180,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/2","resolved":true,"returned":true}],"rules":[]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -62,12 +62,10 @@ Review these scanner findings and verify any fix before completing this todo.
 
 ### End Findings
 
-
-
-
 - [x] Review each finding and address or document its disposition
 - [x] Verify changes with tests and a new scan
 - [x] Add regression tests for both global carriage-return replacements in `src/test/todoModel.test.ts`
+
 
 ## Findings
 
@@ -81,12 +79,23 @@ Review these scanner findings and verify any fix before completing this todo.
 
 ## Resume Context
 
+### Previous context
+
 **Current state:** Both existing fixes are covered by passing regression tests; final integrated compile, lint, and 404 extension tests pass. The current GitHub CodeQL scan is clean.
 
 **Next step:** None; the current GitHub CodeQL scan is clean.
 
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-09T02:36:20.548Z. Scanner findings: 2 resolved, 0 open, 0 unknown.
+**Next step:** All findings and recorded acceptance criteria are satisfied.
+<!-- agendo:scan-resume:end -->
+
+
 ## Work Log
 
+### 2026-12-09T02:36:20.548Z - Scanner import
+
+Scanner findings: 2 resolved, 0 open, 0 unknown.
 
 ### 2026-11-23 - Reopened pending verification
 
@@ -103,3 +112,4 @@ Review these scanner findings and verify any fix before completing this todo.
 - Validation: `npm test` — TypeScript compile and Biome lint passed; all 401 extension tests passed
 - Final integrated validation after settings-service changes: `npm test` — compile, lint, and all 404 extension tests passed
 - Moved to ready without claiming a new scanner analysis or changing the imported evidence
+
