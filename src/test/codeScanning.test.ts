@@ -476,7 +476,7 @@ suite("native code scanning", () => {
       path.resolve(__dirname, "../../resources/canvas/agendo-work-session/assets/page.js"),
       "utf8",
     );
-    let onClick: ((event: { target: unknown; preventDefault: () => void }) => void) | undefined;
+    const clickHandlers: ((event: { target: unknown; preventDefault: () => void }) => void)[] = [];
     let openedUrl: unknown;
     let prevented = false;
     const parent = {
@@ -487,16 +487,17 @@ suite("native code scanning", () => {
     };
     class LinkTarget {
       closest(selector: string) {
-        assert.strictEqual(selector, 'a[target="_blank"]');
-        return { href: "https://github.com/JakeRoxs/agendo/security/code-scanning/3" };
+        return selector === 'a[target="_blank"]'
+          ? { href: "https://github.com/JakeRoxs/agendo/security/code-scanning/3" }
+          : null;
       }
     }
     runInNewContext(script, {
       Element: LinkTarget,
       URL,
       document: {
-        addEventListener: (event: string, callback: typeof onClick) => {
-          if (event === "click") onClick = callback;
+        addEventListener: (event: string, callback: (event: { target: unknown; preventDefault: () => void }) => void) => {
+          if (event === "click") clickHandlers.push(callback);
         },
         body: { dataset: { todoId: "cql-001", status: "pending", percent: "0" } },
         getElementById: (id: string) => (id === "status-message" ? { textContent: "" } : null),
@@ -507,13 +508,17 @@ suite("native code scanning", () => {
       window: { parent },
       sessionStorage: { getItem: () => null, setItem: () => {} },
       setInterval: () => {},
+      // The omnibox debounces search input; the sandbox must provide the timer it cancels.
+      setTimeout: () => {},
+      clearTimeout: () => {},
     });
-    onClick?.({
+    const event = {
       target: new LinkTarget(),
       preventDefault: () => {
         prevented = true;
       },
-    });
+    };
+    for (const onClick of clickHandlers) onClick(event);
     assert.ok(prevented);
     assert.deepStrictEqual(JSON.parse(JSON.stringify(openedUrl)), {
       type: "agendo:openExternal",
@@ -1986,21 +1991,21 @@ suite("native code scanning", () => {
     assert.strictEqual(canvas.loadTodo("cql-001", workspace).status, "ready");
   });
 
-  test("canvas shows explicit source badges in the header, dependencies, and history", async () => {
+  test("canvas shows explicit source badges in the header and dependencies with directional history", async () => {
     const load = new Function("url", "return import(url)") as (url: string) => Promise<any>;
     const { renderCanvas } = await load(
       pathToFileURL(path.resolve(__dirname, "../../resources/canvas/agendo-work-session/page.mjs"))
         .href,
     );
-    const recent = [
-      { id: "001", title: "Regular", status: "pending" },
-      { id: "cql-001", title: "CodeQL finding", status: "ready" },
-      { id: "sq-001", title: "SonarQube finding", status: "in-progress" },
+    const back = [
+      { index: 2, kind: "todo", id: "001", todoId: "001", title: "Regular", status: "pending" },
+      { index: 1, kind: "todo", id: "cql-001", todoId: "cql-001", title: "CodeQL finding", status: "ready" },
+      { index: 0, kind: "todo", id: "sq-001", todoId: "sq-001", title: "SonarQube finding", status: "in-progress" },
     ];
     const relations = {
       blocked: true,
       dependencies: [
-        ...recent.map((item) => ({ ...item, priority: "p2", satisfied: false })),
+        ...back.map((item) => ({ ...item, priority: "p2", satisfied: false })),
         { id: "sq-999", missing: true, satisfied: false },
       ],
       dependents: [],
@@ -2024,7 +2029,8 @@ suite("native code scanning", () => {
         {
           canBack: true,
           canForward: false,
-          recent: recent.map((item) => ({ ...item, current: item.id === id })),
+          back,
+          forward: [],
         },
         { edit: true },
       );
@@ -2033,12 +2039,13 @@ suite("native code scanning", () => {
       assert.ok(header.includes(`aria-label="Source: ${label}"`));
       assert.ok(header.includes("status-pending"));
       assert.ok(html.includes("&lt;Example&gt;"));
-      for (const item of recent) {
+      for (const item of back) {
         assert.ok(html.includes(`data-open="${item.id}"`));
       }
-      assert.ok(html.includes("todo · #001 Regular"));
-      assert.ok(html.includes("cql · #001 CodeQL finding"));
-      assert.ok(html.includes("sq · #001 SonarQube finding"));
+      assert.ok(html.includes("#001 Regular"));
+      assert.ok(html.includes("#001 CodeQL finding"));
+      assert.ok(html.includes("#001 SonarQube finding"));
+      assert.ok(html.includes('data-history-menu="back"'));
       assert.ok(html.includes('class="canvas-toolbar"'));
       assert.ok(html.includes('data-edit title="Edit todo file"'));
       assert.ok(html.includes("<span>Edit</span>"));
@@ -2069,34 +2076,33 @@ suite("native code scanning", () => {
       pathToFileURL(path.resolve(__dirname, "../../resources/canvas/agendo-work-session/page.mjs"))
         .href,
     );
-    const recent = [
-      { id: "sq-002", title: "src/foo.ts", status: "pending", current: true },
-      { id: "sq-001", title: "src/bar.ts", status: "pending" },
-      { id: "cql-001", title: "src/baz.ts", status: "ready" },
-      { id: "001", title: "a regular task", status: "ready" },
+    const back = [
+      { index: 2, kind: "todo", id: "sq-001", todoId: "sq-001", title: "src/bar.ts", status: "pending" },
+      { index: 1, kind: "todo", id: "cql-001", todoId: "cql-001", title: "src/baz.ts", status: "ready" },
+      { index: 0, kind: "todo", id: "001", todoId: "001", title: "a regular task", status: "ready" },
     ];
-    const todo = { ...recent[0], priority: "p1", criteria: [], triage: [], workLog: [] };
+    const todo = { id: "sq-002", title: "src/foo.ts", status: "pending", priority: "p1", criteria: [], triage: [], workLog: [] };
     const relations = {
       blocked: true,
       dependencies: [
-        { ...recent[1], priority: "p1", satisfied: false },
-        { ...recent[2], priority: "p2", satisfied: false },
+        { ...back[0], priority: "p1", satisfied: false },
+        { ...back[1], priority: "p2", satisfied: false },
         { id: "sq-999", missing: true, satisfied: false },
       ],
       dependents: [],
     };
-    const html = renderCanvas(todo, relations, { canBack: true, canForward: false, recent });
+    const html = renderCanvas(todo, relations, { canBack: true, canForward: false, back, forward: [] });
     assert.match(html, /<title>src\/foo\.ts<\/title>/);
     assert.match(html, /<h1><span class="todo-id">#002<\/span>src\/foo\.ts<\/h1>/);
-    assert.match(html, /sq · #002 src\/foo\.ts/);
-    assert.match(html, /cql · #001 src\/baz\.ts/);
-    assert.match(html, /source-sonarqube[^>]*>sq<\/span> #001<\/button>/);
-    assert.match(html, /source-codeql[^>]*>cql<\/span> #001<\/button>/);
+    assert.match(html, /class="badge badge-source source-sonarqube"/);
     assert.match(html, /class="todo-id">#999<\/span>/);
     assert.match(html, /data-todo-id="sq-002"/);
     assert.match(html, /data-open="sq-001"/);
     assert.match(html, /data-open="cql-001"/);
-    assert.match(html, /todo · #001 a regular task/);
+    assert.match(html, /#001 src\/bar\.ts/);
+    assert.match(html, /#001 src\/baz\.ts/);
+    assert.match(html, /#001 a regular task/);
+    assert.ok(html.includes('data-history-menu="back"'));
     const visibleText = html.replace(/<[^>]*>/g, " ");
     assert.doesNotMatch(visibleText, /(?:sq|cql)-\d+/);
     assert.doesNotMatch(visibleText, /typescript:|js\//);

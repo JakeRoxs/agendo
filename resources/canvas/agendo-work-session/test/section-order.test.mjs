@@ -134,6 +134,11 @@ describe('Accessible reorder handles', () => {
     assert.ok(html.includes('data-section-handle="criteria"'), 'criteria handle exists');
     assert.ok(html.includes('draggable="true"'), 'handles are draggable');
     assert.ok(/aria-label="Reorder Acceptance Criteria section"/.test(html), 'handle has an accessible label');
+    assert.match(
+      html,
+      /<section class="reorderable-section"[^>]*><details[^>]*><summary>[\s\S]*?<\/summary>[\s\S]*?<\/details><button[^>]*class="section-handle"/,
+      'the grab handle sits alongside, after the section content instead of above it',
+    );
     const handleCount = [...html.matchAll(/data-section-handle="/g)].length;
     // Only sections with content render; every rendered section gets exactly one handle.
     assert.strictEqual(handleCount, renderedOrder(html).length, 'one handle per rendered section');

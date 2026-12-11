@@ -3,15 +3,18 @@
 All notable changes to the Agendo extension are documented here.
 
 ## [0.3.7] - Unreleased
-Includes work-session canvas **0.1.20**
+Includes work-session canvas **0.1.23**
 
 ### Added
 
+- Add a centered canvas omnibox for todo search and commands, with directional Back/Forward history menus
 - Reorder work-session canvas sections with per-status layouts saved in Agendo settings
 - Add a dedicated Settings button to the Code Scanning tree toolbar
 
 ### Changed
 
+- Make section drag grips blend into the heading row and prevent accidental text selection on buttons
+- Stabilize section drag targets and enlarge their active drop area
 - Give Todos and Code Scanning equal initial space in the Agendo tree container
 
 ## [0.3.6] - 2026-12-09

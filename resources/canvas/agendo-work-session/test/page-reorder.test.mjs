@@ -21,9 +21,12 @@ function harness({ saveOk = true, gate } = {}) {
   const sectionFor = id => {
     if (!sections.has(id)) {
       const listeners = {};
+      const classes = new Set();
       const section = {
         dataset: { section: id },
-        classList: { add() {}, remove() {} },
+        _classes: classes,
+        classList: { add: value => classes.add(value), remove: value => classes.delete(value) },
+        contains: node => node?.sectionId === id,
         getBoundingClientRect: () => ({ top: 0, height: 10 }),
         addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); },
         fire: (t, ev) => { for (const fn of listeners[t] || []) fn(ev); },
@@ -97,6 +100,7 @@ function harness({ saveOk = true, gate } = {}) {
     message,
     handleOf: id => sections.get(id).handle,
     focused: () => focused,
+    isTargeted: id => sections.get(id)._classes.has('drop-target'),
   };
 }
 
@@ -243,6 +247,26 @@ test('a drop from an in-flight drag cannot overlap a keyboard save', async () =>
   assert.deepStrictEqual(h.order, ['criteria', 'work-log', 'description']);
 });
 
+test('drop target stays lit within a section and switches exclusively without flicker', () => {
+  const h = harness();
+  const dataTransfer = { setData() {}, effectAllowed: '' };
+  h.handleOf('description').fire('dragstart', { dataTransfer, preventDefault() {} });
+  const criteria = h.handleOf('criteria').closest('section');
+  const workLog = h.handleOf('work-log').closest('section');
+
+  criteria.fire('dragover', { preventDefault() {}, dataTransfer: { dropEffect: '' } });
+  assert.equal(h.isTargeted('criteria'), true);
+  criteria.fire('dragleave', { relatedTarget: { sectionId: 'criteria' } });
+  assert.equal(h.isTargeted('criteria'), true, 'crossing a child boundary keeps the target highlighted');
+
+  workLog.fire('dragover', { preventDefault() {}, dataTransfer: { dropEffect: '' } });
+  assert.equal(h.isTargeted('criteria'), false, 'only the current target stays highlighted');
+  assert.equal(h.isTargeted('work-log'), true);
+  workLog.fire('dragleave', { relatedTarget: null });
+  assert.equal(h.isTargeted('work-log'), false, 'leaving the section clears its highlight');
+  h.handleOf('description').fire('dragend', {});
+});
+
 test('a failed save restores the previous arrangement', async () => {
   const h = harness({ saveOk: false });
   h.handleOf('description').fire('keydown', { key: 'ArrowDown', preventDefault() {} });
@@ -262,6 +286,7 @@ test('drag and drop reorders sections and persists the result', async () => {
   workLogSection.fire('dragover', { preventDefault() {}, dataTransfer: { dropEffect: '' } });
   // Drop below the midpoint of the last section: the dragged section goes to the end.
   workLogSection.fire('drop', { preventDefault() {}, clientY: 8, dataTransfer });
+  assert.equal(h.isTargeted('work-log'), false, 'drop clears the target highlight');
   description.fire('dragend', {});
   await settle();
   assert.deepStrictEqual(h.order, ['criteria', 'work-log', 'description']);

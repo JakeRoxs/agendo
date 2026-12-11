@@ -17,7 +17,9 @@ The board opens in a separate VS Code webview panel, duplicating the board rende
 
 - [x] `agendo.openBoard` command opens the board in the canvas instead of a standalone webview panel
 - [x] `agendo.codeScanning.openBoard` command opens the code scanning board in the canvas
-- [ ] Board interactions (filtering, card actions) work correctly in the canvas
+- [ ] Board interactions work correctly in the canvas: status filtering hides sections outside the active filter and temporarily reveals matching sections even if manually hidden; the Clear Filters button appears only while filters are active; clearing filters reapplies saved visibility; card actions work correctly
+- [ ] At narrow widths, toolbar actions compact before the omnibox wraps to another row
+- [x] The board toolbar uses the shared omnibox for search and does not render a duplicate Search button
 - [ ] "Return to board" from canvas todo view works correctly
 - [x] Extension compiles cleanly
 - [x] All extension tests pass
@@ -26,11 +28,43 @@ The board opens in a separate VS Code webview panel, duplicating the board rende
 
 ## Resume Context
 
-**Current state:** Board and digest commands route through the canvas viewer. The partial 067 regression that removed board styling and blocked its replacement stylesheet is repaired. Native fallback and HTTP canvas share the same board template and CSS. Compile, lint, extension-host tests, canvas tests, and bundles pass; installed-extension verification remains outstanding.
+**Current state:** Board and digest commands route through the canvas viewer. Status filters hide nonmatching sections and temporarily reveal matching sections even if manually hidden; clearing filters reapplies saved visibility. Clear Filters only appears while a filter is active. Board toolbar uses the shared omnibox without a duplicate Search button, and toolbar actions compact before the omnibox wraps. Automated coverage is in place; installed-extension verification remains outstanding.
 
-**Next step:** Rebuild/reload the extension used by VS Code and smoke test both board scopes and digest with real workspace data, especially scanning source sections and scoped filters/actions. Browser-fixture round trips pass but do not verify the user's installed extension.
+**Next step:** Rebuild/reload the extension used by VS Code and smoke test both board scopes with real workspace data: status filtering, Clear Filters visibility, saved hidden sections, card actions, return-to-board, and narrow-width toolbar behavior. Browser-fixture tests do not verify the user's installed extension.
 
 ## Work Log
+
+### 2026-12-10 - Make status filters reveal manually hidden sections
+
+**By:** Kilo
+
+**Actions:**
+
+- Changed board snapshot rendering so an active status filter temporarily overrides the hidden state of selected sections without changing the saved preference.
+- Added regression coverage showing a manually hidden matching section appears during filtering and is hidden again after clearing.
+- `npm test`: compile, lint, and all 639 tests passed; `git diff --check` clean.
+
+**Learnings:**
+
+- Effective section visibility is the combination of the active filter and saved visibility; the filter override must remain in-memory so clearing restores the user's preference.
+
+### 2026-12-10 - Fix filtered board sections and responsive toolbar
+
+**By:** Kilo
+
+**Actions:**
+
+- Board snapshots now include only status sections selected by an active status filter; clearing the filter restores normally visible sections without changing persisted hidden-status preferences.
+- Clear Filters renders only when any filter criterion is active.
+- The shared canvas toolbar compacts action labels and spacing at narrow widths before the omnibox wraps; added CSS regression coverage.
+- Added status-filter, manual-visibility restoration, Clear Filters, and multi-status canonical-order regression coverage.
+- Added no-op timeout stubs to the existing browser-script VM fixture so the uncommitted omnibox timer handlers can run in that test.
+- `npm run test:canvas`: 383 passed, 0 failed; `npm test`: 638 passed, 0 failed; compile and lint passed; `git diff --check` clean.
+
+**Learnings:**
+
+- Status filtering is view-only and must not overwrite the separately persisted hidden-status preferences.
+- Automated tests do not replace the remaining installed-extension smoke test for both board scopes, card actions, return navigation, and narrow-width layout.
 
 ### 2026-10-27 - Repair board regression and verify migration boundary
 

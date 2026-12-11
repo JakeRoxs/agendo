@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { loadTodo, loadGroupTodos, setTodoStatus } from '../todos.mjs';
 import { renderCanvas, renderGroupCanvas } from '../page.mjs';
-import { assertViewExists, assertViewSupported, createInstanceServer, listen, normalizeFilters, normalizeView, navigate, step } from '../server.mjs';
+import { assertViewExists, assertViewSupported, buildNav, createInstanceServer, listen, normalizeFilters, normalizeView, navigate, searchTodos, selectHistorySlot, step } from '../server.mjs';
 import { writeFileSync, rmSync, mkdirSync, mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -341,9 +341,19 @@ describe('Settings button and page', () => {
     assert.match(html, /settingsOpen \? "Close card settings" : "Card settings"/);
     assert.match(html, /settingsToggle\.setAttribute\("aria-label", settingsLabel\)/);
     assert.match(html, /settingsToggle\.title = settingsLabel/);
-    for (const label of ['"Refresh"', '"Filter"', '"Search"', '"Clear Filters"', '"Settings"']) {
+    for (const label of ['"Refresh"', '"Filter"', '"Clear Filters"', '"Settings"']) {
       assert.ok(html.includes(label), `Board toolbar should retain ${label}`);
     }
+    assert.doesNotMatch(
+      html,
+      /\["Search",\s*"search"/,
+      "Board toolbar should use the shared omnibox instead of a duplicate Search button",
+    );
+    assert.match(
+      html,
+      /if \(snapshot\.filtersActive\) \{\s*controls\.push\(\["Clear Filters"/,
+      "Clear Filters must only render while a filter is active",
+    );
     assert.match(html, /command: prefix \+ "\." \+ action/);
     assert.match(html, /type: "settings"/);
   });
@@ -838,5 +848,180 @@ describe('Todo validation warnings', () => {
     };
     const html = renderCanvas(todo, null, null, {}, []);
     assert.ok(!html.includes('validation-warning'), 'Should not render validation warning');
+  });
+});
+
+describe('Todo search endpoint', () => {
+  const searchRoot = mkdtempSync(join(tmpdir(), 'agendo-search-'));
+  const todosRoot = join(searchRoot, 'docs', 'todos');
+  mkdirSync(todosRoot, { recursive: true });
+  // 901-925 all match "match"; 930+ are non-matching noise.
+  for (let i = 0; i < 25; i++) {
+    const id = String(901 + i);
+    writeFileSync(join(todosRoot, `${id}-pending-p2-matchme-${i}.md`), `---\nstatus: pending\npriority: p2\n---\n# Match Me ${i}\n`);
+  }
+  writeFileSync(join(todosRoot, '930-ready-p1-quiet.md'), '---\nstatus: ready\npriority: p1\n---\n# Quiet\n');
+  writeFileSync(join(todosRoot, '931-completed-p3-loud.md'), '---\nstatus: completed\npriority: p3\n---\n# Loud\n');
+
+  it('matches by id, title, status, and priority case-insensitively', () => {
+    assert.deepStrictEqual(searchTodos('903', searchRoot).map(r => r.id), ['903']);
+    const byTitle = searchTodos('MATCH ME 4', searchRoot);
+    assert.deepStrictEqual(byTitle.map(r => r.id), ['905']);
+    assert.ok(searchTodos('pending', searchRoot).every(r => r.status === 'pending'));
+    assert.strictEqual(searchTodos('pending', searchRoot).length, 20, 'cap applies to status matches too');
+    assert.deepStrictEqual(searchTodos('P1', searchRoot).map(r => r.id), ['930']);
+    assert.deepStrictEqual(searchTodos('LOUD', searchRoot).map(r => r.id), ['931']);
+    assert.deepStrictEqual(searchTodos('no-such-thing', searchRoot), []);
+  });
+
+  it('returns only safe result fields', () => {
+    const [result] = searchTodos('901', searchRoot);
+    assert.deepStrictEqual(Object.keys(result).sort(), ['id', 'priority', 'status', 'title']);
+    assert.strictEqual(result.id, '901');
+  });
+
+  it('caps results at 20 matches', () => {
+    assert.strictEqual(searchTodos('match', searchRoot).length, 20);
+  });
+
+  it('rejects empty, whitespace, oversized, and non-string queries', () => {
+    for (const bad of ['', '   ', 'x'.repeat(201), 42, null, undefined, {}]) {
+      assert.throws(() => searchTodos(bad, searchRoot), { code: 'invalid_input' });
+    }
+  });
+
+  it('serves POST /search over HTTP with canvas protection and does not mutate navigation', async () => {
+    const entry = createInstanceServer(searchRoot);
+    await listen(entry);
+    try {
+      const post = (body, headers = { 'X-Agendo-Canvas': '1' }) =>
+        fetch(new URL('/search', entry.url), { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+      const ok = await post({ query: '907' });
+      assert.strictEqual(ok.status, 200);
+      const results = await ok.json();
+      assert.ok(Array.isArray(results));
+      assert.strictEqual(results.length, 1);
+      assert.strictEqual(results[0].id, '907');
+      // Protected: missing the custom header is rejected, never treated as /open.
+      const guarded = await post({ query: 'match' }, {});
+      assert.strictEqual(guarded.status, 403);
+      // Invalid input is a 400, not a navigation.
+      const bad = await post({ query: '' });
+      assert.strictEqual(bad.status, 400);
+      assert.strictEqual(entry.view, undefined, 'search must not navigate');
+      assert.strictEqual(entry.pos, -1);
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('does not expose /search in settings-only mode', async () => {
+    const entry = createInstanceServer(searchRoot, {}, { settingsOnly: true });
+    await listen(entry);
+    try {
+      const res = await fetch(new URL('/search', entry.url), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agendo-Canvas': '1' }, body: JSON.stringify({ query: 'match' }),
+      });
+      assert.strictEqual(res.status, 404);
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+});
+
+describe('History slot navigation', () => {
+  const historyRoot = mkdtempSync(join(tmpdir(), 'agendo-hist-'));
+  const dir = join(historyRoot, 'docs', 'todos');
+  mkdirSync(dir, { recursive: true });
+  for (const id of ['001', '002', '003']) {
+    writeFileSync(join(dir, `${id}-pending-p2-slot.md`), `---\nstatus: pending\npriority: p2\n---\n# Slot ${id}\n`);
+  }
+  const makeEntry = () => ({ todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], historyReturnTargets: [], pos: -1, url: '', server: null, filters: {}, workspaceRoot: historyRoot, rootMode: 'workspace' });
+
+  it('selectHistorySlot jumps without truncating forward history', () => {
+    const entry = makeEntry();
+    navigate(entry, '001');
+    navigate(entry, '002');
+    navigate(entry, '003');
+    assert.strictEqual(entry.pos, 2);
+    selectHistorySlot(entry, 0);
+    assert.strictEqual(entry.view.todoId, '001');
+    step(entry, 'forward');
+    assert.strictEqual(entry.view.todoId, '002');
+    step(entry, 'forward');
+    assert.strictEqual(entry.view.todoId, '003');
+  });
+
+  it('selectHistorySlot restores the board return target captured for the slot', () => {
+    const entry = makeEntry();
+    navigate(entry, { kind: 'board', scope: 'todos' });
+    navigate(entry, '001');
+    assert.deepStrictEqual(entry.returnTo, { kind: 'board', scope: 'todos' });
+    // Opening another todo directly clears its inherited origin.
+    navigate(entry, '002');
+    assert.strictEqual(entry.returnTo, undefined);
+    selectHistorySlot(entry, 1);
+    assert.strictEqual(entry.view.todoId, '001');
+    assert.deepStrictEqual(entry.returnTo, { kind: 'board', scope: 'todos' });
+    // Forward slots keep their own captured targets; the jump must not leak one.
+    step(entry, 'forward');
+    assert.strictEqual(entry.view.todoId, '002');
+    assert.strictEqual(entry.returnTo, undefined);
+  });
+
+  it('rejects out-of-range and non-integer indexes', () => {
+    const entry = makeEntry();
+    navigate(entry, '001');
+    for (const bad of [-1, 1, 1.5, '0', null, undefined]) {
+      assert.throws(() => selectHistorySlot(entry, bad), { code: 'invalid_input' });
+    }
+  });
+
+  it('buildNav exposes back and forward entries newest-first/oldest-first', () => {
+    const entry = makeEntry();
+    navigate(entry, '001');
+    navigate(entry, '002');
+    navigate(entry, '003');
+    selectHistorySlot(entry, 1);
+    const nav = buildNav(entry, historyRoot);
+    assert.ok(nav.canBack && nav.canForward);
+    assert.deepStrictEqual(nav.back.map(e => e.index), [0]);
+    assert.deepStrictEqual(nav.back.map(e => e.todoId), ['001']);
+    assert.deepStrictEqual(nav.forward.map(e => e.index), [2]);
+    assert.deepStrictEqual(nav.forward.map(e => e.todoId), ['003']);
+    assert.deepStrictEqual(nav.back[0].title, 'Slot 001');
+    assert.strictEqual(nav.back[0].status, 'pending');
+  });
+
+  it('serves POST /nav with an index over HTTP and rejects bad indexes', async () => {
+    const entry = createInstanceServer(historyRoot);
+    await listen(entry);
+    try {
+      const post = body => fetch(new URL('/nav', entry.url), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agendo-Canvas': '1' }, body: JSON.stringify(body),
+      });
+      navigate(entry, '001');
+      navigate(entry, '002');
+      navigate(entry, '003');
+      const jump = await post({ index: 0 });
+      assert.strictEqual(jump.status, 200);
+      assert.strictEqual(entry.view.todoId, '001');
+      const bad = await post({ index: 9 });
+      assert.strictEqual(bad.status, 400);
+      const badType = await post({ index: '1' });
+      assert.strictEqual(badType.status, 400);
+      // An empty body carries neither index nor direction and is rejected.
+      const empty = await post({});
+      assert.strictEqual(empty.status, 400);
+      // Direction semantics are preserved.
+      const forward = await post({ direction: 'forward' });
+      assert.strictEqual(forward.status, 200);
+      assert.strictEqual(entry.view.todoId, '002');
+      const back = await post({ direction: 'back' });
+      assert.strictEqual(back.status, 200);
+      assert.strictEqual(entry.view.todoId, '001');
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
   });
 });

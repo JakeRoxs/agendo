@@ -33,7 +33,8 @@ const CSP = [
 
 const MAX_BODY_BYTES = 10_000;
 const MAX_HISTORY = 30;
-const MAX_RECENT = 15;
+const MAX_QUERY_LENGTH = 200;
+const MAX_SEARCH_RESULTS = 20;
 
 export function normalizeView(value) {
   if (typeof value === 'string') return { kind: 'todo', todoId: assertTodoId(value) };
@@ -82,6 +83,33 @@ export function normalizeFilters(input, workspaceRoot, rootMode = "workspace") {
 
 const viewKey = view => JSON.stringify(view);
 
+// Read-only omnibox search: matches id/title/status/priority case-insensitively and
+// returns only safe summary fields. Never mutates navigation state.
+export function searchTodos(query, workspaceRoot, rootMode = "workspace") {
+  if (typeof query !== 'string' || !query.trim() || query.length > MAX_QUERY_LENGTH) {
+    throw new CanvasError('invalid_input', `query must be a non-empty string of at most ${MAX_QUERY_LENGTH} characters`);
+  }
+  const needle = query.trim().toLowerCase();
+  const results = [];
+  for (const summary of listTodoSummaries(workspaceRoot, rootMode).values()) {
+    const fields = [summary.id, summary.title, summary.status, summary.priority];
+    if (fields.some(field => typeof field === 'string' && field.toLowerCase().includes(needle))) {
+      results.push({ id: summary.id, title: summary.title, status: summary.status, priority: summary.priority });
+      if (results.length >= MAX_SEARCH_RESULTS) break;
+    }
+  }
+  return results;
+}
+
+// Moves the cursor to an existing history slot without truncating forward history.
+export function selectHistorySlot(entry, index) {
+  if (!Number.isInteger(index) || index < 0 || index >= entry.history.length) {
+    throw new CanvasError('invalid_input', 'History index is out of range');
+  }
+  entry.pos = index;
+  selectView(entry, entry.history[index], entry.historyReturnTargets[index]);
+}
+
 function selectView(entry, view, returnTo) {
   entry.view = view;
   entry.todoId = view.kind === 'todo' ? view.todoId : undefined;
@@ -119,35 +147,20 @@ export function step(entry, direction) {
   selectView(entry, entry.history[next], entry.historyReturnTargets[next]);
 }
 
-function buildNav(entry, workspaceRoot) {
+export function buildNav(entry, workspaceRoot) {
   const summaries = listTodoSummaries(workspaceRoot, entry.rootMode);
-  const unique = new Map();
-  for (const view of [...entry.history].reverse()) if (!unique.has(viewKey(view))) unique.set(viewKey(view), view);
-  const recent = [...unique.values()].slice(0, MAX_RECENT).map(view => {
-    const current = viewKey(view) === viewKey(entry.view);
-    if (view.kind === 'board') return { ...view, title: view.scope === 'code-scanning' ? 'Code Scanning Board' : 'Todos Board', status: 'board', current };
-    if (view.kind === 'group') {
-      return { kind: 'group', groupName: view.groupName, title: `Group: ${view.groupName}`, status: 'group', current };
-    }
-    if (view.kind === 'digest') {
-      return {
-        kind: 'digest',
-        scope: view.scope,
-        title: view.scope === 'code-scanning' ? 'Code Scanning Digest' : 'Task Digest',
-        status: 'digest',
-        current,
-      };
-    }
-    const id = view.todoId;
-    return {
-      id,
-      title: summaries.get(id)?.title ?? `Todo ${id}`,
-      status: summaries.get(id)?.status ?? 'missing',
-      priority: summaries.get(id)?.priority ?? 'p3',
-      current
-    };
-  });
-  return { canBack: entry.pos > 0, canForward: entry.pos < entry.history.length - 1, recent, returnTo: entry.view?.kind === 'board' ? undefined : entry.returnTo };
+  // One entry per history slot, duplicates preserved, so the omnibox can jump by index.
+  const historyEntry = (view, index) => {
+    if (view.kind === 'board') return { index, kind: 'board', scope: view.scope, title: view.scope === 'code-scanning' ? 'Code Scanning Board' : 'Todos Board', status: 'board' };
+    if (view.kind === 'group') return { index, kind: 'group', groupName: view.groupName, title: `Group: ${view.groupName}`, status: 'group' };
+    if (view.kind === 'digest') return { index, kind: 'digest', scope: view.scope, title: view.scope === 'code-scanning' ? 'Code Scanning Digest' : 'Task Digest', status: 'digest' };
+    return { index, kind: 'todo', id: view.todoId, todoId: view.todoId, title: summaries.get(view.todoId)?.title ?? `Todo ${view.todoId}`, status: summaries.get(view.todoId)?.status ?? 'missing', priority: summaries.get(view.todoId)?.priority ?? 'p3' };
+  };
+  const back = [];
+  for (let i = entry.pos - 1; i >= 0; i--) back.push(historyEntry(entry.history[i], i));
+  const forward = [];
+  for (let i = entry.pos + 1; i < entry.history.length; i++) forward.push(historyEntry(entry.history[i], i));
+  return { canBack: entry.pos > 0, canForward: entry.pos < entry.history.length - 1, back, forward, returnTo: entry.view?.kind === 'board' ? undefined : entry.returnTo };
 }
 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -279,7 +292,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
         if (!actions.handleSettingsAction) throw new CanvasError('unsupported', 'Settings actions are not available in this host');
         const result = await actions.handleSettingsAction(payload);
         send(res, 200, 'application/json', JSON.stringify(result ?? { success: true }));
-      } else if (req.method === 'POST' && ['/toggle', '/open', '/nav', '/status', '/priority', '/group', '/edit', '/return-board', '/board-message', '/context', '/agent/preview', '/agent/send', '/agent/state', '/report/preview', '/report/generate', '/proposals/create', '/proposals/list', '/proposals/apply', '/proposals/reject', '/proposals/policy'].includes(path)) {
+      } else if (req.method === 'POST' && ['/toggle', '/open', '/nav', '/status', '/priority', '/group', '/edit', '/return-board', '/board-message', '/context', '/search', '/agent/preview', '/agent/send', '/agent/state', '/report/preview', '/report/generate', '/proposals/create', '/proposals/list', '/proposals/apply', '/proposals/reject', '/proposals/policy'].includes(path)) {
         // The custom header forces a CORS preflight, so other web pages cannot trigger writes.
         if (req.headers['x-agendo-canvas'] !== '1') {
           send(res, 403, 'text/plain', 'Forbidden');
@@ -440,10 +453,15 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
           if (!actions.edit || !filePath) throw new CanvasError('unsupported', 'Editing is not available here');
           await actions.edit(filePath);
         } else if (path === '/nav') {
-          if (payload.direction !== 'back' && payload.direction !== 'forward') {
+          if (payload.index !== undefined) {
+            selectHistorySlot(entry, payload.index);
+          } else if (payload.direction !== 'back' && payload.direction !== 'forward') {
             throw new CanvasError('invalid_input', 'direction must be "back" or "forward"');
+          } else {
+            step(entry, payload.direction);
           }
-          step(entry, payload.direction);
+        } else if (path === '/search') {
+          return send(res, 200, 'application/json', JSON.stringify(searchTodos(payload.query, workspaceRoot, entry.rootMode)));
         } else {
           const view = normalizeView(payload.view ?? payload.todoId);
           assertViewSupported(entry, view);

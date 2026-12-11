@@ -2124,8 +2124,10 @@ suite("todoModel", () => {
 
     assert.deepStrictEqual(
       snapshot.columns.map((column) => column.status),
-      ["pending", "in-progress", "ready", "backlogged", "completed", "cancelled"],
+      ["ready"],
+      "An active status filter narrows the board to matching sections",
     );
+    assert.strictEqual(snapshot.filtersActive, true);
     assert.deepStrictEqual(
       snapshot.columns.find((column) => column.status === "ready")?.todos.map((todo) => todo.id),
       ["001", "002"],
@@ -2139,9 +2141,49 @@ suite("todoModel", () => {
       snapshot.columns.find((column) => column.status === "ready")?.todos[1]?.key,
       "JIRA-002",
     );
+
+    await filter.set({ statuses: ["ready", "pending"] });
+    const multiStatusSnapshot = buildBoardSnapshot(
+      todos,
+      {
+        blockedBy: new Map([
+          ["001", []],
+          ["002", ["001"]],
+          ["003", []],
+        ]),
+        blocking: new Map(),
+      },
+      filter,
+    );
+    assert.deepStrictEqual(
+      multiStatusSnapshot.columns.map((column) => column.status),
+      ["pending", "ready"],
+      "Multiple selected statuses render in canonical order",
+    );
+    assert.strictEqual(multiStatusSnapshot.filtersActive, true);
+
+    await filter.clear();
+    const restored = buildBoardSnapshot(
+      todos,
+      {
+        blockedBy: new Map([
+          ["001", []],
+          ["002", ["001"]],
+          ["003", []],
+        ]),
+        blocking: new Map(),
+      },
+      filter,
+    );
+    assert.strictEqual(restored.filtersActive, false);
+    assert.deepStrictEqual(
+      restored.columns.map((column) => column.status),
+      ["pending", "in-progress", "ready", "backlogged", "completed", "cancelled"],
+      "Clearing the filter restores all status sections",
+    );
     assert.strictEqual(
-      snapshot.columns.find((column) => column.status === "completed")?.todos.length,
-      0,
+      restored.columns.find((column) => column.status === "completed")?.todos.length,
+      1,
     );
     assert.strictEqual(
       snapshot.cardFields.find((preference) => preference.field === "key")?.visible,

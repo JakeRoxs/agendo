@@ -78,7 +78,8 @@ function collapsible(id, title, content, { open = true, hint = '', auto = false,
   const handle = reorder
     ? `<button type="button" class="section-handle" data-section-handle="${id}" draggable="true" aria-label="Reorder ${escapeHtml(title)} section" title="Drag to reorder, or focus and press arrow up or arrow down.">⠿</button>`
     : '';
-  return `<section aria-labelledby="${id}-heading">${handle}<details class="collapsible" id="${id}" data-section="${id}"${openAttribute} data-auto-open="${auto}"><summary><h${level} id="${id}-heading">${title}${hintHtml}</h${level}></summary>${content}</details></section>`;
+  const sectionClass = reorder ? ' class="reorderable-section"' : '';
+  return `<section${sectionClass} aria-labelledby="${id}-heading"><details class="collapsible" id="${id}" data-section="${id}"${openAttribute} data-auto-open="${auto}"><summary><h${level} id="${id}-heading">${title}${hintHtml}</h${level}></summary>${content}</details>${handle}</section>`;
 }
 
 // Only structural headings split the evidence; headings inside examples stay in the example.
@@ -577,63 +578,40 @@ function renderRelations({ blocked, dependencies, dependents }, terminal, profil
   return collapsible('deps', 'Dependencies', `<div class="box">${blockedBy}${blocks}</div>`, { open: needsAttention || profileOpen, hint, auto: true, reorder: true });
 }
 
-// The current todo is already the dropdown's selection, so chips only show the others.
-const VISIBLE_CHIPS = 4;
-
 function boardTitle(scope) {
   return scope === 'code-scanning' ? 'Code Scanning Board' : 'Todos Board';
 }
 
-function recentTitle(item) {
+function historyItemLabel(item) {
   if (item.kind === 'board') return boardTitle(item.scope);
-  if (item.kind === 'group') return `Group: ${item.groupName}`;
-  if (item.kind === 'digest') return item.title;
-  return `#${displayId(item.id)} ${displayTitle(item)}`;
+  if (item.kind === 'group') return `Group: ${item.groupName ?? ''}`;
+  if (item.kind === 'digest') return item.title || item.scope || 'Digest';
+  const id = item.todoId ?? item.id;
+  const title = item.title ?? '';
+  return id ? `#${displayId(id)} ${title}`.trim() : title || 'Todo';
 }
 
-function renderRecentDropdownItem(item) {
-  const currentPrefix = item.current ? '— ' : '';
-  const currentSuffix = item.current ? ' —' : '';
-  const currentClass = item.current ? ' recent-current' : '';
-  if (item.kind === 'board') {
-    return `<button type="button" class="recent-item${currentClass}" data-open-board="${escapeHtml(item.scope)}">${currentPrefix}${boardTitle(item.scope)}${currentSuffix}</button>`;
-  }
-  if (item.kind === 'group') {
-    return `<button type="button" class="recent-item${currentClass}" data-open-group="${escapeHtml(item.groupName)}">${currentPrefix}Group: ${escapeHtml(item.groupName)}${currentSuffix}</button>`;
-  }
-  if (item.kind === 'digest') {
-    return `<button type="button" class="recent-item status-border-${escapeHtml(item.status)}${currentClass}" data-open-digest="${escapeHtml(item.scope)}">${currentPrefix}${item.title}${currentSuffix}</button>`;
-  }
-  return `<button type="button" class="recent-item status-border-${escapeHtml(item.status)}${currentClass}" data-open="${escapeHtml(item.id)}">${currentPrefix}${todoSource(item.id).label} · #${escapeHtml(displayId(item.id))} ${escapeHtml(displayTitle(item))} (${escapeHtml(item.status)})${currentSuffix}</button>`;
+// Legacy data-open* attributes stay on history menu items so existing tests and
+// any host wiring keep working; the client routes menu clicks through /nav instead.
+function historyItemDataAttributes(item) {
+  if (item.kind === 'board') return `data-open-board="${escapeHtml(item.scope ?? '')}"`;
+  if (item.kind === 'group') return `data-open-group="${escapeHtml(item.groupName ?? '')}"`;
+  if (item.kind === 'digest') return `data-open-digest="${escapeHtml(item.scope ?? '')}"`;
+  const id = item.todoId ?? item.id;
+  return id ? `data-open="${escapeHtml(id)}"` : '';
 }
 
-function renderRecentChip(item) {
-  if (item.kind === 'board') {
-    return `<li><button type="button" class="chip" data-open-board="${escapeHtml(item.scope)}">${boardTitle(item.scope)}</button></li>`;
-  }
-  if (item.kind === 'group') {
-    return `<li><button type="button" class="chip" data-open-group="${escapeHtml(item.groupName)}">Group: ${escapeHtml(item.groupName)}</button></li>`;
-  }
-  if (item.kind === 'digest') {
-    return `<li><button type="button" class="chip status-border-${escapeHtml(item.status)}" data-open-digest="${escapeHtml(item.scope)}">${item.title}</button></li>`;
-  }
-  const source = todoSource(item.id);
-  return `<li><button type="button" class="chip source-${source.key} ${escapeHtml(item.priority)} status-border-${escapeHtml(item.status)}" data-open="${escapeHtml(item.id)}" title="${source.label}: ${escapeHtml(displayTitle(item))} (${escapeHtml(item.status)})">${sourceBadge(item.id)} #${escapeHtml(displayId(item.id))}</button></li>`;
+function renderHistoryMenu(direction, entries) {
+  const items = (Array.isArray(entries) ? entries : []).map(item => {
+    const statusClass = item.status ? ` status-border-${escapeHtml(item.status)}` : '';
+    return `<button type="button" role="menuitem" class="history-menu-item${statusClass}" data-history-index="${Number(item.index)}" ${historyItemDataAttributes(item)}>${escapeHtml(historyItemLabel(item))}</button>`;
+  }).join('');
+  const label = direction === 'back' ? 'Back history' : 'Forward history';
+  return `<div class="history-menu" data-history-menu="${direction}" role="menu" aria-label="${label}" hidden>${items}</div>`;
 }
 
 export function renderNavigation(nav, currentTodo) {
   if (!nav) return '';
-  const multiple = nav.recent.length > 1;
-  const current = nav.recent.find(item => item.current);
-  let currentTitle = 'No todo';
-  if (currentTodo) currentTitle = `#${displayId(currentTodo.id)} ${displayTitle(currentTodo)}`;
-  else if (current) currentTitle = recentTitle(current);
-
-  const dropdownItems = nav.recent.map(renderRecentDropdownItem).join('');
-  const recentItems = nav.recent.filter(item => !item.current).slice(0, VISIBLE_CHIPS);
-  const chips = multiple ? `<ul class="recent" aria-label="Recent views">${recentItems.map(renderRecentChip).join('')}</ul>` : '';
-  const titleButton = `<button type="button" class="current-todo-title status-border-${escapeHtml(current?.status ?? 'missing')}" data-toggle-recent aria-expanded="false" title="Click to see recent views">${escapeHtml(currentTitle)}</button>`;
-  const recentDropdown = multiple ? `<div class="recent-dropdown" data-recent-dropdown hidden>${dropdownItems}</div>` : '';
   const returnButton = nav.returnTo
     ? `<button type="button" data-return-board>Return to ${boardTitle(nav.returnTo.scope)}</button>`
     : '';
@@ -641,10 +619,14 @@ export function renderNavigation(nav, currentTodo) {
   return `<nav class="history" aria-label="Workspace history">
       <div class="history-controls">
         ${returnButton}
-        <button type="button" data-nav="back" aria-label="Back"${nav.canBack ? '' : ' disabled'}>&larr;</button>
-        <button type="button" data-nav="forward" aria-label="Forward"${nav.canForward ? '' : ' disabled'}>&rarr;</button>
-        <div class="todo-title-area">${titleButton}${recentDropdown}</div>
+        <button type="button" data-nav="back" aria-label="Back" title="Go back one step. Right-click for history"${nav.canBack ? '' : ' disabled'}>&larr;</button>
+        ${renderHistoryMenu('back', nav.back)}
+        <button type="button" data-nav="forward" aria-label="Forward" title="Go forward one step. Right-click for history"${nav.canForward ? '' : ' disabled'}>&rarr;</button>
+        ${renderHistoryMenu('forward', nav.forward)}
+        <div class="omnibox" data-omnibox>
+          <input type="text" class="omnibox-input" data-omnibox-input role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="omnibox-listbox" aria-autocomplete="list" aria-label="Search todos or run commands" placeholder="Search todos or type &gt; for commands" autocomplete="off" spellcheck="false">
+          <ul class="omnibox-list" id="omnibox-listbox" role="listbox" aria-label="Suggestions" data-omnibox-list hidden></ul>
+        </div>
       </div>
-      ${chips}
     </nav>`;
 }

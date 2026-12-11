@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "086"
 tags: [tree-view, settings, layout, ux]
@@ -48,3 +48,12 @@ Users should be able to open Agendo Settings directly from either tree view's ti
 **Learnings:**
 
 - The current `initialSize` values produce an approximately 62:38 Todos-to-Code-Scanning split on fresh layouts. Existing saved user sizes take precedence and cannot be reset by an extension contribution change.
+
+### 2026-12-10 - Reconciliation verification
+
+**By:** Kilo
+
+**Actions:**
+
+- Completed after reconciliation audit; all 6 acceptance criteria were checked and the focused tree-view manifest test passed.
+- Changed status through Agendo and verified the completed status, file path, and checked criteria through Agendo MCP.

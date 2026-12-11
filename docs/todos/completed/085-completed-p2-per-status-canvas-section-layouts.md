@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "085"
 tags: [canvas, customization, settings, ux]
@@ -52,3 +52,12 @@ The todo canvas currently chooses a fixed section order for each status. Users c
 **Learnings:**
 
 - Embedded-canvas visual confirmation remains optional; automated behavior and accessibility checks pass.
+
+### 2026-12-10 - Reconciliation verification
+
+**By:** Kilo
+
+**Actions:**
+
+- Completed after reconciliation audit; all 8 acceptance criteria were checked and focused section-order tests passed.
+- Changed status through Agendo and verified the completed status, file path, and checked criteria through Agendo MCP.

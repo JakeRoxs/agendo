@@ -3,7 +3,7 @@
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
 ![Extension Version](https://img.shields.io/badge/extension-0.3.7-blue.svg)
 ![Skill Version](https://img.shields.io/badge/skill-1.9.5-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.20-purple.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.23-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
 Agendo is a VS Code extension for managing Markdown-backed engineering work. Todos stay as ordinary
