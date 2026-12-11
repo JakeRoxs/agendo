@@ -208,6 +208,15 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
   let agentPreview;
   const agentState = () => actions.getAgentState?.() ?? { supported: false, status: 'unavailable' };
   const showAskAgent = () => actions.getShowAskAgent?.() !== false;
+  // Saved per-status section layouts live in workspace settings; a host without
+  // the bridge simply renders the defaults.
+  const sectionOrders = async () => {
+    try {
+      return (await actions.getSectionOrders?.()) ?? {};
+    } catch {
+      return {};
+    }
+  };
   const agentSelection = () => ({ view: entry.view, filters: entry.filters });
   const groupMembers = groupName => loadGroupTodos(groupName, workspaceRoot, entry.rootMode).filter(todo =>
     (!entry.filters.status || todo.status === entry.filters.status) &&
@@ -479,7 +488,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
           }
           const nav = buildNav(entry, workspaceRoot);
           if (!actions.returnToBoard && !hasBoard) nav.returnTo = undefined;
-          html = renderCanvas(todo, relations, nav, { ...actions, showAskAgent: showAskAgent() }, groups, todo ? entry.approval.list(todo.id) : [], entry.approval.getPolicy());
+          html = renderCanvas(todo, relations, nav, { ...actions, showAskAgent: showAskAgent() }, groups, todo ? entry.approval.list(todo.id) : [], entry.approval.getPolicy(), await sectionOrders());
         }
         send(res, 200, 'text/html; charset=utf-8', html, { 'Content-Security-Policy': CSP });
       } else {

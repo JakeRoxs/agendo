@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { GetProblemsParams, GetProblemsResult } from "../mcp/diagnosticsService";
-import { DiagnosticsService, ProblemErrorCode } from "../mcp/diagnosticsService";
+import {
+  DiagnosticsService,
+  normalizeFolderKey,
+  ProblemErrorCode,
+} from "../mcp/diagnosticsService";
 import { IpcBridge, windowsNamedPipe } from "../mcp/ipcBridge";
 
 function makeUri(path: string): vscode.Uri {
@@ -71,14 +75,29 @@ function mockWorkspaceName(name: string | undefined): () => void {
   };
 }
 
+/**
+ * Containment check mirroring VS Code's getWorkspaceFolder semantics via
+ * path.relative: recognizes child paths under the folder root and rejects
+ * siblings, outside paths, traversal segments, and cross-root targets. The
+ * path implementation is an explicit parameter rather than ambient state, so
+ * POSIX and Windows behaviors are both testable on any host (matching
+ * normalizeFolderKey's platform-parameter pattern).
+ */
+type PathImpl = Pick<typeof path, "relative" | "isAbsolute">;
+
+function isContainedBy(base: string, target: string, pathImpl: PathImpl = path): boolean {
+  const rel = pathImpl.relative(base, target);
+  if (rel === "") return true;
+  if (pathImpl.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return false;
+  return true;
+}
+
 function mockGetWorkspaceFolder(folder: vscode.WorkspaceFolder | undefined): () => void {
   const original = vscode.workspace.getWorkspaceFolder;
   Object.defineProperty(vscode.workspace, "getWorkspaceFolder", {
     value: (uri: vscode.Uri) => {
       if (!folder) return undefined;
-      const fsPath = uri.fsPath;
-      const base = folder.uri.fsPath;
-      return fsPath === base || fsPath.startsWith(`${base}/`) ? folder : undefined;
+      return isContainedBy(folder.uri.fsPath, uri.fsPath, path) ? folder : undefined;
     },
     configurable: true,
   });
@@ -589,31 +608,100 @@ suite("mcpProblems", () => {
     }
   });
 
-  test("getProblems resolves equivalent Windows workspace path and URI spellings", async function () {
-    if (process.platform !== "win32") {
-      this.skip();
+  test("normalizeFolderKey unifies separators on every platform", () => {
+    // Backslash unification is platform-independent: a Windows-style spelling
+    // never keys differently from its forward-slash equivalent.
+    assert.strictEqual(normalizeFolderKey("/ws\\sub\\file.ts", "linux"), "/ws/sub/file.ts");
+    assert.strictEqual(normalizeFolderKey("C:\\TSS_Website", "darwin"), "C:/TSS_Website");
+  });
+
+  test("normalizeFolderKey folds case only on Windows", () => {
+    // Windows: drive-letter case is folded so equivalent spellings collate equal.
+    assert.strictEqual(normalizeFolderKey("C:\\TSS_Website", "win32"), "c:/tss_website");
+    assert.strictEqual(
+      normalizeFolderKey("C:\\TSS_Website\\src", "win32"),
+      normalizeFolderKey("c:\\tss_website\\SRC", "win32"),
+    );
+    // UNC-style paths fold the same way.
+    assert.strictEqual(
+      normalizeFolderKey("\\\\server\\Share\\Proj", "win32"),
+      normalizeFolderKey("\\\\SERVER\\share\\proj", "win32"),
+    );
+    // POSIX: case is significant; nothing is folded.
+    for (const platform of ["linux", "darwin"] as const) {
+      assert.strictEqual(normalizeFolderKey("/WS/Proj", platform), "/WS/Proj");
+      assert.notStrictEqual(
+        normalizeFolderKey("/WS", platform),
+        normalizeFolderKey("/ws", platform),
+      );
     }
-    const folder = {
-      uri: makeUri("C:\\TSS_Website"),
-      name: "TSS_Website",
-      index: 0,
-    };
-    const restore = [
-      mockWorkspaceFolders([
-        folder,
-        { uri: makeUri("D:\\Other"), name: "Other", index: 1 },
-      ]),
-      mockGetDiagnostics([]),
-    ];
+  });
+
+  test("workspace-folder containment recognizes children and rejects escapes on every platform", () => {
+    // The mock's containment semantics are exercised through explicit path
+    // implementations so both platforms are verified on any host runner.
+    const win = path.win32;
+    const posix = path.posix;
+    // Windows: child paths under the root in either separator style, plus
+    // case-folded spellings, resolve to the folder.
+    for (const target of [
+      "C:\\ws",
+      "C:\\ws\\a.ts",
+      "C:\\ws\\sub\\c.ts",
+      "C:/ws/inside/file.ts",
+      "c:\\WS\\nested\\d.ts",
+    ]) {
+      assert.ok(isContainedBy("C:\\ws", target, win), target);
+    }
+    // Windows: siblings, outside paths, traversal, and cross-root targets
+    // never resolve to the folder.
+    for (const target of ["D:\\ws\\a.ts", "C:\\wsx", "C:\\elsewhere\\a.ts", "C:\\ws\\..\\etc\\passwd"]) {
+      assert.ok(!isContainedBy("C:\\ws", target, win), target);
+    }
+    // POSIX: children resolve; siblings, outside paths, traversal, and
+    // case-differing spellings do not.
+    for (const target of ["/ws", "/ws/a.ts", "/ws/sub/c.ts"]) {
+      assert.ok(isContainedBy("/ws", target, posix), target);
+    }
+    for (const target of ["/elsewhere/x.ts", "/wsx", "/WS/a.ts", "/ws/../etc/passwd"]) {
+      assert.ok(!isContainedBy("/ws", target, posix), target);
+    }
+  });
+
+  test("getProblems resolves equivalent workspaceFolder spellings on the host platform", async () => {
+    // Windows folders differ only in drive-letter case and separator style;
+    // POSIX folders differ only between bare-path and file-URI spellings.
+    // Every equivalent spelling must resolve to the same folder on any runner.
+    const isWindows = process.platform === "win32";
+    const folder = isWindows
+      ? { uri: makeUri("C:\\TSS_Website"), name: "TSS_Website", index: 0 }
+      : { uri: makeUri("/ws2"), name: "ws2", index: 0 };
+    const second = isWindows
+      ? { uri: makeUri("D:\\Other"), name: "Other", index: 1 }
+      : { uri: makeUri("/ws3"), name: "ws3", index: 1 };
+    const restore = [mockWorkspaceFolders([folder, second]), mockGetDiagnostics([])];
     try {
       const service = new DiagnosticsService();
-      for (const workspaceFolder of [
-        "C:\\TSS_Website",
-        "c:\\TSS_Website",
-        "file:///c%3A/TSS_Website",
-      ]) {
+      const spellings = isWindows
+        ? ["C:\\TSS_Website", "c:\\TSS_Website", "file:///c%3A/TSS_Website"]
+        : ["/ws2", "file:///ws2"];
+      for (const workspaceFolder of spellings) {
         const result = await service.getProblems({ workspaceFolder });
-        assert.strictEqual(result.workspaceFolder, "TSS_Website", workspaceFolder);
+        assert.strictEqual(
+          result.workspaceFolder,
+          isWindows ? "TSS_Website" : "ws2",
+          workspaceFolder,
+        );
+      }
+      if (!isWindows) {
+        // POSIX keys keep case: a differently-cased path must not resolve.
+        await assert.rejects(service.getProblems({ workspaceFolder: "/WS2" }), (error) => {
+          assert.ok(
+            error instanceof Error &&
+              (error as { code?: string }).code === ProblemErrorCode.WORKSPACE_NOT_FOUND,
+          );
+          return true;
+        });
       }
     } finally {
       for (const restoreMock of restore) {

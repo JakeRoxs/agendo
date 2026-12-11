@@ -19,6 +19,7 @@ export enum Settings {
   SkillUpdateCheck = "skillUpdateCheck",
   CanvasUpdateSource = "canvasUpdateSource",
   ShowAskAgent = "canvas.showAskAgent",
+  CanvasSectionOrder = "canvas.sectionOrder",
   SortByDate = "sortByDate",
   ShowDependencyNodes = "showDependencyNodes",
   GroupBy = "groupBy",

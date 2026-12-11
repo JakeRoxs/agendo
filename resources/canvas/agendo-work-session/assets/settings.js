@@ -1,5 +1,10 @@
 (() => {
   const message = document.getElementById('status-message');
+  const setMessage = (text, state = 'info') => {
+    if (!message) return;
+    message.textContent = text;
+    message.className = state === 'info' ? 'settings-status' : `settings-status is-${state}`;
+  };
   const post = (path, payload) => fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Agendo-Canvas': '1' },
@@ -11,15 +16,15 @@
     element.dataset.saving = 'true';
     const controls = element.matches('form') ? [...element.querySelectorAll('input, button')] : [element];
     controls.forEach(control => { control.disabled = true; });
-    message.textContent = 'Saving…';
+    setMessage('Saving…', 'saving');
     try {
       const res = await post('/settings/action', payload);
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
       if (data.reload !== false) location.reload();
-      else message.textContent = 'Saved.';
+      else setMessage('Saved.', 'success');
     } catch (err) {
-      message.textContent = 'Could not save setting: ' + err.message;
+      setMessage('Could not save setting: ' + err.message, 'error');
     } finally {
       delete element.dataset.saving;
       controls.forEach(control => { control.disabled = false; });
@@ -59,7 +64,7 @@
         const data = await res.json();
         if (data.reload !== false) location.reload();
       } catch (err) {
-        message.textContent = 'Could not complete action: ' + err.message;
+        setMessage('Could not complete action: ' + err.message, 'error');
       } finally {
         delete link.dataset.saving;
         link.removeAttribute('aria-disabled');

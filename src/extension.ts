@@ -173,6 +173,9 @@ export async function activate(context: vscode.ExtensionContext) {
     handleSettingsAction: async (payload) => {
       return settingsService.handleSettingsAction(payload);
     },
+    getSectionOrders: async () => {
+      return settingsService.getSectionOrders();
+    },
   }, context.workspaceState);
   context.subscriptions.push(canvasViewer);
   const busy = new BusyIndicator();

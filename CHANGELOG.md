@@ -2,6 +2,18 @@
 
 All notable changes to the Agendo extension are documented here.
 
+## [0.3.7] - Unreleased
+Includes work-session canvas **0.1.20**
+
+### Added
+
+- Reorder work-session canvas sections with per-status layouts saved in Agendo settings
+- Add a dedicated Settings button to the Code Scanning tree toolbar
+
+### Changed
+
+- Give Todos and Code Scanning equal initial space in the Agendo tree container
+
 ## [0.3.6] - 2026-12-09
 Includes work-session canvas **0.1.18**
 

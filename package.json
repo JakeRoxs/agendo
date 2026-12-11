@@ -3,7 +3,7 @@
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
   "description": "Agendo — view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "publisher": "jakemorgeson",
   "license": "MIT",
   "repository": {
@@ -45,14 +45,14 @@
         {
           "id": "agendo.todos",
           "name": "Todos",
-          "initialSize": 8,
+          "initialSize": 1,
           "icon": "resources/images/agendo-icon.svg",
           "contextualTitle": "Agendo"
         },
         {
           "id": "agendo.codeScanning",
           "name": "Code Scanning",
-          "initialSize": 5,
+          "initialSize": 1,
           "icon": "$(shield)",
           "contextualTitle": "Agendo Code Scanning"
         }
@@ -528,6 +528,14 @@
           "group": "2_config@1"
         },
         {
+          "command": "agendo.openSettings",
+          "when": "view == agendo.codeScanning",
+          "group": "navigation@6",
+          "args": [
+            "code-scanning"
+          ]
+        },
+        {
           "command": "agendo.createTodo",
           "when": "view == agendo.todos && !agendo.creatingTodo",
           "group": "navigation@1"
@@ -640,7 +648,10 @@
         {
           "command": "agendo.openSettings",
           "when": "view == agendo.todos",
-          "group": "navigation@6"
+          "group": "navigation@6",
+          "args": [
+            "todos"
+          ]
         }
       ],
       "commandPalette": [
@@ -845,6 +856,11 @@
           "scope": "application",
           "default": true,
           "description": "Show the Ask Agent panel in Agendo's VS Code work-session canvas."
+        },
+        "agendo.canvas.sectionOrder": {
+          "type": "object",
+          "default": {},
+          "description": "Per-status section order for the work-session canvas todo page, keyed by todo status. Managed by dragging or moving section handles in the canvas; each status keeps an independent order and the defaults apply until customized."
         },
         "agendo.showDependencyNodes": {
           "type": "boolean",

@@ -576,6 +576,125 @@
     });
   }
 
+  // Section reordering: drag a handle, or focus one and press arrow up/down.
+  // The resulting order is saved per status in workspace settings, so every
+  // todo in that status shares it and other statuses keep independent orders.
+  // A failed save restores the previous arrangement.
+  const sectionHandles = [...document.querySelectorAll('[data-section-handle]')];
+  if (sectionHandles.length) {
+    const status = document.body.dataset.status;
+    const sectionOf = handle => handle.closest('section');
+    const orderedHandles = () => [...document.querySelectorAll('[data-section-handle]')];
+    const orderFromDom = () => orderedHandles().map(handle => handle.dataset.sectionHandle);
+    const save = async () => {
+      const res = await post('/settings/action', { action: 'set-section-order', status, order: orderFromDom() });
+      if (!res.ok) throw new Error(await res.text());
+    };
+    const restore = previous => {
+      const byId = new Map(orderedHandles().map(handle => [handle.dataset.sectionHandle, sectionOf(handle)]));
+      for (const id of previous) {
+        const section = byId.get(id);
+        if (section) section.parentElement.appendChild(section);
+      }
+    };
+    let saving = false;
+    const commit = async previous => {
+      // One save at a time: reorder input is ignored while a save is pending,
+      // so a late response or failure can never roll back or stale a newer move.
+      saving = true;
+      message.textContent = 'Saving section order…';
+      try {
+        await save();
+        message.textContent = 'Section order saved for ' + status + ' todos.';
+      } catch (err) {
+        restore(previous);
+        message.textContent = 'Could not save section order: ' + err.message;
+      } finally {
+        saving = false;
+      }
+    };
+    let dragged = null;
+    let dragOrder = null;
+    for (const handle of sectionHandles) {
+      const section = sectionOf(handle);
+      handle.addEventListener('dragstart', event => {
+        if (saving) {
+          event.preventDefault();
+          return;
+        }
+        dragged = section;
+        dragOrder = orderFromDom();
+        event.dataTransfer?.setData('text/plain', handle.dataset.sectionHandle);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+        section.classList.add('dragging');
+      });
+      handle.addEventListener('dragend', () => {
+        dragged?.classList.remove('dragging');
+        dragged = null;
+        for (const target of document.querySelectorAll('.drop-target')) target.classList.remove('drop-target');
+      });
+      // A plain click on the handle must not toggle the section underneath it.
+      handle.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      handle.addEventListener('keydown', event => {
+        if (saving) {
+          event.preventDefault();
+          return;
+        }
+        const handles = orderedHandles();
+        const index = handles.indexOf(handle);
+        if (event.key === 'ArrowUp' && index > 0) {
+          event.preventDefault();
+          const previous = orderFromDom();
+          const target = sectionOf(handles[index - 1]);
+          target.parentElement.insertBefore(section, target);
+          handle.focus();
+          void commit(previous);
+        } else if (event.key === 'ArrowDown' && index < handles.length - 1) {
+          event.preventDefault();
+          const previous = orderFromDom();
+          const target = sectionOf(handles[index + 1]);
+          target.parentElement.insertBefore(section, target.nextSibling);
+          handle.focus();
+          void commit(previous);
+        }
+      });
+    }
+    for (const handle of sectionHandles) {
+      const section = sectionOf(handle);
+      section.addEventListener('dragover', event => {
+        if (!dragged || section === dragged || saving) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        section.classList.add('drop-target');
+      });
+      section.addEventListener('dragleave', () => section.classList.remove('drop-target'));
+      section.addEventListener('drop', event => {
+        if (!dragged || section === dragged) return;
+        if (saving) {
+          // A keyboard move may have started a save while this drag was
+          // active. Reject the drop and cancel the drag instead of starting
+          // an overlapping commit or rolling back to the pre-save order.
+          dragged.classList.remove('dragging');
+          dragged = null;
+          dragOrder = null;
+          return;
+        }
+        event.preventDefault();
+        const rect = section.getBoundingClientRect();
+        const after = event.clientY >= rect.top + rect.height / 2;
+        const moving = dragged;
+        moving.classList.remove('dragging');
+        section.parentElement.insertBefore(moving, after ? section.nextSibling : section);
+        const previous = dragOrder;
+        dragOrder = null;
+        void commit(previous);
+      });
+    }
+  }
+
   const logs = document.getElementById('work-log-entries');
   const toggle = document.getElementById('toggle-log');
   const logKey = 'agendo-log-expanded-' + currentTodo;

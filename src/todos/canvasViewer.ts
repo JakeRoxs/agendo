@@ -40,6 +40,7 @@ interface CanvasServerModule {
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getSectionOrders?: () => Promise<unknown>;
       getShowAskAgent?: () => boolean;
     },
     options?: { rootMode?: "workspace" | "manual"; settingsOnly?: boolean },
@@ -99,6 +100,7 @@ export class CanvasViewer implements vscode.Disposable {
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getSectionOrders?: () => Promise<unknown>;
     } = {},
     workspaceState: vscode.Memento = new InMemoryMemento(),
   ) {
@@ -215,6 +217,7 @@ export class CanvasViewer implements vscode.Disposable {
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getSectionOrders?: () => Promise<unknown>;
     },
   ): Promise<InstanceServer> {
     if (
@@ -265,6 +268,7 @@ export class CanvasViewer implements vscode.Disposable {
     getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
     getSettingsInfo?: () => Promise<unknown>;
     handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+    getSectionOrders?: () => Promise<unknown>;
   } {
     const registry = this.registry;
     if (!registry) return this.actions;
@@ -325,6 +329,7 @@ export class CanvasViewer implements vscode.Disposable {
       },
       getSettingsInfo: this.actions.getSettingsInfo,
       handleSettingsAction: this.actions.handleSettingsAction,
+      getSectionOrders: this.actions.getSectionOrders,
     };
   }
 

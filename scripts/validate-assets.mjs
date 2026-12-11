@@ -12,8 +12,8 @@ const required = [
   ...[
     '.canvas-meta.json', 'copilot-extension.json', 'extension.mjs', 'server.mjs',
     'agent-requests.mjs', 'approval.mjs', 'board.html', 'board.mjs', 'digest.mjs',
-    'errors.mjs', 'markdown.mjs', 'page.mjs', 'proposals.mjs', 'settings.mjs',
-    'statusLifecycle.js', 'todos.mjs', 'assets/page.css', 'assets/page.js', 'assets/settings.js',
+    'errors.mjs', 'markdown.mjs', 'page.mjs', 'proposals.mjs', 'sectionOrder.mjs',
+    'settings.mjs', 'statusLifecycle.js', 'todos.mjs', 'assets/page.css', 'assets/page.js', 'assets/settings.js',
   ].map(file => `${canvas}/${file}`),
 ];
 

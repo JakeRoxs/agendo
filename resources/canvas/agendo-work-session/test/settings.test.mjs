@@ -334,6 +334,60 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('Open VS Code extension settings'));
   });
 
+  it('scopes settings styling under a settings-page body class and section surfaces', () => {
+    const html = renderSettingsPage({ extensionVersion: '0.3.0' });
+    assert.match(html, /<body class="settings-page">/);
+    assert.ok(html.includes('<meta name="viewport" content="width=device-width, initial-scale=1.0">'));
+    assert.ok(html.includes('class="settings-section"'));
+    assert.ok(html.includes('class="settings-jump-links"'));
+    assert.ok(html.indexOf('id="status-message"') < html.indexOf('id="workspace-settings"'));
+    const only = renderSettingsPage({ extensionVersion: '0.3.0', settingsOnly: true });
+    assert.match(only, /<body class="settings-page">/);
+    assert.ok(only.includes('<meta name="viewport" content="width=device-width, initial-scale=1.0">'));
+    assert.ok(only.includes('class="settings-section"'));
+  });
+
+  it('distinguishes workspace update preferences from global defaults', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: { skillUpdateCheck: true },
+      defaults: { skillUpdateCheck: false },
+    });
+    assert.ok(html.includes('Notify about bundled Skill and Canvas updates in this workspace'));
+    assert.ok(html.includes('Default: notify about bundled Skill and Canvas updates'));
+  });
+
+  it('marks component sections with a settings-component surface hook', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      skill: { known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1' },
+    });
+    assert.match(html, /<section class="settings-component">/);
+    assert.match(html, /<h3>Skill<\/h3>/);
+    assert.ok(html.includes('v1.5.1'));
+  });
+
+  it('keeps settings CSS scoped so board panel hints are not restyled', () => {
+    const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+    // Board page reuses .settings-hint; it must stay unscoped.
+    assert.ok(css.includes('.settings-hint{'));
+    assert.ok(css.includes('.settings-page{color-scheme:dark;}'));
+    assert.ok(css.includes('.settings-page .settings-status.is-error{'));
+    // Settings-only layout classes must not leak to other canvas views.
+    const unscoped = (name) => new RegExp(`(?<!\\.settings-page )\\${name}\\{`).test(css);
+    assert.ok(!unscoped('settings-section'), '.settings-section should be scoped to .settings-page');
+    assert.ok(!unscoped('settings-link'), '.settings-link should be scoped to .settings-page');
+    assert.ok(!unscoped('settings-jump-links'), '.settings-jump-links should be scoped to .settings-page');
+    assert.match(css, /\.settings-page \.settings-section\{/);
+    assert.match(css, /\.settings-page \.settings-component\{/);
+    assert.ok(
+      css.indexOf('.settings-page .settings-component h3{') >
+        css.indexOf('.settings-page .settings-section h3{'),
+      'component heading rule must follow the section heading rule so its compact margin wins',
+    );
+    assert.match(css, /\.settings-page \.settings-actions a\{[^}]*border:1px solid #737373/);
+  });
+
   it('does not disclose tokens and omits hidden/show toolbar buttons', () => {
     const html = renderSettingsPage({
       extensionVersion: '0.3.0',
@@ -632,6 +686,7 @@ describe('settings client JS behavior', () => {
     assert.strictEqual(state.reloads(), 0);
     assert.strictEqual(state.checkbox.disabled, false);
     assert.strictEqual(state.message.textContent, 'Saved.');
+    assert.strictEqual(state.message.className, 'settings-status is-success');
   });
 
   it('reports server failures safely and re-enables the failed control', async () => {
@@ -640,6 +695,7 @@ describe('settings client JS behavior', () => {
     assert.strictEqual(state.reloads(), 0);
     assert.strictEqual(state.select.disabled, false);
     assert.strictEqual(state.message.textContent, 'Could not save setting: Invalid setting <value>');
+    assert.strictEqual(state.message.className, 'settings-status is-error');
     assert.strictEqual(state.select.dataset.saving, undefined);
   });
 

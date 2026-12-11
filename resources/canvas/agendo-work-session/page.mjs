@@ -1,18 +1,20 @@
 import { escapeHtml, inlineMarkdown, renderMarkdown } from './markdown.mjs';
 import { PRESET_LABELS, selectionContext } from './agent-requests.mjs';
+import { normalizeSectionOrder } from './sectionOrder.mjs';
 
 const VISIBLE_LOG_ENTRIES = 3;
 
 // What matters depends on where the todo is in its lifecycle: a todo being triaged is about
 // understanding the problem, active work is about the next step, and a finished todo is a record.
-// `order` is the render order; only the sections in `open` start expanded.
+// Only the sections in `open` start expanded; the render order comes from the per-status
+// defaults in sectionOrder.mjs merged with any saved layout for that status.
 const PROFILES = {
-  pending: { order: ['scanner', 'description', 'triage', 'deps', 'criteria', 'resume', 'work-log'], open: ['scanner', 'description', 'triage', 'deps'] },
-  'in-progress': { order: ['resume', 'criteria', 'deps', 'work-log', 'scanner', 'description', 'triage'], open: ['resume', 'criteria', 'work-log'] },
-  ready: { order: ['criteria', 'resume', 'work-log', 'deps', 'scanner', 'description', 'triage'], open: ['criteria', 'resume', 'work-log'] },
-  backlogged: { order: ['scanner', 'description', 'triage', 'deps', 'criteria', 'resume', 'work-log'], open: ['scanner', 'description', 'triage'] },
-  completed: { order: ['description', 'scanner', 'work-log', 'criteria', 'triage', 'deps', 'resume'], open: ['description', 'work-log'] },
-  cancelled: { order: ['description', 'scanner', 'work-log', 'deps', 'criteria', 'triage', 'resume'], open: ['description', 'work-log'] }
+  pending: { open: ['scanner', 'description', 'triage', 'deps'] },
+  'in-progress': { open: ['resume', 'criteria', 'work-log'] },
+  ready: { open: ['criteria', 'resume', 'work-log'] },
+  backlogged: { open: ['scanner', 'description', 'triage'] },
+  completed: { open: ['description', 'work-log'] },
+  cancelled: { open: ['description', 'work-log'] }
 };
 export const STATUS_OPTIONS = ['pending', 'in-progress', 'ready', 'backlogged', 'completed', 'cancelled'];
 
@@ -67,10 +69,16 @@ function statusHelp(status) {
 }
 
 // Every section is collapsible; the page script remembers the choice per todo.
-function collapsible(id, title, content, { open = true, hint = '', auto = false, level = 2 } = {}) {
+// `reorder` marks the top-level todo sections: each gets a grab handle the page
+// script can drag or move with arrow keys, and the order it produces is saved
+// per status in workspace settings.
+function collapsible(id, title, content, { open = true, hint = '', auto = false, level = 2, reorder = false } = {}) {
   const openAttribute = open ? ' open' : '';
   const hintHtml = hint ? ' <span class="hint">' + escapeHtml(hint) + '</span>' : '';
-  return `<section aria-labelledby="${id}-heading"><details class="collapsible" id="${id}" data-section="${id}"${openAttribute} data-auto-open="${auto}"><summary><h${level} id="${id}-heading">${title}${hintHtml}</h${level}></summary>${content}</details></section>`;
+  const handle = reorder
+    ? `<button type="button" class="section-handle" data-section-handle="${id}" draggable="true" aria-label="Reorder ${escapeHtml(title)} section" title="Drag to reorder, or focus and press arrow up or arrow down.">⠿</button>`
+    : '';
+  return `<section aria-labelledby="${id}-heading">${handle}<details class="collapsible" id="${id}" data-section="${id}"${openAttribute} data-auto-open="${auto}"><summary><h${level} id="${id}-heading">${title}${hintHtml}</h${level}></summary>${content}</details></section>`;
 }
 
 // Only structural headings split the evidence; headings inside examples stay in the example.
@@ -325,40 +333,40 @@ function renderSelectOption(value, selected) {
   return `<option value="${escapeHtml(value)}"${selectedAttribute}>${escapeHtml(value)}</option>`;
 }
 
-function renderTodoSections(todo, relations, profile, done, total, percent) {
+function renderTodoSections(todo, relations, profile, order, done, total, percent) {
   const isOpen = id => profile.open.includes(id);
   const criteriaHtml = total > 0 ? collapsible('criteria', 'Acceptance Criteria', `
       <div class="progress-bar" role="progressbar" aria-label="Acceptance criteria progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div class="progress-fill" style="width:${percent}%"></div></div>
       <p class="progress-text">${done}/${total} complete</p>
       <ul class="criteria-list">
         ${todo.criteria.map((criterion, index) => `<li class="${criterion.met ? 'met' : ''}"><label><input type="checkbox" ${criterion.met ? 'checked' : ''} data-index="${index}"><span>${inlineMarkdown(criterion.text)}</span></label></li>`).join('')}
-      </ul>`, { open: isOpen('criteria'), hint: `${done}/${total}` }) : '';
+      </ul>`, { open: isOpen('criteria'), hint: `${done}/${total}`, reorder: true }) : '';
   const descriptionHtml = todo.description
-    ? collapsible('description', 'Description', `<div class="box">${renderMarkdown(todo.description)}</div>`, { open: isOpen('description') })
+    ? collapsible('description', 'Description', `<div class="box">${renderMarkdown(todo.description)}</div>`, { open: isOpen('description'), reorder: true })
     : '';
   const scannerHtml = todo.scannerEvidence
-    ? collapsible('scanner', 'Scanner Problem & Evidence', `<div class="scanner-evidence">${renderScannerEvidence(todo.scannerEvidence, isOpen('scanner'))}</div>`, { open: isOpen('scanner') })
+    ? collapsible('scanner', 'Scanner Problem & Evidence', `<div class="scanner-evidence">${renderScannerEvidence(todo.scannerEvidence, isOpen('scanner'))}</div>`, { open: isOpen('scanner'), reorder: true })
     : '';
   const terminal = todo.status === 'completed' || todo.status === 'cancelled';
   const depsHtml = relations ? renderRelations(relations, terminal, isOpen('deps')) : '';
   const triageHtml = todo.triage.length
-    ? collapsible('triage', 'Triage', todo.triage.map(item => `<h3>${escapeHtml(item.heading)}</h3><div class="box">${renderMarkdown(item.text)}</div>`).join(''), { open: isOpen('triage'), hint: todo.triage.map(item => item.heading).join(' · ') })
+    ? collapsible('triage', 'Triage', todo.triage.map(item => `<h3>${escapeHtml(item.heading)}</h3><div class="box">${renderMarkdown(item.text)}</div>`).join(''), { open: isOpen('triage'), hint: todo.triage.map(item => item.heading).join(' · '), reorder: true })
     : '';
   const resumeHtml = todo.resumeContext
-    ? collapsible('resume', 'Resume Context', `<div class="box">${renderMarkdown(todo.resumeContext)}</div>`, { open: isOpen('resume') })
+    ? collapsible('resume', 'Resume Context', `<div class="box">${renderMarkdown(todo.resumeContext)}</div>`, { open: isOpen('resume'), reorder: true })
     : '';
   const hasExtra = todo.workLog.length > VISIBLE_LOG_ENTRIES;
   const workLogHtml = todo.workLog.length
     ? collapsible('work-log', 'Work Log', `<div id="work-log-entries">
       ${todo.workLog.map((entry, index) => `<article class="log-entry box${index >= VISIBLE_LOG_ENTRIES ? ' extra' : ''}"><h3>${escapeHtml(entry.date)}</h3>${renderMarkdown(entry.content)}</article>`).join('')}
       ${renderWorkLogToggle(hasExtra, todo.workLog.length)}
-      </div>`, { open: isOpen('work-log'), hint: String(todo.workLog.length) })
+      </div>`, { open: isOpen('work-log'), hint: String(todo.workLog.length), reorder: true })
     : '';
   const byId = { criteria: criteriaHtml, description: descriptionHtml, scanner: scannerHtml, triage: triageHtml, deps: depsHtml, resume: resumeHtml, 'work-log': workLogHtml };
-  return profile.order.map(id => byId[id]).join('');
+  return order.map(id => byId[id]).join('');
 }
 
-export function renderCanvas(todo, relations, nav, actions = {}, groups = [], proposals = [], policy = {}) {
+export function renderCanvas(todo, relations, nav, actions = {}, groups = [], proposals = [], policy = {}, savedOrders = {}) {
   if (!todo) {
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Agendo Work Session</title>
     <link rel="stylesheet" href="/page.css"></head>
@@ -366,10 +374,13 @@ export function renderCanvas(todo, relations, nav, actions = {}, groups = [], pr
   }
 
   const profile = PROFILES[todo.status] ?? PROFILES.pending;
+  // A saved layout only exists for statuses the user actually reordered; anything
+  // stale, partial, or unknown falls back to the per-status default order.
+  const order = normalizeSectionOrder(todo.status, savedOrders?.[todo.status]);
   const done = todo.criteria.filter(c => c.met).length;
   const total = todo.criteria.length;
   const percent = total ? Math.round((done / total) * 100) : 0;
-  const sections = renderTodoSections(todo, relations, profile, done, total, percent);
+  const sections = renderTodoSections(todo, relations, profile, order, done, total, percent);
 
   const statusPill = `<label class="badge-select"><span class="visually-hidden">Change status</span><select data-status-select class="badge status-${escapeHtml(todo.status)}" aria-label="Change status">${STATUS_OPTIONS.map(s => renderSelectOption(s, s === todo.status)).join('')}</select></label>`;
 
@@ -563,7 +574,7 @@ function renderRelations({ blocked, dependencies, dependents }, terminal, profil
   if (waiting > 0) parts.push(`${waiting} waiting`);
   const hint = parts.length > 0 ? parts.join(' · ') : 'nothing open';
 
-  return collapsible('deps', 'Dependencies', `<div class="box">${blockedBy}${blocks}</div>`, { open: needsAttention || profileOpen, hint, auto: true });
+  return collapsible('deps', 'Dependencies', `<div class="box">${blockedBy}${blocks}</div>`, { open: needsAttention || profileOpen, hint, auto: true, reorder: true });
 }
 
 // The current todo is already the dropdown's selection, so chips only show the others.

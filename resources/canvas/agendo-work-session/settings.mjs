@@ -78,7 +78,7 @@ function componentSection(name, title, status) {
     actions.push(`<a href="#" data-action="install-source" data-component="${name}">${label}</a>`);
   }
 
-  return `<section>
+  return `<section class="settings-component">
     <h3>${escapeHtml(title)}</h3>
     <dl>
       <dt>Installed</dt><dd>${escapeHtml(installedText)}</dd>
@@ -106,7 +106,7 @@ export function renderSettingsPage(info) {
     ${checkboxSetting('Sort Code Scanning by last modified date', 'set-code-scanning-sort-by-date', preferences.codeScanningSortByDate)}
     ${checkboxSetting('Show dependency nodes in the tree', 'set-show-dependency-nodes', preferences.showDependencyNodes)}
     ${checkboxSetting('Enable criteria-change settings', 'set-criteria-changes-enabled', preferences.criteriaChangesEnabled)}
-    ${checkboxSetting('Notify about bundled skill and canvas updates', 'set-skill-update-check', preferences.skillUpdateCheck ?? true)}
+    ${checkboxSetting('Notify about bundled Skill and Canvas updates in this workspace', 'set-skill-update-check', preferences.skillUpdateCheck ?? true)}
     ${textSetting('Skill update source', 'set-skill-update-source', preferences.skillUpdateSource ?? info.skill?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}
     ${textSetting('Canvas update source', 'set-canvas-update-source', preferences.canvasUpdateSource ?? info.canvas?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}`;
 
@@ -131,9 +131,9 @@ export function renderSettingsPage(info) {
            <li><a href="#" data-action="open-board" data-scope="code-scanning">Open Code-scanning board</a></li>
            <li><a href="#" data-action="open-tree">Open Todos tree view</a></li>`;
 
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Settings</title>
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Settings</title>
   <link rel="stylesheet" href="/page.css"></head>
-  <body>
+  <body class="settings-page">
     <main>
       ${settingsOnly ? '' : '<div class="canvas-toolbar"><a href="/" class="edit-button" data-back title="Back" aria-label="Back">← Back</a></div>'}
       <h1>Settings and About</h1>
@@ -144,6 +144,7 @@ export function renderSettingsPage(info) {
         <a href="#components">Components</a>
         ${!settingsOnly && Array.isArray(info.boards) && info.boards.length ? '<a href="#board-columns-heading">Board columns</a>' : ''}
       </nav>
+      <p class="settings-status" id="status-message" role="status" aria-live="polite"></p>
 
       ${workspaceSection}
 
@@ -165,7 +166,7 @@ export function renderSettingsPage(info) {
         ${textSetting('Default root folder', 'set-default-root', defaults.root ?? 'docs/todos')}
         ${selectSetting('Default priority', 'set-default-priority', defaults.priority ?? 'p3', [['p1', 'P1 — Critical'], ['p2', 'P2 — Important'], ['p3', 'P3 — Nice-to-have']])}
         ${selectSetting('Default todo view', 'set-default-preview', defaults.viewMode ?? 'default', VIEW_MODES)}
-        ${checkboxSetting('Notify about bundled skill and canvas updates', 'set-default-update-check', defaults.skillUpdateCheck ?? true)}
+        ${checkboxSetting('Default: notify about bundled Skill and Canvas updates', 'set-default-update-check', defaults.skillUpdateCheck ?? true)}
         ${checkboxSetting('Show Ask Agent panel', 'set-show-ask-agent', defaults.showAskAgent ?? true)}
       </section>
 
@@ -184,8 +185,6 @@ export function renderSettingsPage(info) {
         ${componentSection('skill', 'Skill', info.skill)}
         ${componentSection('canvas', 'Canvas', info.canvas)}
       </section>
-
-      <p class="error" id="status-message" role="status" aria-live="polite"></p>
     </main>
     <script src="/settings.js"></script>
   </body></html>`;

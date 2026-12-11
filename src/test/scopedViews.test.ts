@@ -50,20 +50,62 @@ suite("separate todo and code-scanning views", () => {
     onDidChange: () => new vscode.Disposable(() => {}),
   } as unknown as TodoRepository;
 
-  test("manifest keeps two todo views and exposes Settings from the Todos toolbar", async () => {
+  test("manifest keeps two todo views, inline Settings for both, and equal initial sizes", async () => {
     const manifest = JSON.parse(
       await readFile(path.resolve(__dirname, "../../package.json"), "utf8"),
     );
+    const views = manifest.contributes.views["agendo-container"] as Array<{
+      id: string;
+      initialSize?: number;
+    }>;
     assert.deepStrictEqual(
-      manifest.contributes.views["agendo-container"].map((view: { id: string }) => view.id),
+      views.map((view) => view.id),
       ["agendo.todos", "agendo.codeScanning"],
     );
-    assert.ok(
-      manifest.contributes.menus["view/title"].some(
-        (entry: { command: string; when?: string }) =>
-          entry.command === Command.OpenSettings && entry.when === "view == agendo.todos",
-      ),
+    const [todosView, scanningView] = views;
+    assert.ok(todosView.initialSize && todosView.initialSize > 0);
+    assert.strictEqual(
+      scanningView.initialSize,
+      todosView.initialSize,
+      "fresh layouts must start both views at equal weight",
     );
+    const settingsEntries = manifest.contributes.menus["view/title"].filter(
+      (entry: { command: string }) => entry.command === Command.OpenSettings,
+    );
+    assert.strictEqual(settingsEntries.length, 2, "exactly one Settings contribution per view");
+    const todosSettings = settingsEntries.filter(
+      (entry: { when?: string }) => entry.when === "view == agendo.todos",
+    );
+    assert.strictEqual(todosSettings.length, 1, "Todos needs one Settings entry");
+    const todosGroup = String(todosSettings[0].group);
+    assert.ok(
+      todosGroup.startsWith("navigation"),
+      `Todos Settings belongs in the inline navigation group, got ${todosGroup}`,
+    );
+    assert.deepStrictEqual(
+      todosSettings[0].args,
+      ["todos"],
+      "Todos Settings must carry its scope for return navigation",
+    );
+    const scanningSettings = settingsEntries.filter(
+      (entry: { when?: string }) => entry.when === "view == agendo.codeScanning",
+    );
+    assert.strictEqual(scanningSettings.length, 1, "Code Scanning needs one Settings entry");
+    assert.deepStrictEqual(
+      scanningSettings[0].args,
+      ["code-scanning"],
+      "Code Scanning Settings must carry its scope for return navigation",
+    );
+    assert.ok(
+      String(scanningSettings[0].group).startsWith("navigation"),
+      "Code Scanning Settings belongs in the inline navigation group",
+    );
+    for (const entry of settingsEntries) {
+      assert.ok(
+        !String(entry.group).startsWith("2_config"),
+        `Settings should not be duplicated in overflow for ${entry.when}`,
+      );
+    }
     const contributed = new Set(
       manifest.contributes.commands.map((command: { command: string }) => command.command),
     );
