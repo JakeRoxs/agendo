@@ -316,7 +316,7 @@ suite("settings service", () => {
     const { service, executeCommandCalls } = makeService();
     await service.handleSettingsAction({ action: "open-extension-settings" });
     assert.deepStrictEqual(executeCommandCalls, [
-      { command: "workbench.action.openSettings", args: ["@ext:agendo.agendo"] },
+      { command: "workbench.action.openSettings", args: ["@ext:jakemorgeson.agendo"] },
     ]);
   });
 
