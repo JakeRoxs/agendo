@@ -932,6 +932,7 @@
     "bundle": "esbuild out/extension.js --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=out/extension.bundle.js && node -e \"require('node:fs').copyFileSync('out/extension.bundle.js','out/extension.js')\" && npm run mcp:compile",
     "test": "node ./out/test/runTest.js",
     "test:canvas": "node --test resources/canvas/agendo-work-session/test/*.test.mjs",
+    "test:e2e": "node --test test/e2e/*.test.mjs",
     "test:coverage": "npm run compile && c8 --reporter=lcov --report-dir=coverage node ./out/test/runTest.js",
     "package:vsix": "node -e \"const fs=require('fs'); fs.mkdirSync('.artifacts', { recursive: true });\" && npx @vscode/vsce package --out .artifacts/agendo-${npm_package_version}.vsix",
     "mcp": "node resources/mcp/server.mjs",
@@ -949,6 +950,7 @@
     "glob": "^15.0.0",
     "jszip": "^3.10.2",
     "mocha": "^12.0.3",
+    "playwright": "^1.66.0",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   },

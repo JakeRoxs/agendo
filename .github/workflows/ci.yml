@@ -39,8 +39,27 @@ jobs:
       - name: Lint with Biome
         run: npm run lint
 
-      - name: Compile and test with coverage
+      - name: Install E2E browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Compile and test with coverage (includes native UI smoke)
+        env:
+          AGENTO_UI_E2E: "1"
         run: xvfb-run -a npm run test:coverage
+
+      - name: Canvas board browser smoke (e2e)
+        run: npm run test:e2e
+
+      - name: Upload E2E failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-diagnostics
+          path: |
+            reports/e2e/
+            reports/ui-failures/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload test and coverage results for Sonar
         if: always()

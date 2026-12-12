@@ -263,6 +263,45 @@ npm test
 `npm run lint` checks lint rules; `npm run format` applies formatting. The test suite runs in the
 VS Code extension test harness.
 
+### Browser-driven UI smoke tests
+
+Two smoke suites exercise the UI from different layers. The browser smoke drives the production canvas
+stack (server, board HTML, assets) in a real Chromium browser using isolated fixture Markdown. It
+clicks board controls, toggles a criterion by pointer and keyboard, then verifies persisted state after
+reopening. The native UI test launches an actual VS Code instance via the extension test harness and
+clicks a real `.monaco-list-row` in the native workbench TreeView over CDP; it is not the canvas
+browser test.
+
+Install the browser once before the first run:
+
+```bash
+npx playwright install chromium
+```
+
+Then run the canvas browser suite:
+
+```bash
+npm run test:e2e
+```
+
+On failure, screenshots and console logs are written to `reports/e2e/` for inspection and CI artifact
+upload.
+
+The native TreeView UI test is opt-in and runs as a second, UI-only phase after the regular suite:
+
+```bash
+AGENTO_UI_E2E=1 npm test
+```
+
+Prerequisites for the native UI test:
+
+- The Playwright Chromium install above, since the test connects to VS Code over CDP
+- A display: run under `xvfb-run -a` on Linux without a desktop session, matching CI
+- `npm test` compiles the extension and tests before launch
+
+On failure, tree-row dumps and screenshots are written to `reports/ui-failures/`. CI runs this phase
+inside the `xvfb-run` coverage step with `AGENTO_UI_E2E=1` and uploads the diagnostics on failure.
+
 ## Contributing
 
 Contributions are welcome. Follow the existing TypeScript and VS Code extension patterns, run the
