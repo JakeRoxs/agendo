@@ -6,7 +6,7 @@ import { registerCommands, updateFilterContexts } from "./commandRegistration";
 import { Command } from "./commands";
 import { get, Settings, set, setDefault } from "./configuration";
 import { DiagnosticsService } from "./mcp/diagnosticsService";
-import { installMcpServer } from "./mcp/installServer";
+import { installMcpServer, syncMcpResultFormat } from "./mcp/installServer";
 import { IpcBridge } from "./mcp/ipcBridge";
 import { workspaceDiscoveryDirectory } from "./mcp/workspaceDiscovery";
 import { out, outputChannel } from "./output";
@@ -370,6 +370,11 @@ export async function activate(context: vscode.ExtensionContext) {
   let refreshTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
+      if (event.affectsConfiguration(`${Settings.Identifier}.${Settings.McpResultFormat}`)) {
+        void syncMcpResultFormat(context).catch((error) => {
+          out`Could not update the MCP result format: ${error}`;
+        });
+      }
       if (event.affectsConfiguration(Settings.Identifier)) {
         await syncRootConfigProjections();
         repository.startWatching();

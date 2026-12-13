@@ -98,6 +98,9 @@ export function renderSettingsPage(info) {
   const preferences = info.viewOptions ?? {};
   const defaults = info.defaults ?? {};
   const ws = info.workspace || {};
+  const mcpResultFormatControl = defaults.mcpResultFormat === 'toon' || defaults.mcpResultFormat === 'json' ? `
+    ${selectSetting('MCP result format', 'set-mcp-result-format', defaults.mcpResultFormat, [['toon', 'TOON'], ['json', 'JSON']])}
+    <p class="settings-hint">Restart the Agendo MCP server in your client to apply changes. This does not change Ask Agent evidence packets.</p>` : '';
 
   const viewOptionControls = settingsOnly ? '' : `
     ${selectSetting('Open todos using', 'set-view-mode', preferences.viewMode ?? 'default', VIEW_MODES)}
@@ -106,6 +109,8 @@ export function renderSettingsPage(info) {
     ${checkboxSetting('Sort Code Scanning by last modified date', 'set-code-scanning-sort-by-date', preferences.codeScanningSortByDate)}
     ${checkboxSetting('Show dependency nodes in the tree', 'set-show-dependency-nodes', preferences.showDependencyNodes)}
     ${checkboxSetting('Enable criteria-change settings', 'set-criteria-changes-enabled', preferences.criteriaChangesEnabled)}
+    ${checkboxSetting('Enable session capture, recap, and archiving', 'set-sessions-enabled', preferences.sessionsEnabled ?? true)}
+    ${checkboxSetting('Enable MCP VS Code diagnostics tool', 'set-mcp-problems-enabled', preferences.mcpProblemsEnabled ?? true)}
     ${checkboxSetting('Notify about bundled Skill and Canvas updates in this workspace', 'set-skill-update-check', preferences.skillUpdateCheck ?? true)}
     ${textSetting('Skill update source', 'set-skill-update-source', preferences.skillUpdateSource ?? info.skill?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}
     ${textSetting('Canvas update source', 'set-canvas-update-source', preferences.canvasUpdateSource ?? info.canvas?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates')}`;
@@ -152,7 +157,7 @@ export function renderSettingsPage(info) {
         <h2>Extension Settings</h2>
         <p class="settings-hint">${settingsOnly
           ? 'Personal display and workflow preferences, separate from the agent-visible project configuration.'
-          : 'Personal display and workflow preferences, separate from the agent-visible project configuration. Values below apply to this workspace.'}</p>
+          : 'Personal display and workflow preferences, separate from the agent-visible project configuration. Workspace-scoped values below apply to this workspace.'}</p>
         <dl>
           <dt>Agendo version</dt><dd>${escapeHtml(extVersion)}</dd>
         </dl>
@@ -168,6 +173,7 @@ export function renderSettingsPage(info) {
         ${selectSetting('Default todo view', 'set-default-preview', defaults.viewMode ?? 'default', VIEW_MODES)}
         ${checkboxSetting('Default: notify about bundled Skill and Canvas updates', 'set-default-update-check', defaults.skillUpdateCheck ?? true)}
         ${checkboxSetting('Show Ask Agent panel', 'set-show-ask-agent', defaults.showAskAgent ?? true)}
+        ${mcpResultFormatControl}
       </section>
 
       ${settingsOnly ? '' : boardSettings(info.boards)}

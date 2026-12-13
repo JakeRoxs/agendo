@@ -3,7 +3,7 @@
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
 ![Extension Version](https://img.shields.io/badge/extension-0.3.7-blue.svg)
 ![Skill Version](https://img.shields.io/badge/skill-1.9.5-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.23-purple.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.24-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
 Agendo is a VS Code extension for managing Markdown-backed engineering work. Todos stay as ordinary
@@ -183,6 +183,15 @@ off **Show Ask Agent panel** in **Settings and About → User Defaults**
 Agendo includes a local stdio MCP server for compatible clients. Run **Agendo: Show MCP Configuration**
 to open its server configuration. Tools retrieve todo context, groups, and dependencies, and can
 update supported status, priority, group, and acceptance-criterion fields.
+
+Successful MCP tool results use [TOON](https://toonformat.dev/) for their text by default.
+Choose TOON or JSON under **Settings and About → User Defaults → MCP result format** in the
+VS Code canvas, or search VS Code Settings for `agendo.mcp.resultFormat`. Both edit the same setting.
+Restart the Agendo MCP server in your client to apply changes. Existing Agendo-generated configurations
+don't need to change.
+For standalone use or to override the setting, pass `--result-format json` or `--result-format toon`
+after the server path. The MCP transport and machine-readable `structuredContent` stay JSON.
+Clients that send only `structuredContent` to the model won't see a token reduction from this setting.
 
 ## Code Scanning
 

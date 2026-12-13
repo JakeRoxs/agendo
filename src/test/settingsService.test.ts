@@ -430,6 +430,25 @@ suite("settings service", () => {
     ]);
   });
 
+  test("MCP result format reads and writes the shared global setting", async () => {
+    const { service, setCalls, setDefaultCalls } = makeService({
+      globalValues: { [Settings.McpResultFormat]: "json" },
+    });
+    assert.strictEqual((await service.getSettingsInfo()).defaults.mcpResultFormat, "json");
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-mcp-result-format", value: "yaml" }),
+      /must be TOON or JSON/,
+    );
+    assert.strictEqual(setDefaultCalls.length, 0);
+    await service.handleSettingsAction({ action: "set-mcp-result-format", value: "toon" });
+    await service.handleSettingsAction({ action: "set-mcp-result-format", value: "json" });
+    assert.deepStrictEqual(setDefaultCalls, [
+      { key: Settings.McpResultFormat, value: "toon" },
+      { key: Settings.McpResultFormat, value: "json" },
+    ]);
+    assert.strictEqual(setCalls.length, 0);
+  });
+
   test("set-view-mode validates enum and writes workspace setting", async () => {
     const { service, setCalls } = makeService();
     await assert.rejects(service.handleSettingsAction({ action: "set-view-mode", value: "bogus" }));
@@ -437,6 +456,19 @@ suite("settings service", () => {
 
     await service.handleSettingsAction({ action: "set-view-mode", value: "canvas" });
     assert.deepStrictEqual(setCalls, [{ key: "viewMode", value: "canvas" }]);
+  });
+
+  test("canvas exposes and updates session and MCP diagnostic workspace settings", async () => {
+    const { service, setCalls } = makeService();
+    await service.handleSettingsAction({ action: "set-sessions-enabled", value: false });
+    await service.handleSettingsAction({ action: "set-mcp-problems-enabled", value: false });
+    assert.deepStrictEqual(setCalls, [
+      { key: Settings.SessionsEnabled, value: false },
+      { key: Settings.McpProblemsEnabled, value: false },
+    ]);
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-mcp-problems-enabled", value: "no" }),
+    );
   });
 
   test("set-group-by validates enum and retains scope fallback for old links", async () => {
@@ -699,6 +731,7 @@ suite("settings service", () => {
       viewMode: "editor",
       skillUpdateCheck: true,
       showAskAgent: true,
+      mcpResultFormat: "toon",
     });
   });
 
@@ -711,6 +744,7 @@ suite("settings service", () => {
       viewMode: "default",
       skillUpdateCheck: true,
       showAskAgent: true,
+      mcpResultFormat: "toon",
     });
   });
 
@@ -810,6 +844,7 @@ suite("settings service", () => {
       viewMode: "canvas",
       skillUpdateCheck: true,
       showAskAgent: true,
+      mcpResultFormat: "toon",
     });
   });
 

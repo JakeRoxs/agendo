@@ -12,6 +12,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import extensionManifest from '../../package.json' with { type: 'json' };
 import { archiveSessions, captureSession, getSession, listSessions } from './sessions.mjs';
+import { createResultFormatter, resolveResultFormat } from './result-format.mjs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -50,6 +51,7 @@ const registrationRoot = join(serverDir, 'workspaces');
 
 const endpoint = option('--endpoint');
 const discoveryDirectory = option('--workspace-discovery');
+const formatResult = createResultFormatter(await resolveResultFormat(serverDir, option('--result-format')));
 
 const registryRoot = discoveryDirectory ?? registrationRoot;
 
@@ -173,11 +175,7 @@ function registerRootTool(server, name, options, handler) {
     { description: options.description, inputSchema: options.inputSchema },
     async (args) => {
       const { workspaceRoot, rootMode } = await resolveRootForCall(args);
-      const result = await handler(args, workspaceRoot, rootMode);
-      return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-        structuredContent: Array.isArray(result) ? { result } : result,
-      };
+      return formatResult(await handler(args, workspaceRoot, rootMode));
     }
   );
 }
@@ -471,10 +469,7 @@ server.registerTool(
       registeredWorkspace: registeredWorkspaces[0] ?? null,
       registeredWorkspaces,
     };
-    return {
-      content: [{ type: 'text', text: JSON.stringify(attributedResult, null, 2) }],
-      structuredContent: attributedResult,
-    };
+    return formatResult(attributedResult);
   }
 );
 
@@ -487,10 +482,7 @@ server.registerTool(
   },
   async () => {
     const bridges = await listLiveBridges(registryRoot, { hostPid: resolveCallHostPid() });
-    return {
-      content: [{ type: 'text', text: JSON.stringify(bridges, null, 2) }],
-      structuredContent: { bridges },
-    };
+    return formatResult(bridges, 'bridges');
   }
 );
 

@@ -311,9 +311,13 @@ suite("Shared workspace host boundary", () => {
 
       await actions.handleSettingsAction?.({ action: "set-default-root", value: "docs/todos" });
       await actions.handleSettingsAction?.({ action: "set-show-ask-agent", value: false });
+      await actions.handleSettingsAction?.({ action: "set-mcp-result-format", value: "json" });
+      await actions.handleSettingsAction?.({ action: "set-sessions-enabled", value: false });
       assert.deepStrictEqual(handled, [
         { action: "set-default-root", value: "docs/todos" },
         { action: "set-show-ask-agent", value: false },
+        { action: "set-mcp-result-format", value: "json" },
+        { action: "set-sessions-enabled", value: false },
       ]);
 
       await assert.rejects(
@@ -323,7 +327,7 @@ suite("Shared workspace host boundary", () => {
         /not available without a todo root/,
         "Workspace-scoped actions must be filtered out",
       );
-      assert.strictEqual(handled.length, 2, "Filtered actions never reach the host handler");
+      assert.strictEqual(handled.length, 4, "Filtered actions never reach the host handler");
 
       // Re-opening reuses the settings-only server instead of rebuilding it.
       await viewer.openSettings(undefined);

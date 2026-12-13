@@ -273,6 +273,8 @@ describe('renderSettingsPage', () => {
     assert.ok(!html.includes('set-group-by'));
     assert.ok(!html.includes('set-skill-update-check'));
     assert.ok(!html.includes('set-skill-update-source'));
+    assert.ok(!html.includes('set-sessions-enabled'));
+    assert.ok(!html.includes('set-mcp-problems-enabled'));
     assert.ok(!html.includes('Open Todos board'));
     // Global controls and component status remain reachable.
     assert.ok(html.includes('User Defaults'));
@@ -323,6 +325,33 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('User Defaults'));
     assert.match(html, /data-setting="set-show-ask-agent">/);
     assert.ok(html.includes('Show Ask Agent panel'));
+  });
+
+  it('shows the shared MCP format and restart guidance when the host exposes it', () => {
+    for (const settingsOnly of [false, true]) {
+      for (const format of ['toon', 'json']) {
+        const html = renderSettingsPage({ settingsOnly, defaults: { mcpResultFormat: format } });
+        const control = html.match(/<select data-setting="set-mcp-result-format">.*?<\/select>/)?.[0];
+        assert.ok(control);
+        assert.ok(control.includes(`<option value="${format}" selected>`));
+        assert.ok(html.includes('Restart the Agendo MCP server'));
+      }
+    }
+    assert.ok(!renderSettingsPage({}).includes('set-mcp-result-format'));
+  });
+
+  it('shows every extension-level setting with its configured values', () => {
+    const html = renderSettingsPage({
+      settingsOnly: false,
+      viewOptions: {
+        sessionsEnabled: false,
+        mcpProblemsEnabled: false,
+      },
+    });
+    assert.match(html, /data-setting="set-sessions-enabled">/);
+    assert.match(html, /data-setting="set-mcp-problems-enabled">/);
+    assert.ok(!html.match(/data-setting="set-sessions-enabled" checked/));
+    assert.ok(!html.match(/data-setting="set-mcp-problems-enabled" checked/));
   });
 
   it('renders existing navigation links', () => {

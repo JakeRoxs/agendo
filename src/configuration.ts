@@ -29,6 +29,7 @@ export enum Settings {
   CriteriaChangesEnabled = "criteriaChanges.enabled",
   SessionsEnabled = "sessions.enabled",
   McpProblemsEnabled = "mcp.problems.enabled",
+  McpResultFormat = "mcp.resultFormat",
 }
 
 /**

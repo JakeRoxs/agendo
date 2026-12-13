@@ -902,6 +902,13 @@
           "type": "boolean",
           "default": true,
           "description": "Enable the Agendo MCP get_problems diagnostic tool."
+        },
+        "agendo.mcp.resultFormat": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["toon", "json"],
+          "default": "toon",
+          "description": "Text format for Agendo MCP tool results. Restart the Agendo MCP server after changing this setting. Structured results are unchanged."
         }
       }
     }
@@ -956,6 +963,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@toon-format/toon": "^4.4.0",
     "turndown": "^7.2.5"
   }
 }
