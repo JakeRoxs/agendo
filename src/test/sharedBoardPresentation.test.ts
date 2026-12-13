@@ -575,11 +575,14 @@ suite("shared board presentation", () => {
       const snapshot = board.getSnapshot();
       assert.strictEqual(snapshot.scope, "code-scanning");
       assert.ok(snapshot.sections);
-      assert.strictEqual(snapshot.sections.length, 2);
-      assert.strictEqual(snapshot.sections[0].source, "codeql");
-      assert.strictEqual(snapshot.sections[0].label, "CodeQL");
-      assert.strictEqual(snapshot.sections[1].source, "sonarqube");
-      assert.strictEqual(snapshot.sections[1].label, "SonarQube");
+      assert.deepStrictEqual(
+        snapshot.sections.map(({ source, label }) => [source, label]),
+        [
+          ["codeql", "CodeQL"],
+          ["sonarqube", "SonarQube"],
+          ["fossa", "FOSSA"],
+        ],
+      );
     } finally {
       board.dispose();
     }
@@ -927,9 +930,10 @@ suite("shared board presentation", () => {
         "Board must retain access to Settings to restore hidden columns",
       );
       receive({ type: "snapshot", snapshot: scanning.getSnapshot() });
-      assert.strictEqual(elements.board.children.length, 2);
+      assert.strictEqual(elements.board.children.length, 3);
       assert.ok(walk(elements.board).some((element) => element.textContent === "CodeQL"));
       assert.ok(walk(elements.board).some((element) => element.textContent === "SonarQube"));
+      assert.ok(walk(elements.board).some((element) => element.textContent === "FOSSA"));
     } finally {
       provider.dispose();
       scanning.dispose();

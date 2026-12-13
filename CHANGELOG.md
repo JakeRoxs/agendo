@@ -3,7 +3,7 @@
 All notable changes to the Agendo extension are documented here.
 
 ## [0.3.7] - Unreleased
-Includes work-session canvas **0.1.24**
+Includes Agendo skill **1.10.0** and work-session canvas **0.1.24**
 
 ### Added
 
@@ -11,6 +11,7 @@ Includes work-session canvas **0.1.24**
 - Reorder work-session canvas sections with per-status layouts saved in Agendo settings
 - Add a dedicated Settings button to the Code Scanning tree toolbar
 - Make TOON the default MCP text format, with a shared TOON/JSON setting in VS Code and canvas settings
+- Import FOSSA licensing, vulnerability, and quality findings as revision-pinned code-scanning todos, keeping ignored findings visible for review
 
 ### Changed
 

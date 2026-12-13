@@ -14,7 +14,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 const TODO_DIRS = ['docs/todos', 'todos'];
 const CRITERION_RE = /^(\s*-\s*\[)([ xX])(\])(.+)$/;
-const TODO_ID_RE = /^(?:cql-|sq-)?\d{3,}$/;
+const TODO_ID_RE = /^(?:cql-|sq-|fossa-)?\d{3,}$/;
 export function assertTodoId(todoId) {
   if (typeof todoId !== 'string' || !TODO_ID_RE.test(todoId)) {
     throw new CanvasError('invalid_todo_id', 'todoId must be an Agendo ID, for example "033" or "cql-001"');
@@ -182,7 +182,7 @@ export function todoLocations(workspaceRoot, rootMode = "workspace") {
     // `.agendo-config.json` projection and look for todos directly inside it.
     const config = readJson(join(workspaceRoot, '.agendo-config.json')) ?? {};
     const folders = folderNames(config);
-    const sourceBases = [workspaceRoot, join(workspaceRoot, 'code-scanning', 'codeql'), join(workspaceRoot, 'code-scanning', 'sonarqube')];
+    const sourceBases = [workspaceRoot, join(workspaceRoot, 'code-scanning', 'codeql'), join(workspaceRoot, 'code-scanning', 'sonarqube'), join(workspaceRoot, 'code-scanning', 'fossa')];
     return sourceBases.map(sourceBase => ({
       base: sourceBase,
       folders,
@@ -192,7 +192,7 @@ export function todoLocations(workspaceRoot, rootMode = "workspace") {
   return todoRootLocations(workspaceRoot, rootMode).flatMap(base => {
     const config = readJson(join(base, '.agendo-config.json')) ?? {};
     const folders = folderNames(config);
-    return [base, join(base, 'code-scanning', 'codeql'), join(base, 'code-scanning', 'sonarqube')]
+    return [base, join(base, 'code-scanning', 'codeql'), join(base, 'code-scanning', 'sonarqube'), join(base, 'code-scanning', 'fossa')]
       .map(sourceBase => ({ base: sourceBase, folders, dirs: ['', ...Object.values(folders)].map(sub => join(sourceBase, sub)) }));
   });
 }
@@ -848,7 +848,7 @@ export function setTodoPriority(todoId, newPriority, workspaceRoot, rootMode = "
   }
 
   const text = lines.join(eol);
-  const slug = name.replace(/^(?:(?:cql|sq)-)?\d{3,}-[a-z-]+?-p[123]-/, '');
+  const slug = name.replace(/^(?:(?:cql|sq|fossa)-)?\d{3,}-[a-z-]+?-p[123]-/, '');
   const target = join(dirname(filePath), `${todoId}-${status}-${newPriority}-${slug}`);
 
   const temp = join(dirname(filePath), `.${name}.${process.pid}.${Date.now()}.tmp`);

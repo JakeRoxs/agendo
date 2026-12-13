@@ -9,6 +9,8 @@ export interface ScanningProvenance {
   grouping: ScanningGrouping;
   target: string;
   branch?: string;
+  /** Exact scanner revision used for this import (FOSSA currently reports one). */
+  revision?: string;
 }
 
 export interface FindingChanges {
@@ -92,12 +94,16 @@ export function readScanningProvenance(content: string): ScanningProvenance | un
   const grouping = field("scan_grouping");
   const target = field("scan_target");
   const branch = field("scan_branch");
+  const revision = field("scan_revision");
   if (
     !scope ||
     target === undefined ||
-    !["codeql", "sonarqube"].includes(source || "") ||
-    !["file", "rule", "finding"].includes(grouping || "") ||
-    (branch !== undefined && !branch)
+    !["codeql", "sonarqube", "fossa"].includes(source || "") ||
+    !["file", "rule", "finding", "package"].includes(grouping || "") ||
+    (grouping === "package" && source !== "fossa") ||
+    (branch !== undefined && !branch) ||
+    (revision !== undefined && !revision) ||
+    (source === "fossa" && !revision)
   )
     return;
   const provenance = {
@@ -106,6 +112,7 @@ export function readScanningProvenance(content: string): ScanningProvenance | un
     grouping: grouping as ScanningGrouping,
     target,
     ...(branch === undefined ? {} : { branch }),
+    ...(revision === undefined ? {} : { revision }),
   };
   if (field("scan_identity") !== scanningIdentity(provenance)) {
     throw new Error(
@@ -127,7 +134,7 @@ export function writeScanningProvenance(
     .split(/\r?\n/)
     .filter(
       (line) =>
-        !/^scan_(?:source|scope|grouping|target|branch|analysis_branch|analyzed_at|refreshed_at|review_required):/.test(line),
+        !/^scan_(?:source|scope|grouping|target|branch|revision|analysis_branch|analyzed_at|refreshed_at|review_required):/.test(line),
     );
   lines.push(
     `scan_source: ${snapshot.source}`,
@@ -135,6 +142,7 @@ export function writeScanningProvenance(
     `scan_grouping: ${snapshot.grouping}`,
     `scan_target: ${JSON.stringify(snapshot.target)}`,
     ...(snapshot.branch === undefined ? [] : [`scan_branch: ${JSON.stringify(snapshot.branch)}`]),
+    ...(snapshot.revision === undefined ? [] : [`scan_revision: ${JSON.stringify(snapshot.revision)}`]),
     `scan_refreshed_at: ${JSON.stringify(snapshot.retrievedAt)}`,
     ...(snapshot.analysisBranch ? [`scan_analysis_branch: ${JSON.stringify(snapshot.analysisBranch)}`] : []),
     ...(snapshot.analyzedAt ? [`scan_analyzed_at: ${JSON.stringify(snapshot.analyzedAt)}`] : []),
@@ -156,6 +164,8 @@ export function readScanningSnapshot(
     (snapshot.analyzedAt !== undefined &&
       (typeof snapshot.analyzedAt !== "string" || !Number.isFinite(Date.parse(snapshot.analyzedAt)))) ||
     (snapshot.analysisBranch !== undefined && typeof snapshot.analysisBranch !== "string") ||
+    (snapshot.revision !== undefined && typeof snapshot.revision !== "string") ||
+    (snapshot.source === "fossa" && !snapshot.revision) ||
     snapshot.source !== provenance.source ||
     snapshot.scope !== provenance.scope ||
     snapshot.grouping !== provenance.grouping ||

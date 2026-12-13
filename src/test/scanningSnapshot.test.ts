@@ -131,6 +131,50 @@ scan_identity: ${scanningIdentity(provenance)}
     assert.deepStrictEqual(readScanningProvenance(content), provenance);
   });
 
+  test("FOSSA provenance retains the exact analyzed revision", () => {
+    const provenance = {
+      ...PROVENANCE,
+      source: "fossa" as const,
+      scope: "https://app.fossa.com#git+github.com/owner/repo",
+      grouping: "package" as const,
+      target: "npm:lodash@4.17.21",
+      branch: "main",
+      revision: "abc123",
+    };
+    const content = `---
+scan_source: fossa
+scan_scope: ${JSON.stringify(provenance.scope)}
+scan_grouping: package
+scan_target: ${JSON.stringify(provenance.target)}
+scan_branch: "main"
+scan_revision: "abc123"
+scan_identity: ${scanningIdentity(provenance)}
+---
+`;
+    assert.deepStrictEqual(readScanningProvenance(content), provenance);
+
+    const snapshot = makeSnapshot([BASE_FINDING], NOW, provenance);
+    const written = writeScanningProvenance("---\nstatus: pending\n---\n# Body\n", snapshot, false);
+    assert.ok(written.includes('scan_revision: "abc123"'));
+  });
+
+  test("readScanningProvenance rejects FOSSA frontmatter without a revision", () => {
+    const content = `---
+scan_source: fossa
+scan_scope: "https://app.fossa.com#git+github.com/owner/repo"
+scan_grouping: package
+scan_target: "npm:lodash@4.17.21"
+scan_identity: ${scanningIdentity({
+      source: "fossa",
+      scope: "https://app.fossa.com#git+github.com/owner/repo",
+      grouping: "package",
+      target: "npm:lodash@4.17.21",
+    })}
+---
+`;
+    assert.strictEqual(readScanningProvenance(content), undefined);
+  });
+
   test("readScanningProvenance rejects mismatched identity", () => {
     const identity = scanningIdentity({ ...PROVENANCE, scope: "wrong/repo" });
     const content = `---
@@ -216,6 +260,23 @@ ${serialized}
     assert.strictEqual(result.version, 1);
     assert.strictEqual(result.findings.length, 1);
     assert.strictEqual(result.findings[0].id, "cql-1");
+  });
+
+  test("readScanningSnapshot rejects a FOSSA snapshot without a revision", () => {
+    const provenance: ScanningProvenance = {
+      source: "fossa",
+      scope: "https://app.fossa.com#git+github.com/owner/repo",
+      grouping: "package",
+      target: "npm:lodash@4.17.21",
+      branch: "main",
+      revision: "revision-2",
+    };
+    const snapshot = makeSnapshot([BASE_FINDING], NOW, provenance);
+    const missingRevision = { ...snapshot, revision: undefined };
+    assert.throws(
+      () => readScanningSnapshot(serializeScanningSnapshot(missingRevision), provenance),
+      /mismatched/,
+    );
   });
 
   test("readScanningSnapshot returns undefined when no marker present", () => {

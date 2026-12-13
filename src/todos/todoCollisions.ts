@@ -1,8 +1,8 @@
-import { getTodoSource, type Todo } from "./todoModel";
+import { getTodoSource, type ScanningSource, type Todo } from "./todoModel";
 
 export interface TodoCollision {
   id: string;
-  source: "todo" | "codeql" | "sonarqube";
+  source: "todo" | ScanningSource;
   todos: Todo[];
 }
 

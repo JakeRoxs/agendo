@@ -12,7 +12,7 @@ Determine whether Agendo should support importing FOSSA license, security, and d
 
 ## Problem Statement
 
-Agendo imports findings from CodeQL and SonarQube, but has no FOSSA source. FOSSA has reported unresolved licensing, vulnerability, and quality issues for this repository, and the user has a FOSSA API key. It is unclear which FOSSA findings are useful as actionable todos, what API access the key permits, and how the findings fit Agendo's scanner import and refresh model.
+Agendo imports findings from CodeQL and SonarQube, but has no FOSSA source. FOSSA has reported unresolved licensing, vulnerability, and quality issues for this repository, and the user has a FOSSA API key. The initial native integration requires manually entering a FOSSA project locator; this has already failed with a 404 despite following the help text. Project selection must be improved to discover the matching project automatically, with clear handling for ambiguous or missing matches, rather than making users guess or copy a locator.
 
 ## Findings
 
@@ -26,28 +26,36 @@ Agendo imports findings from CodeQL and SonarQube, but has no FOSSA source. FOSS
   - Licensing policy flags include `license` and explanatory `details`.
   - Vulnerabilities include `vulnId`, `cve`, `title`, `severity`, `cvss`, affected ranges, remediation, and references.
   - Quality findings include `qualityRule` and `latestVersion`.
-- The response uses `page` and `count` query parameters. Pagination metadata and behavior beyond the first page still need verification.
+- The response uses `page` and `count` query parameters. The adapter paginates until a page has fewer results than requested and has unit coverage for multiple pages; behavior on a live multi-page project response has not been separately smoke-tested.
 - The queried revision is the PR's base commit (`bdda9af5...`), so these findings describe the scanned baseline, not changes introduced by the README-only PR.
 - Licensing returned two policy flags for `jszip@3.10.2` (`GPL-3.0-or-later` and `GPL-3.0-only`). The current worktree's lockfile declares `MIT OR GPL-3.0-or-later`; investigate the license conclusion rather than assuming two separate dependencies or an automatic GPL obligation.
 - The vulnerability results were `diff@8.0.4` (CVE-2026-147505, high, CVSS 8.7; FOSSA reported no safe version), `hono@4.13.21` (CVE-2026-150300 medium and CVE-2026-150301 high; FOSSA lists 4.13.23 as a fix), and `qs@6.16.1` (CVE-2026-110910 medium; FOSSA lists 6.16.2 as a fix).
-- In the current worktree, `npm ls` traces `diff` through Mocha and `jszip` through `@vscode/test-electron` (both development dependencies); `hono` and `qs` are in the `@modelcontextprotocol/sdk` dependency tree. The current lockfile versions match the FOSSA findings; assess actual runtime exposure before prioritizing.
+- At the initial triage point, `npm ls` traced `diff` through Mocha and `jszip` through `@vscode/test-electron` (both development dependencies); `hono` and `qs` were in the `@modelcontextprotocol/sdk` dependency tree. The initial lockfile versions matched the FOSSA findings; assess actual runtime exposure before prioritizing.
 - The five quality findings are major-version-outdated reports for `find-up@5.0.0`, `p-limit@3.1.0`, `supports-color@7.2.0`, `supports-color@8.1.1`, and `which@2.0.2`; FOSSA reported latest versions 8.0.0, 7.3.3, 11.0.0, 11.0.0, and 7.0.0 respectively.
+- FOSSA metadata uses `default_branch`/`tracking_branches` and can resolve metadata for a selected branch. The project API path must percent-encode the locator once; issues use the raw locator as a query parameter and an explicit analyzed revision.
+- The importer maps findings to `fossa-` scanner todos and supports package, issue-type, or individual-issue grouping. It retrieves all three issue categories with `status=all`, keeps ignored findings visible without marking them fixed, scopes finding IDs by category, and stores the API token in VS Code SecretStorage.
+- The user tried the manual project locator shown by the help text and received: `FOSSA request failed (HTTP 404): No project found for git+github.com/jakeroxs/agendo. Check the server URL, project locator, revision, and API token.` The user explicitly requires automatic FOSSA project discovery because this manual flow is poor UX. Do not assume case mismatch is the cause; identify the supported project-discovery API and match behavior first.
+- As of this work, the FOSSA-reported fixes for `hono` and `qs` were applied through npm overrides and the lockfile resolves `hono@4.13.26` and `qs@6.17.2`.
+- Removed the root `diff@^8.0.4` override because it contradicted Mocha 12.0.3's `diff@^9.0.0` dependency; the lock now resolves `diff@9.0.0`. This resolves the package-manager mismatch, but the FOSSA CVE status for `diff@9.0.0` needs confirmation from a later import.
 
 ## Acceptance Criteria
 
 - [x] Verify that the user's token can read all three issue categories for the project/revision without recording or exposing its value (HTTP 200 for each category).
-- [ ] Confirm the minimum documented token type and permissions for issue reads; the working token's class has not been identified.
-- [ ] Evaluate the issues API's project/revision scoping, response schema, pagination, and error behavior; category response fields and first-page behavior are documented, while later-page behavior remains unverified.
-- [ ] Determine whether FOSSA findings map cleanly to Agendo's existing code-scanning todo model, source-specific IDs, evidence, refresh, and resolution semantics.
-- [ ] Identify how users would select a FOSSA project and import scope, and how credentials would be stored and requested securely (never in settings or todo files).
-- [ ] Decide whether integration should remain a read-only REST import or also support running scans through the FOSSA CLI; document the rationale and any account-tier limitations.
-- [ ] Record an implementation recommendation, scope, risks, and test plan, or recommend against adding FOSSA support with evidence.
+- [x] Confirm the documented minimum token type and permissions for issue reads (a Full API token with read access; Push-Only is for uploads). The working token's class remains unidentified, but it successfully read all categories.
+- [x] Evaluate the issues API's project/revision scoping, response schema, pagination implementation, and error handling; live pagination beyond the first page remains unverified.
+- [x] Map FOSSA findings into the scanner todo model, including source-specific IDs, evidence, refresh, and ignored-status behavior.
+- [x] Automatically discover the matching FOSSA project from the workspace GitHub remote instead of requiring users to enter a project locator. Exact locator discovery is attempted first; title fallback and explicit project selection handle cases where exact discovery is unavailable or ambiguous.
+- [x] Investigate the observed FOSSA 404 and add actionable recovery. The documented `GET /api/v2/projects` discovery API uses exact-match `locators[]`; Agendo preserves the project ID returned by FOSSA, confirms it through project metadata, and retains manual entry when discovery cannot resolve the project.
+- [x] Implement FOSSA branch/revision pinning and secure credential handling using SecretStorage.
+- [x] Keep integration read-only via REST; running or uploading scans through the FOSSA CLI is out of scope for import.
+- [x] Record an implementation recommendation: read-only REST import, FOSSA-specific package grouping and IDs, SecretStorage credentials, and explicit revision pinning. Risks are listed above; the adapter has targeted unit coverage.
 
 ## Resources
 
 - [FOSSA API authentication](https://docs.fossa.com/docs/api/authentication)
 - [FOSSA issues API](https://docs.fossa.com/docs/api/reference/issues/getIssues)
 - [FOSSA issues API reference](https://docs.fossa.com/docs/api/reference/issues)
+- [FOSSA projects discovery API](https://docs.fossa.com/docs/api/reference/projects/getProjects)
 - [FOSSA CLI analyze command](https://docs.fossa.com/docs/cli/references/subcommands/analyze)
 - [FOSSA scan badge PR #47](https://github.com/JakeRoxs/agendo/pull/47)
 
@@ -96,9 +104,9 @@ An abridged vulnerability response illustrates the observed nested shape; other 
 
 ## Resume Context
 
-**Current state:** The REST issues API has been exercised successfully for all three categories on the Agendo project. Representative response fields and baseline findings are recorded above; pagination, token type, project selection, and how to model these findings in Agendo remain open.
+**Current state:** Native FOSSA import, refresh, source-ID compatibility, repository-based project discovery, ambiguity selection, manual fallback, and the dependency updates are implemented. Automated command-flow tests exercise first-time discovery through import, multiple-match selection, no-match fallback, and saved-config reuse. The import adapter remains read-only; no scan upload was performed.
 
-**Next step:** Inspect Agendo's scanner-source abstractions and verify FOSSA pagination and stable issue identity, then decide whether the integration fits the existing import model.
+**Next step:** When authorized, run a read-only live import smoke test using the VS Code command flow and confirm FOSSA returns the expected canonical project ID/revision. Do not run `fossa analyze` or upload a scan as part of this task.
 
 ## Work Log
 
@@ -131,3 +139,72 @@ An abridged vulnerability response illustrates the observed nested shape; other 
 
 - The issue API returns structured package and finding evidence suitable for evaluating scanner-todo identity and provenance; pagination and stable IDs still need review.
 - The scanned baseline includes high-severity findings, but dependency reachability/use and license selection require separate assessment before drawing impact conclusions.
+
+### 2026-12-13 - Implement Native FOSSA Import
+
+**By:** Kilo
+
+**Actions:**
+
+- Added a read-only FOSSA REST adapter for project metadata and licensing, vulnerability, and quality issues, with explicit analyzed-revision scoping and pagination.
+- Added FOSSA to scanner source IDs, tree/board views, refresh, canvas/MCP ID parsing, and skill source discovery.
+- Kept tokens in VS Code SecretStorage and saved only the project locator and import choices in workspace state.
+- Added regression tests for category-scoped identity, ignored status, payload mapping, pagination, malformed/error responses, and single-encoded project locators.
+- Updated npm overrides/lockfile to resolve FOSSA-flagged `hono` and `qs` versions to `4.13.26` and `6.17.2`.
+- Removed an incompatible `diff@8` override; Mocha 12.0.3 now resolves its declared `diff@^9.0.0` dependency as `diff@9.0.0`.
+
+**Validation:**
+
+- `npm run compile` passed.
+- FOSSA adapter tests passed (22 tests).
+- Canvas/MCP tests passed (463 tests).
+- `xvfb-run -a npm test` passed 677 tests with one intentionally pending UI test (exit code 0).
+- `npm run lint` and `git diff --check` passed after the final integration changes.
+
+**Remaining:**
+
+- Run a masked-token live import smoke test in the VS Code command flow when authorized.
+- Review FOSSA license flags and outdated-major findings; four outdated packages are dev-toolchain-only, while `which` is on a production dependency path and should not receive a blind major override.
+- Confirm whether the FOSSA finding for `diff@8.0.4` is cleared by the Mocha-compatible `diff@9.0.0`.
+- A live multi-page API smoke test has not been performed.
+- Live verification is still needed that branch-specific metadata (`ref=...`) returns that branch's `last_analyzed_revision`, and that ignored-issue `projects[].id`/`revisionId` values match the captured locator and combined `locator$revision` format.
+- A second-pass code review confirmed that revision is excluded from scanner identity, so refreshes can update the same todo at a newer revision. A changed-revision regression test imports at revision A and refreshes at revision B, confirming the same todo is updated and both frontmatter and embedded snapshot carry the new revision. Snapshot parsing requires an embedded FOSSA revision, but does not compare it to the new refresh revision because the previous snapshot is expected to contain the prior revision during reconciliation.
+
+### 2026-12-13 - Implement FOSSA Project Auto-Discovery
+
+**By:** Kilo
+
+**Actions:**
+
+- Added a read-only adapter for `GET /api/v2/projects`, with exact locator/title filters, pagination, bounded result handling, and token-redaction tests.
+- Derived GitHub FOSSA locators from the workspace `origin` remote using a fixed-argument Git invocation; supported HTTPS, SSH, and scp-style GitHub remotes.
+- Changed first-time FOSSA import to discover by exact locator, fall back to a bounded repository-title search, require explicit QuickPick selection for multiple results, and retain manual entry with actionable guidance when discovery cannot resolve a project.
+- Confirmed the selected project through the metadata endpoint before saving its canonical ID; preserved existing saved-project reuse and refresh provenance.
+- Added VS Code command-flow tests for unique automatic discovery, multiple-match selection, no-match/manual fallback, and saved configuration reuse.
+
+**Validation:**
+
+- `npm run compile` passed.
+- `npm run lint` passed.
+- FOSSA adapter tests passed (34 tests).
+- `xvfb-run -a npm test` passed 694 tests with one intentionally pending UI test (exit code 0).
+- `git diff --check` passed for the FOSSA implementation, tests, and this todo.
+- No live FOSSA requests or scan uploads were performed during validation.
+
+**Remaining:**
+
+- A read-only live import smoke test remains to confirm behavior against the user's FOSSA project and canonical ID. No `fossa analyze` or upload is authorized by this task.
+
+### 2026-12-13 - Record FOSSA Discovery UX Requirement
+
+**By:** Kilo
+
+**Actions:**
+
+- Recorded the user's failed manual-locator attempt and exact HTTP 404 message.
+- Made automatic project discovery an explicit acceptance criterion, including disambiguation and actionable no-match handling.
+- Changed the next step to investigate supported FOSSA project discovery and fix/test canonical locator handling before retrying the import.
+
+**Learnings:**
+
+- The current help-text/manual-locator flow is not reliable for the user; the next iteration must discover the project from the workspace/repository instead of asking users to guess its FOSSA locator.

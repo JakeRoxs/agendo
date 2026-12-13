@@ -33,7 +33,7 @@ describe('Backlogged folder naming', () => {
         writeFileSync(join(todosRoot, '.agendo-config.json'), JSON.stringify({ backloggedFolder: folder }));
       }
       try {
-        for (const [id, source] of [['001', ''], ['cql-001', 'code-scanning/codeql'], ['sq-001', 'code-scanning/sonarqube']]) {
+        for (const [id, source] of [['001', ''], ['cql-001', 'code-scanning/codeql'], ['sq-001', 'code-scanning/sonarqube'], ['fossa-001', 'code-scanning/fossa']]) {
           const base = join(todosRoot, source);
           mkdirSync(base, { recursive: true });
           const ready = join(base, `${id}-ready-p2-example.md`);
@@ -179,6 +179,15 @@ describe('Canvas page rendering with group and import pills', () => {
     const html = renderCanvas(todo, null, null, {}, []);
     assert.ok(html.includes('scope: owner/repo'), 'Should include scope in tooltip');
     assert.ok(html.includes('target: rule-id'), 'Should include target in tooltip');
+  });
+
+  it('renders the fossa source badge and strips the scanner title prefix', () => {
+    const todo = { ...baseTodo, id: 'fossa-001', title: 'FOSSA: Missing license file' };
+    const html = renderCanvas(todo, null, null, {}, []);
+    assert.ok(html.includes('source-fossa'), 'Should render the fossa badge class');
+    assert.ok(html.includes('>fossa<'), 'Should render the fossa badge label');
+    assert.ok(html.includes('#001'), 'Should display the numeric id without the prefix');
+    assert.ok(html.includes('Missing license file'), 'Should strip the FOSSA: title prefix');
   });
 
   it('includes review required in tooltip', () => {

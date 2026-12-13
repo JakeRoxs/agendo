@@ -131,6 +131,22 @@ suite("separate todo and code-scanning views", () => {
     assert.ok(matchesTodoScope(todos[2], "code-scanning"));
   });
 
+  test("fossa- prefixed and folder-classified todos are scanner todos in the code-scanning scope only", () => {
+    const byFolder = fixture("fossa-001", "code-scanning/fossa");
+    const byPrefix = fixture("fossa-002", "");
+    assert.strictEqual(getTodoSource(byFolder), "fossa");
+    assert.strictEqual(getTodoSource(byPrefix), "fossa");
+    assert.ok(matchesTodoScope(byFolder, "code-scanning"));
+    assert.ok(!matchesTodoScope(byFolder, "todos"));
+    assert.ok(!matchesTodoScope(byPrefix, "todos"));
+    assert.ok(matchesTodoScope(byPrefix, "code-scanning"));
+    // Folder classification wins over a conflicting prefix.
+    assert.strictEqual(
+      getTodoSource({ ...byPrefix, folder: "code-scanning/sonarqube" }),
+      "sonarqube",
+    );
+  });
+
   test("regular tree excludes scanner todos; scanning tree groups source before normal status and priority", () => {
     const state = memoryState();
     const normal = new TodoTreeProvider(
@@ -244,6 +260,43 @@ suite("separate todo and code-scanning views", () => {
       todos.map((todo) => filter.matches(todo)),
       [true, true, true],
     );
+  });
+
+  test("fossa source filter selects only FOSSA todos in the scanning scope", async () => {
+    const fossaTodo = fixture("fossa-001", "code-scanning/fossa");
+    const mixed = [todos[0], todos[1], todos[2], fossaTodo];
+    const filter = new FilterService(memoryState());
+    await filter.set({ sources: ["fossa"] });
+    assert.deepStrictEqual(
+      mixed.map((todo) => filter.matches(todo)),
+      [false, false, false, true],
+    );
+    // The scanning tree renders a FOSSA source group for the filtered set.
+    const scanning = new TodoTreeProvider(
+      {
+        ...repository,
+        getTodos: () => mixed,
+      } as unknown as TodoRepository,
+      filter,
+      new TreeStateService(memoryState()),
+      undefined,
+      "code-scanning",
+    );
+    const sources = scanning.getChildren();
+    assert.deepStrictEqual(
+      sources.map((node) => scanning.getTreeItem(node).label),
+      ["FOSSA (1)"],
+    );
+    const statuses = scanning.getChildren(sources[0]);
+    assert.strictEqual(statuses.length, 1);
+    const priorities = scanning.getChildren(statuses[0]);
+    const leaves = scanning.getChildren(priorities[0]);
+    assert.strictEqual(leaves.length, 1);
+    assert.strictEqual(leaves[0].kind, "todo");
+    if (leaves[0].kind === "todo") {
+      assert.strictEqual(leaves[0].todo.id, "fossa-001");
+      assert.strictEqual(getTodoSource(leaves[0].todo), "fossa");
+    }
   });
 
   test("cross-source blockers do not hide scanner todos in dependency mode", () => {

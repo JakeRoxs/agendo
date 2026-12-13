@@ -21,6 +21,7 @@ export const STATUS_OPTIONS = ['pending', 'in-progress', 'ready', 'backlogged', 
 function todoSource(id) {
   if (id.startsWith('cql-')) return { key: 'codeql', label: 'cql' };
   if (id.startsWith('sq-')) return { key: 'sonarqube', label: 'sq' };
+  if (id.startsWith('fossa-')) return { key: 'fossa', label: 'fossa' };
   return { key: 'todo', label: 'todo' };
 }
 
@@ -30,7 +31,7 @@ function sourceBadge(id) {
 }
 
 function displayId(id) {
-  return id.replace(/^(?:sq|cql)-/, '');
+  return id.replace(/^(?:sq|cql|fossa)-/, '');
 }
 
 function scannerText(text) {
@@ -40,7 +41,7 @@ function scannerText(text) {
 function displayTitle(todo) {
   return todoSource(todo.id).key === 'todo'
     ? todo.title
-    : scannerText(todo.title.replace(/^(?:SonarQube|CodeQL):\s*/i, ''));
+    : scannerText(todo.title.replace(/^(?:SonarQube|CodeQL|FOSSA):\s*/i, ''));
 }
 
 function scanTooltip(todo) {

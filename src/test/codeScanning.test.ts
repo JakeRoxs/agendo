@@ -62,6 +62,18 @@ const finding: ScanningFinding = {
   url: "https://github.com/owner/repo/security/code-scanning/42",
 };
 
+/** FOSSA findings carry package coordinates in `path` and never a line. */
+const fossaFinding: ScanningFinding = {
+  id: "vulnerability:101",
+  rule: "npm:unpinned-dependency",
+  severity: "high",
+  message: "lodash is not pinned to an exact version.",
+  path: "npm:lodash@4.17.21",
+  url: "https://app.fossa.com/issues/vulnerability/101",
+};
+
+const FOSSA_SCOPE = "https://app.fossa.com/#git+github.com/owner/repo";
+
 function assertImportCounts(
   actual: { created: number; updated: number },
   expected: { created: number; updated: number },
@@ -2599,5 +2611,183 @@ suite("native code scanning", () => {
 
     assert.strictEqual(result.updated, 1);
     assert.ok((await readText(uri)).includes(unchecked));
+  });
+
+  test("FOSSA package grouping creates package-specific todos and persists the exact revision", async () => {
+    const findings = [
+      { ...fossaFinding, id: "vulnerability:101" },
+      {
+        ...fossaFinding,
+        id: "vulnerability:102",
+        rule: "npm:outdated-dependency",
+        message: "hono is outdated.",
+        path: "npm:hono@4.13.21",
+        url: "https://app.fossa.com/issues/vulnerability/102",
+      },
+    ];
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "fossa",
+      FOSSA_SCOPE,
+      findings,
+      "package",
+      { revision: "abc123def456" },
+    );
+    assertImportCounts(result, { created: 2, updated: 0 });
+    assert.strictEqual(repository.getMaxId("fossa"), 2);
+    const todos = repository.getTodos();
+    assert.ok(todos.every((todo) => todo.folder === "code-scanning/fossa"));
+    assert.ok(todos.every((todo) => todo.id.startsWith("fossa-")));
+    assert.deepStrictEqual(
+      todos.map((todo) => todo.frontmatter.scan_target).sort(),
+      ["npm:hono@4.13.21", "npm:lodash@4.17.21"],
+    );
+    for (const todo of todos) {
+      assert.strictEqual(todo.frontmatter.scan_source, "fossa");
+      assert.strictEqual(todo.frontmatter.scan_grouping, "package");
+      assert.strictEqual(todo.frontmatter.scan_scope, FOSSA_SCOPE);
+      assert.strictEqual(todo.frontmatter.scan_revision, "abc123def456");
+      const content = await readText(todo.uri);
+      assert.match(content, /scan_revision: "abc123def456"/);
+      assert.match(content, /scan_source: fossa/);
+      assert.match(content, /scan_grouping: package/);
+      assert.ok(!/scan_branch:/.test(content), "FOSSA imports do not persist a scanner branch");
+    }
+    // A repeat import at the same revision is a no-op refresh.
+    assertImportCounts(
+      await importScanningFindings(
+        config,
+        repository,
+        "fossa",
+        FOSSA_SCOPE,
+        findings,
+        "package",
+        { revision: "abc123def456" },
+      ),
+      { created: 0, updated: 0 },
+    );
+  });
+
+  test("FOSSA refresh reconciles revision A to revision B in place without duplicating the todo", async () => {
+    const findingsA = [{ ...fossaFinding, id: "vulnerability:101" }];
+    await importScanningFindings(
+      config,
+      repository,
+      "fossa",
+      FOSSA_SCOPE,
+      findingsA,
+      "package",
+      { revision: "rev-a" },
+    );
+    assert.strictEqual(repository.getTodos().length, 1);
+    const original = repository.getTodos()[0];
+    assert.strictEqual(original.id, "fossa-001");
+    assert.strictEqual(original.frontmatter.scan_revision, "rev-a");
+    assert.match(await readText(original.uri), /"revision":"rev-a"/);
+
+    // Scanner identity intentionally excludes revision, so this refresh must
+    // reconcile the existing todo instead of creating a second one.
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "fossa",
+      FOSSA_SCOPE,
+      [{ ...fossaFinding, id: "vulnerability:101", message: "Updated at revision B." }],
+      "package",
+      { revision: "rev-b" },
+    );
+    assert.strictEqual(result.created, 0, "a second todo was created for the new revision");
+    assert.strictEqual(result.refreshed, 1);
+    assert.strictEqual(result.changes.changed, 1);
+    assert.strictEqual(repository.getTodos().length, 1, "todo count grew after the revision change");
+    assert.strictEqual(repository.getMaxId("fossa"), 1);
+
+    const updated = repository.getTodos()[0];
+    assert.strictEqual(updated.id, "fossa-001");
+    assert.strictEqual(updated.uri.toString(), original.uri.toString(), "todo file moved on refresh");
+    assert.strictEqual(
+      updated.frontmatter.scan_revision,
+      "rev-b",
+      "stale revision A provenance was retained after refresh",
+    );
+
+    const content = await readText(updated.uri);
+    assert.match(content, /scan_revision: "rev-b"/);
+    assert.doesNotMatch(content, /scan_revision: "rev-a"/);
+    // The embedded snapshot must carry revision B; a mismatch with the
+    // frontmatter provenance is rejected on the next read.
+    assert.match(content, /"revision":"rev-b"/);
+    assert.doesNotMatch(content, /"revision":"rev-a"/);
+    assert.match(content, /Updated at revision B\./);
+  });
+
+  test("ignored FOSSA findings stay reviewable and are never auto-completed", async () => {
+    const ignored: ScanningFinding = {
+      ...fossaFinding,
+      id: "licensing:7",
+      rule: "npm:license-compatibility",
+      message: "Ignored in FOSSA: GPL dependency accepted by policy.",
+      path: "npm:gpl-pkg@1.0.0",
+      url: "https://app.fossa.com/issues/licensing/7",
+    };
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [ignored], "finding", {
+      revision: "abc123",
+    });
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending");
+    assert.strictEqual(todo.frontmatter.scan_review_required, true);
+    const initial = await readText(todo.uri);
+    assert.match(initial, /Ignored in FOSSA/);
+    assert.match(initial, /- \[ \] \[licensing:7\]/);
+    assert.match(initial, /Scanner findings: 0 resolved, 0 open, 1 unknown/);
+
+    // The user checks the review and verification criteria by hand; an ignored
+    // finding is still "unknown", so the todo must not auto-complete.
+    const verified = initial
+      .replace("- [ ] Review each finding", "- [x] Review each finding")
+      .replace("- [ ] Verify changes", "- [x] Verify changes");
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(verified, "utf8"));
+
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "fossa",
+      FOSSA_SCOPE,
+      [ignored],
+      "finding",
+      { revision: "abc123" },
+    );
+    assert.strictEqual(result.autoCompleted, 0);
+    await repository.refresh();
+    const unchanged = repository.getTodos().find((t) => t.id === todo.id);
+    assert.ok(unchanged);
+    assert.strictEqual(unchanged.status, "pending");
+    assert.strictEqual(unchanged.frontmatter.scan_review_required, true);
+    const content = await readText(unchanged.uri);
+    assert.match(content, /^status: pending$/m);
+    assert.match(content, /Ignored in FOSSA/);
+    assert.match(content, /- \[ \] \[licensing:7\]/);
+    assert.match(content, /1 unknown/);
+  });
+
+  test("FOSSA imports reject missing or malformed revisions before writing", async () => {
+    for (const revision of [undefined, "", "   ", "abc\r\ndef"]) {
+      await assert.rejects(
+        importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [fossaFinding], "package", {
+          revision,
+        }),
+        /exact, valid scanner revision is required for FOSSA imports/,
+      );
+    }
+    assert.strictEqual(repository.getTodos().length, 0);
+    assert.deepStrictEqual(await fs.readdir(root.fsPath), []);
+
+    // Package grouping is FOSSA-only.
+    await assert.rejects(
+      importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "package"),
+      /Package grouping is only supported for FOSSA findings/,
+    );
+    assert.deepStrictEqual(await fs.readdir(root.fsPath), []);
   });
 });

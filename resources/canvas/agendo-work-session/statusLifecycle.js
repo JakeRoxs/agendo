@@ -21,7 +21,7 @@ const ACTIVE_STATUSES = ['pending', 'in-progress', 'ready'];
 const PRIORITIES = ['p1', 'p2', 'p3'];
 
 /** Filename naming contract: `<id>-<status>-<priority>-<description>.md`. */
-const FILENAME_RE = /^((?:(?:cql|sq)-)?\d{3,})-(pending|in-progress|ready|backlogged|completed|cancelled)-(p[123])-(.+)\.md$/i;
+const FILENAME_RE = /^((?:(?:cql|sq|fossa)-)?\d{3,})-(pending|in-progress|ready|backlogged|completed|cancelled)-(p[123])-(.+)\.md$/i;
 
 function isValidStatus(status) {
   return STATUSES.includes(status);

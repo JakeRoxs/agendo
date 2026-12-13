@@ -264,7 +264,7 @@ const server = new McpServer({
 
 const sessionTopic = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const sessionWorkspace = z.string().optional().describe('Registered todo root name or path');
-const sessionTodoId = z.string().regex(/^(?:sq-|cql-)?\d{3,}$/);
+const sessionTodoId = z.string().regex(/^(?:sq-|cql-|fossa-)?\d{3,}$/);
 
 registerRootTool(server, 'capture_session', {
   description: 'Save a new Markdown session summary in the selected Agendo root and return its ID.',

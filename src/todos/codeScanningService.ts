@@ -8,6 +8,7 @@ import { planTransition } from "../../resources/canvas/agendo-work-session/statu
 
 import type { ConfigService } from "./configService";
 import { readText } from "./fileSystem";
+import { validateFossaUrl } from "./fossaApi";
 import {
   DUPLICATION_RULE,
   type FindingChanges,
@@ -28,14 +29,17 @@ import {
   getTodoSource,
   parseFrontmatter,
   SCANNING_ID_PREFIX,
+  SCANNING_SOURCES,
+  SCANNING_SOURCE_LABEL,
   splitFrontmatter,
+  type ScanningSource,
   type Todo,
   type TodoPriority,
 } from "./todoModel";
 import type { TodoRepository } from "./todoRepository";
 
-export type ScanningSource = "codeql" | "sonarqube";
-export type ScanningGrouping = "file" | "rule" | "finding";
+export type { ScanningSource } from "./todoModel";
+export type ScanningGrouping = "file" | "rule" | "finding" | "package";
 export class ScanningImportCancelledError extends Error {
   constructor() {
     super("Scanner import cancelled before any todos were written.");
@@ -183,7 +187,7 @@ function updateImportedGroup(
 ): string {
   const current = parseFrontmatter(splitFrontmatter(content).data).group;
   if (typeof current !== "string") return content;
-  const sourceGroup = source === "codeql" ? "CodeQL" : "SonarQube";
+  const sourceGroup = SCANNING_SOURCE_LABEL[source];
   if (current === sourceGroup) {
     const priorFinding = previous?.findings.find((finding) => finding.id === target);
     const finding = findings[0] || priorFinding;
@@ -414,6 +418,7 @@ function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): str
   const missing = new Set(
     snapshot?.findings.filter((finding) => !finding.returned).map((finding) => finding.id),
   );
+  const targetLabel = snapshot?.source === "fossa" ? "Package" : "File";
   const rows = [...findings]
     .sort((a, b) => a.id.localeCompare(b.id))
     .map(
@@ -424,14 +429,19 @@ function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): str
             ? "**Observation:** Duplication status is unknown.\n\n"
             : "**Observation:** Cleared because it was absent from the latest successful result.\n\n";
         }
-        return `#### File: ${text(finding.path || "Project-level finding")} | Line: ${finding.line || "not reported"}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${observation}[View finding ${text(finding.id)}](<${finding.url.replace(/[<>\r\n]/g, "")}>)`;
+        const target = snapshot?.source === "fossa"
+          ? `#### ${targetLabel}: ${text(finding.path || "Project-level finding")}`
+          : `#### ${targetLabel}: ${text(finding.path || "Project-level finding")} | Line: ${finding.line || "not reported"}`;
+        return `${target}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${observation}[View finding ${text(finding.id)}](<${finding.url.replace(/[<>\r\n]/g, "")}>)`;
       },
     );
   const latestAnalysis = snapshot?.source === "sonarqube"
     ? `**Latest analysis reported by SonarQube:** ${snapshot.analyzedAt ?? "Unknown"}\n\n`
-    : "";
+    : snapshot?.analyzedAt
+      ? `**Latest analysis reported by ${SCANNING_SOURCE_LABEL[snapshot.source]}:** ${snapshot.analyzedAt}\n\n`
+      : "";
   const refresh = snapshot
-    ? `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.analysisBranch || snapshot.branch || "Default branch")}\n\n${latestAnalysis}${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`
+    ? `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.analysisBranch || snapshot.branch || "Default branch")}\n\n${snapshot.revision ? `**Revision:** ${text(snapshot.revision)}\n\n` : ""}${latestAnalysis}${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`
     : "";
   const baseline = snapshot ? `\n\n${serializeScanningSnapshot(snapshot)}` : "";
   return `${START}\n## Scanner Evidence\n\n${refresh}### Affected Locations\n\n${rows.join("\n\n")}${problem}${baseline}\n${END}`;
@@ -1331,7 +1341,7 @@ async function processImportGroup(
 }
 
 function importTitle(grouping: ScanningGrouping, key: string, finding: ScanningFinding): string {
-  if (grouping === "file") {
+  if (grouping === "file" || grouping === "package") {
     return key || "Project-level findings";
   }
   if (grouping === "rule") return key;
@@ -1497,7 +1507,7 @@ function groupImportFindings(findings: ScanningFinding[], grouping: ScanningGrou
     }
     findingIds.add(finding.id);
     let key: string;
-    if (grouping === "file") {
+    if (grouping === "file" || grouping === "package") {
       key = finding.path;
     } else if (grouping === "rule") {
       key = finding.rule;
@@ -1577,6 +1587,7 @@ export async function importScanningFindings(
   options: {
     target?: string;
     branch?: string;
+    revision?: string;
     analysisBranch?: string;
     analyzedAt?: string;
     onProgress?: (progress: { completed: number; total: number; label: string }) => void;
@@ -1584,20 +1595,34 @@ export async function importScanningFindings(
     isCancellationRequested?: () => boolean;
   } = {},
 ): Promise<ScanningImportResult> {
-  if (!["file", "rule", "finding"].includes(grouping)) {
+  if (!["file", "rule", "finding", "package"].includes(grouping)) {
     throw new Error("Choose a supported scanner import grouping.");
   }
   const root = config.getRootUri();
   if (!root) {
     throw new Error("Open a workspace before importing code-scanning todos.");
   }
-  if (!["codeql", "sonarqube"].includes(source) || !scope || /[\r\n]/.test(scope)) {
+  if (!SCANNING_SOURCES.includes(source) || !scope || /[\r\n]/.test(scope)) {
     throw new Error("Invalid scanner source or scope.");
+  }
+  if (grouping === "package" && source !== "fossa") {
+    throw new Error("Package grouping is only supported for FOSSA findings.");
   }
   if (options.branch !== undefined && (!options.branch.trim() || /[\r\n]/.test(options.branch))) {
     throw new Error("Invalid scanner branch.");
   }
-  if (scope.includes("://")) validateSonarUrl(scope.split("#")[0]);
+  const invalidRevision =
+    (source === "fossa" && !options.revision?.trim()) ||
+    (options.revision !== undefined && (!options.revision.trim() || /[\r\n]/.test(options.revision)));
+  if (invalidRevision) {
+    throw new Error(source === "fossa"
+      ? "An exact, valid scanner revision is required for FOSSA imports."
+      : "Invalid scanner revision.");
+  }
+  if (scope.includes("://")) {
+    if (source === "fossa") validateFossaUrl(scope.split("#")[0]);
+    else validateSonarUrl(scope.split("#")[0]);
+  }
   await repository.refresh();
   const existing = repository.getTodos();
   const groups = groupImportFindings(findings, grouping);
@@ -1606,6 +1631,7 @@ export async function importScanningFindings(
     scope,
     grouping,
     ...(options.branch === undefined ? {} : { branch: options.branch }),
+    ...(options.revision === undefined ? {} : { revision: options.revision }),
   };
   const existingTargets = await addExistingImportGroups(groups, existing, provenance);
   filterResolvedSonarQubeFindings(groups, existingTargets);

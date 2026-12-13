@@ -1,0 +1,719 @@
+import * as assert from "node:assert";
+import {
+  FOSSA_CATEGORIES,
+  FossaApiError,
+  type FossaRequest,
+  discoverFossaProjects,
+  fetchFossaFindings,
+  fetchFossaProjectMetadata,
+  validateFossaUrl,
+} from "../todos/fossaApi";
+
+const SERVER = "https://app.fossa.com";
+const LOCATOR = "git+github.com/JakeRoxs/agendo";
+const REVISION = "abc123def456";
+
+/** Mirrors the shape of a real FOSSA issue payload. */
+function issue(id: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    severity: "high",
+    title: "Unpinned dependency",
+    details: "lodash is not pinned to an exact version.",
+    type: "npm:unpinned-dependency",
+    source: {
+      name: "lodash",
+      version: "4.17.21",
+      id: "pkg:npm/lodash@4.17.21",
+      packageManager: "npm",
+    },
+    projects: [{ id: LOCATOR, revisionId: REVISION, status: "active" }],
+    ...overrides,
+  };
+}
+
+function response(payload: unknown, status = 200): Response {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    json: async () => payload,
+  } as unknown as Response;
+}
+
+function recorder(handler: (url: URL, call: number) => unknown): {
+  request: FossaRequest;
+  calls: URL[];
+} {
+  const calls: URL[] = [];
+  const request: FossaRequest = async (url) => {
+    calls.push(url);
+    return handler(url, calls.length);
+  };
+  return { request, calls };
+}
+
+/** Mirrors the shape of a real FOSSA project discovery payload. */
+function project(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    title: `Project ${id}`,
+    branch: "main",
+    type: "github",
+    public: true,
+    ...overrides,
+  };
+}
+
+/** Runs `body` against a stubbed global fetch that returns `reply`. */
+async function withFetch<T>(reply: () => Response, body: () => Promise<T>): Promise<T> {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => reply()) as typeof fetch;
+  try {
+    return await body();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+suite("fossa api adapter", () => {
+  test("validates the server URL and rejects embedded credentials", () => {
+    assert.strictEqual(
+      validateFossaUrl("https://app.fossa.com/").toString(),
+      "https://app.fossa.com/",
+    );
+    assert.throws(() => validateFossaUrl("http://app.fossa.com/"), /HTTPS FOSSA server URL/);
+    assert.throws(
+      () => validateFossaUrl("https://user:pw@app.fossa.com/"),
+      /HTTPS FOSSA server URL/,
+    );
+    assert.throws(() => validateFossaUrl("https://app.fossa.com/?a=1"), /HTTPS FOSSA server URL/);
+    assert.strictEqual(
+      validateFossaUrl("http://localhost:8080").toString(),
+      "http://localhost:8080/",
+    );
+  });
+
+  test("project metadata request single-encodes the locator", async () => {
+    const { request, calls } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main", "release/1.x"],
+      last_analyzed_revision: REVISION,
+    }));
+    const metadata = await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request);
+
+    // Verified against the live API: single encoding returns HTTP 200.
+    assert.strictEqual(calls[0].pathname, "/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo");
+    assert.strictEqual(calls[0].search, "");
+    assert.deepStrictEqual(metadata, {
+      locator: LOCATOR,
+      defaultBranch: "main",
+      trackingBranches: ["main", "release/1.x"],
+      lastAnalyzedRevision: REVISION,
+    });
+  });
+
+  test("project metadata passes the branch ref through", async () => {
+    const { request, calls } = recorder(() => ({ default_branch: "main", tracking_branches: [] }));
+    await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "release/1.x");
+    assert.strictEqual(calls[0].searchParams.get("ref"), "release/1.x");
+    assert.strictEqual(calls[0].searchParams.get("ref_type"), "branch");
+  });
+
+  test("project metadata requires a default branch and a locator", async () => {
+    await assert.rejects(
+      fetchFossaProjectMetadata(SERVER, LOCATOR, "token", async () => ({ tracking_branches: [] })),
+      /did not return a default branch/,
+    );
+    await assert.rejects(fetchFossaProjectMetadata(SERVER, "  ", "token"), /locator is required/);
+  });
+
+  test("sends the documented query parameters for every category", async () => {
+    const { request, calls } = recorder(() => ({ issues: [] }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      count: 25,
+    });
+
+    assert.deepStrictEqual(result.categories, ["licensing", "vulnerability", "quality"]);
+    assert.strictEqual(calls.length, 3);
+    for (const [index, url] of calls.entries()) {
+      assert.strictEqual(url.pathname, "/api/v2/issues");
+      assert.strictEqual(url.searchParams.get("category"), FOSSA_CATEGORIES[index]);
+      assert.strictEqual(url.searchParams.get("scope[type]"), "project");
+      assert.strictEqual(url.searchParams.get("scope[id]"), LOCATOR);
+      assert.strictEqual(url.searchParams.get("scope[revision]"), REVISION);
+      assert.strictEqual(url.searchParams.get("page"), "1");
+      assert.strictEqual(url.searchParams.get("count"), "25");
+      // Omitting status would default to active only and drop ignored issues.
+      assert.strictEqual(url.searchParams.get("status"), "all");
+    }
+    assert.deepStrictEqual(result.findings, []);
+    assert.strictEqual(result.scope, `https://app.fossa.com/#${LOCATOR}`);
+    assert.strictEqual(result.revision, REVISION);
+  });
+
+  test("defaults to status=all so ignored issues are included", async () => {
+    const { request, calls } = recorder(() => ({ issues: [] }));
+    await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["quality"],
+    });
+    assert.strictEqual(calls[0].searchParams.get("status"), "all");
+  });
+
+  test("honors an explicit status filter", async () => {
+    const { request, calls } = recorder(() => ({ issues: [] }));
+    await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      statusFilter: "ignored",
+      categories: ["quality"],
+    });
+    for (const url of calls) {
+      assert.strictEqual(url.searchParams.get("status"), "ignored");
+    }
+  });
+
+  test("maps issues to scanning findings from the observed payload shape", async () => {
+    const { request } = recorder(() => ({
+      issues: [
+        issue(101),
+        issue(102, {
+          severity: undefined,
+          projects: [{ id: LOCATOR, revisionId: REVISION, status: "ignored" }],
+        }),
+        issue(103, { url: "https://app.fossa.com/issues/npm/103" }),
+      ],
+    }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["licensing"],
+    });
+
+    assert.strictEqual(result.findings.length, 3);
+    assert.strictEqual(result.ignored, 1);
+
+    const first = result.findings[0];
+    assert.strictEqual(first.id, "licensing:101");
+    assert.strictEqual(first.rule, "npm:unpinned-dependency");
+    assert.strictEqual(first.severity, "high");
+    assert.strictEqual(first.path, "npm:lodash@4.17.21");
+    assert.strictEqual(
+      first.message,
+      "Unpinned dependency\n\nlodash is not pinned to an exact version.",
+    );
+    assert.strictEqual(first.url, "https://app.fossa.com/issues/licensing/101");
+
+    // Ignored is preserved, never reported as fixed or resolved.
+    const ignored = result.findings[1];
+    assert.strictEqual(ignored.severity, "info");
+    assert.match(ignored.message, /^Ignored in FOSSA: /);
+    assert.strictEqual(ignored.resolved, undefined);
+
+    assert.strictEqual(result.findings[2].url, "https://app.fossa.com/issues/npm/103");
+  });
+
+  test("reads status from the matching project entry, not the top level", async () => {
+    const { request } = recorder(() => ({
+      issues: [
+        issue(201, {
+          // Top level says active; the scanned project entry says ignored.
+          status: "active",
+          projects: [
+            { id: "git+github.com/other/repo", revisionId: REVISION, status: "ignored" },
+            { id: LOCATOR, revisionId: "stale-sha", status: "ignored" },
+            { id: LOCATOR, revisionId: `${LOCATOR}$${REVISION}`, status: "ignored" },
+          ],
+        }),
+      ],
+    }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["quality"],
+    });
+    assert.strictEqual(result.ignored, 1);
+    assert.match(result.findings[0].message, /^Ignored in FOSSA: /);
+  });
+
+  test("falls back to active when no project entry matches", async () => {
+    const { request } = recorder(() => ({
+      issues: [issue(202, { projects: [{ id: "git+github.com/other/repo", status: "ignored" }] })],
+    }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["quality"],
+    });
+    assert.strictEqual(result.ignored, 0);
+    assert.doesNotMatch(result.findings[0].message, /Ignored in FOSSA/);
+  });
+
+  test("emits distinct category-scoped ids across all three categories", async () => {
+    const { request } = recorder(() => ({ issues: [issue(7)] }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+    });
+    // The import pipeline rejects duplicate finding ids, so each category must
+    // produce a unique id for the same FOSSA issue.
+    assert.strictEqual(result.findings.length, 3);
+    assert.deepStrictEqual(
+      result.findings.map((finding) => finding.id),
+      ["licensing:7", "vulnerability:7", "quality:7"],
+    );
+    assert.strictEqual(new Set(result.findings.map((finding) => finding.id)).size, 3);
+  });
+
+  test("includes details and quality rule notes in the message", async () => {
+    const { request } = recorder(() => ({
+      issues: [
+        issue(301, {
+          type: "quality:outdated-package",
+          title: "Outdated package",
+          details: "lodash 4.17.21 is outdated.",
+          qualityRule: { notes: "Upgrade to 4.17.22.", latestVersion: "4.17.22" },
+        }),
+      ],
+    }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["quality"],
+    });
+    assert.strictEqual(
+      result.findings[0].message,
+      "Outdated package\n\nlodash 4.17.21 is outdated.\n\nUpgrade to 4.17.22.\n\nLatest available version: 4.17.22",
+    );
+  });
+
+  test("rejects an issue payload without a numeric id", async () => {
+    const { request } = recorder(() => ({ issues: [{ title: "no id" }] }));
+    await assert.rejects(
+      fetchFossaFindings(SERVER, { locator: LOCATOR, revision: REVISION, token: "token", request }),
+      /missing its numeric id/,
+    );
+  });
+
+  test("paginates until a page returns fewer than count results", async () => {
+    const pages = [[issue(1), issue(2)], [issue(3), issue(4)], [issue(5)]];
+    const { request, calls } = recorder((url) => {
+      const category = url.searchParams.get("category") ?? "quality";
+      const page = Number(url.searchParams.get("page"));
+      return { issues: pages[page - 1].map((entry) => ({ ...entry, category })) };
+    });
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      count: 2,
+      categories: ["quality"],
+    });
+    assert.strictEqual(calls.length, 3);
+    assert.strictEqual(result.findings.length, 5);
+    assert.deepStrictEqual(
+      result.findings.map((finding) => finding.id),
+      ["quality:1", "quality:2", "quality:3", "quality:4", "quality:5"],
+    );
+  });
+
+  test("stops immediately on an empty first page", async () => {
+    const { request, calls } = recorder(() => ({ issues: [] }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["vulnerability"],
+    });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(result.findings.length, 0);
+    assert.strictEqual(result.ignored, 0);
+  });
+
+  test("surfaces the 202 build-status message as empty results", async () => {
+    const message = await withFetch(
+      () => response({ message: "Build in progress." }, 202),
+      () =>
+        fetchFossaFindings(SERVER, {
+          locator: LOCATOR,
+          revision: REVISION,
+          token: "token",
+          categories: ["quality"],
+        }),
+    );
+    assert.deepStrictEqual(message.findings, []);
+    assert.strictEqual(message.message, "Build in progress.");
+  });
+
+  test("does not report a stale 202 message alongside findings from another category", async () => {
+    const { request } = recorder((url) =>
+      url.searchParams.get("category") === "licensing"
+        ? { __fossaEmpty: true, message: "Licensing build in progress." }
+        : { issues: [issue(301)] },
+    );
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["licensing", "quality"],
+    });
+    assert.strictEqual(result.findings.length, 1);
+    assert.strictEqual(result.message, undefined);
+  });
+
+  test("rejects malformed payloads", async () => {
+    for (const payload of [null, "issues", { issues: "nope" }, { issues: [42] }]) {
+      const { request } = recorder(() => payload);
+      await assert.rejects(
+        fetchFossaFindings(SERVER, {
+          locator: LOCATOR,
+          revision: REVISION,
+          token: "token",
+          request,
+          categories: ["quality"],
+        }),
+        /Unexpected FOSSA issues response/,
+      );
+    }
+  });
+
+  test("preserves non-2xx errors without leaking the token", async () => {
+    await withFetch(
+      () =>
+        response(
+          { code: 2001, name: "UnauthorizedError", message: "Invalid or expired token." },
+          401,
+        ),
+      () =>
+        fetchFossaFindings(SERVER, {
+          locator: LOCATOR,
+          revision: REVISION,
+          token: "super-secret-token",
+          categories: ["quality"],
+        }),
+    ).then(
+      () => assert.fail("expected the request to fail"),
+      (error: unknown) => {
+        assert.ok(error instanceof FossaApiError);
+        assert.strictEqual(error.status, 401);
+        assert.strictEqual(error.code, 2001);
+        assert.strictEqual(error.fossaName, "UnauthorizedError");
+        assert.match(error.message, /HTTP 401/);
+        assert.match(error.message, /Invalid or expired token\./);
+        assert.ok(!error.message.includes("super-secret-token"));
+      },
+    );
+  });
+
+  test("rejects missing revision, locator, token, and invalid count", async () => {
+    const noop: FossaRequest = async () => ({ issues: [] });
+    await assert.rejects(
+      fetchFossaFindings(SERVER, { locator: LOCATOR, revision: "", token: "t", request: noop }),
+      /revision is required/,
+    );
+    await assert.rejects(
+      fetchFossaFindings(SERVER, { locator: "", revision: REVISION, token: "t", request: noop }),
+      /locator is required/,
+    );
+    await assert.rejects(
+      fetchFossaFindings(SERVER, { locator: LOCATOR, revision: REVISION, token: " " }),
+      /token is missing/,
+    );
+    await assert.rejects(
+      fetchFossaFindings(SERVER, { locator: LOCATOR, revision: REVISION, token: "t", count: 0 }),
+      /positive integer/,
+    );
+    await assert.rejects(
+      fetchFossaFindings(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "t",
+        categories: [],
+      }),
+      /at least one valid issue category/,
+    );
+  });
+
+  test("sends a bearer header on the default transport", async () => {
+    let seen: { url: URL; headers: Headers } | undefined;
+    const result = await withFetch(
+      () => {
+        return response({ issues: [] });
+      },
+      async () => {
+        // Capture the outgoing request by wrapping the stub.
+        const original = globalThis.fetch;
+        globalThis.fetch = (async (
+          input: Parameters<typeof fetch>[0],
+          init?: Parameters<typeof fetch>[1],
+        ) => {
+          seen = { url: new URL(String(input)), headers: new Headers(init?.headers) };
+          return original(input, init);
+        }) as typeof fetch;
+        try {
+          return await fetchFossaFindings(SERVER, {
+            locator: LOCATOR,
+            revision: REVISION,
+            token: "placeholder-token",
+            categories: ["quality"],
+          });
+        } finally {
+          globalThis.fetch = original;
+        }
+      },
+    );
+    assert.strictEqual(seen?.headers.get("Authorization"), "Bearer placeholder-token");
+    assert.strictEqual(seen?.url.searchParams.get("scope[id]"), LOCATOR);
+    assert.strictEqual(seen?.url.searchParams.get("status"), "all");
+    assert.strictEqual(result.findings.length, 0);
+  });
+
+  test("reports transport failures with an actionable message", async () => {
+    await withFetch(
+      () => {
+        throw new Error("getaddrinfo ENOTFOUND app.fossa.com");
+      },
+      () =>
+        fetchFossaFindings(SERVER, {
+          locator: LOCATOR,
+          revision: REVISION,
+          token: "token",
+          categories: ["quality"],
+        }),
+    ).then(
+      () => assert.fail("expected the request to fail"),
+      (error: unknown) => {
+        assert.ok(error instanceof FossaApiError);
+        assert.strictEqual(error.status, 0);
+        assert.match(error.message, /did not complete/);
+        assert.match(error.message, /ENOTFOUND/);
+      },
+    );
+  });
+
+  test("discovery forwards exact-match locators verbatim without case folding", async () => {
+    const { request, calls } = recorder(() => ({ total: 0, projects: [] }));
+    await discoverFossaProjects(SERVER, {
+      token: "token",
+      locators: ["git+github.com/Owner/Repo", "git+github.com/other/repo"],
+      title: "Agendo",
+      request,
+    });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].pathname, "/api/v2/projects");
+    // FOSSA filters exact-match server-side; the adapter must not fold case.
+    assert.deepStrictEqual(calls[0].searchParams.getAll("locators[]"), [
+      "git+github.com/Owner/Repo",
+      "git+github.com/other/repo",
+    ]);
+    assert.strictEqual(calls[0].searchParams.get("title"), "Agendo");
+    // page is 1-based and count is the documented default.
+    assert.strictEqual(calls[0].searchParams.get("page"), "1");
+    assert.strictEqual(calls[0].searchParams.get("count"), "100");
+  });
+
+  test("discovery clamps count to the documented maximum of 1000", async () => {
+    const { request, calls } = recorder(() => ({ total: 0, projects: [] }));
+    await discoverFossaProjects(SERVER, { token: "token", count: 5000, request });
+    assert.strictEqual(calls[0].searchParams.get("count"), "1000");
+    await assert.rejects(
+      discoverFossaProjects(SERVER, { token: "token", count: 0 }),
+      /positive integer/,
+    );
+  });
+
+  test("discovery paginates until a short page and stops on empty results", async () => {
+    const pages = [
+      [project("a"), project("b")],
+      [project("c"), project("d")],
+      [project("e")],
+    ];
+    const { request, calls } = recorder((url) => {
+      const page = Number(url.searchParams.get("page"));
+      return { total: 5, projects: pages[page - 1] };
+    });
+    const result = await discoverFossaProjects(SERVER, {
+      token: "token",
+      count: 2,
+      request,
+    });
+    assert.strictEqual(calls.length, 3);
+    assert.strictEqual(result.total, 5);
+    assert.deepStrictEqual(
+      result.projects.map((entry) => entry.id),
+      ["a", "b", "c", "d", "e"],
+    );
+
+    const empty = recorder(() => ({ total: 0, projects: [] }));
+    const emptyResult = await discoverFossaProjects(SERVER, { token: "token", request: empty.request });
+    assert.strictEqual(empty.calls.length, 1);
+    assert.deepStrictEqual(emptyResult, { projects: [], total: 0 });
+  });
+
+  test("discovery throws when results exceed the bounded page maximum", async () => {
+    const { request, calls } = recorder(() => ({
+      total: 1_000_000,
+      projects: [project("a"), project("b")],
+    }));
+    await assert.rejects(
+      discoverFossaProjects(SERVER, { token: "token", count: 2, request }),
+      /exceed 400 results/,
+    );
+    assert.strictEqual(calls.length, 200);
+  });
+
+  test("discovery accepts exactly the bounded page maximum", async () => {
+    const { request, calls } = recorder((url) => {
+      const page = Number(url.searchParams.get("page"));
+      return { total: 200, projects: [project(`project-${page}`)] };
+    });
+    const result = await discoverFossaProjects(SERVER, {
+      token: "token",
+      count: 1,
+      request,
+    });
+    assert.strictEqual(calls.length, 200);
+    assert.strictEqual(result.total, 200);
+    assert.strictEqual(result.projects.length, 200);
+  });
+
+  test("discovery counts collected projects when the API omits total", async () => {
+    const { request, calls } = recorder((url) => {
+      const page = Number(url.searchParams.get("page"));
+      return page === 1
+        ? { projects: [project("a"), project("b")] }
+        : { projects: [project("c")] };
+    });
+    const result = await discoverFossaProjects(SERVER, {
+      token: "token",
+      count: 2,
+      request,
+    });
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(result.total, 3);
+    assert.strictEqual(result.projects.length, 3);
+  });
+
+  test("discovery preserves the canonical server id and builds a web URL", async () => {
+    const { request } = recorder(() => ({
+      total: 1,
+      projects: [
+        {
+          id: "git+github.com/JakeRoxs/agendo",
+          title: "Agendo",
+          branch: "main",
+          type: "github",
+          public: false,
+        },
+      ],
+    }));
+    const result = await discoverFossaProjects(SERVER, { token: "token", request });
+    // `id` is the canonical locator; it must pass through untouched.
+    assert.strictEqual(result.projects[0].id, LOCATOR);
+    assert.strictEqual(result.projects[0].title, "Agendo");
+    assert.strictEqual(result.projects[0].public, false);
+    assert.strictEqual(
+      result.projects[0].url,
+      `https://app.fossa.com/projects/${encodeURIComponent(LOCATOR)}`,
+    );
+  });
+
+  test("discovery deduplicates overlapping ids across pages", async () => {
+    const { request, calls } = recorder((url) => {
+      const page = Number(url.searchParams.get("page"));
+      if (page === 1) return { total: 4, projects: [project("dup"), project("a")] };
+      if (page === 2) return { total: 4, projects: [project("dup"), project("b")] };
+      return { total: 4, projects: [project("c")] };
+    });
+    const result = await discoverFossaProjects(SERVER, { token: "token", count: 2, request });
+    assert.strictEqual(calls.length, 3);
+    assert.strictEqual(result.total, 4);
+    assert.deepStrictEqual(
+      result.projects.map((entry) => entry.id),
+      ["dup", "a", "b", "c"],
+    );
+  });
+
+  test("discovery rejects malformed payloads", async () => {
+    for (const payload of [null, "projects", { projects: "nope" }, { projects: [{ id: 42 }] }]) {
+      const { request } = recorder(() => payload);
+      await assert.rejects(
+        discoverFossaProjects(SERVER, { token: "token", request }),
+        /Unexpected FOSSA projects response/,
+      );
+    }
+  });
+
+  test("discovery does not leak the token in errors or URLs", async () => {
+    await withFetch(
+      () => response({ code: 2001, name: "UnauthorizedError", message: "Invalid or expired token." }, 401),
+      () =>
+        discoverFossaProjects(SERVER, {
+          token: "super-secret-discovery-token",
+          locators: [LOCATOR],
+        }),
+    ).then(
+      () => assert.fail("expected the request to fail"),
+      (error: unknown) => {
+        assert.ok(error instanceof FossaApiError);
+        assert.strictEqual(error.status, 401);
+        assert.match(error.message, /HTTP 401/);
+        assert.ok(!error.message.includes("super-secret-discovery-token"));
+      },
+    );
+  });
+
+  test("discovery sends a bearer header and never the token as a query parameter", async () => {
+    let seen: { url: URL; headers: Headers } | undefined;
+    await withFetch(
+      () => response({ total: 0, projects: [] }),
+      async () => {
+        const original = globalThis.fetch;
+        globalThis.fetch = (async (
+          input: Parameters<typeof fetch>[0],
+          init?: Parameters<typeof fetch>[1],
+        ) => {
+          seen = { url: new URL(String(input)), headers: new Headers(init?.headers) };
+          return original(input, init);
+        }) as typeof fetch;
+        try {
+          await discoverFossaProjects(SERVER, { token: "placeholder-token" });
+        } finally {
+          globalThis.fetch = original;
+        }
+      },
+    );
+    assert.strictEqual(seen?.headers.get("Authorization"), "Bearer placeholder-token");
+    assert.ok(seen);
+    assert.ok(!seen.url.search.includes("placeholder-token"));
+  });
+
+  test("discovery requires a token", async () => {
+    await assert.rejects(
+      discoverFossaProjects(SERVER, { token: " " }),
+      /token is missing/,
+    );
+  });
+});

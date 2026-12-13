@@ -12,10 +12,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 describe('todo id validation', () => {
-  it('accepts plain, cql-, and sq- prefixed ids', () => {
+  it('accepts plain, cql-, sq-, and fossa- prefixed ids', () => {
     assert.strictEqual(assertTodoId('033'), '033');
     assert.strictEqual(assertTodoId('cql-001'), 'cql-001');
     assert.strictEqual(assertTodoId('sq-007'), 'sq-007');
+    assert.strictEqual(assertTodoId('fossa-001'), 'fossa-001');
   });
 
   it('rejects malformed ids', () => {

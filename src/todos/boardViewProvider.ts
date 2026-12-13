@@ -10,6 +10,9 @@ import { collisionDetails, findTodoCollisions } from "./todoCollisions";
 import {
   getTodoSource,
   matchesTodoScope,
+  SCANNING_SOURCES,
+  SCANNING_SOURCE_LABEL,
+  type ScanningSource,
   TERMINAL_STATUSES,
   TODO_PRIORITIES,
   TODO_STATUSES,
@@ -64,7 +67,7 @@ export interface BoardColumn {
 }
 
 export interface BoardSourceSection {
-  source: "codeql" | "sonarqube";
+  source: ScanningSource;
   label: string;
   columns: BoardColumn[];
 }
@@ -397,14 +400,14 @@ export function buildBoardSnapshot(
   let sections: BoardSourceSection[] | undefined;
 
   if (scope === "code-scanning") {
-    const sources: Array<"codeql" | "sonarqube"> = ["codeql", "sonarqube"];
+    const sources = SCANNING_SOURCES;
     sections = sources
       .filter(
         (source) => !filter.current.sources?.length || filter.current.sources.includes(source),
       )
       .map((source) => ({
         source,
-        label: source === "codeql" ? "CodeQL" : "SonarQube",
+        label: SCANNING_SOURCE_LABEL[source],
         columns: buildColumns(visibleTodos.filter((todo) => getTodoSource(todo) === source)),
       }));
     columns = [];

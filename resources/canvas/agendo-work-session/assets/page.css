@@ -40,6 +40,7 @@ pre code{background:none;padding:0;}
 .badge-source.source-todo{background:#30383d;color:#c9d2d9;}
 .badge-source.source-codeql{background:#183c48;color:#8bdbea;}
 .badge-source.source-sonarqube{background:#302d56;color:#c3b9ff;}
+.badge-source.source-fossa{background:#3d2a20;color:#ffc9a8;}
 .status-pending{background:#5a4a1a;color:#ffd36b;}
 .status-in-progress{background:#1f3f6e;color:#6fb1ff;}
 .status-ready{background:#4a2d6e;color:#d4a5ff;}

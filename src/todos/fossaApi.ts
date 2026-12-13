@@ -1,0 +1,633 @@
+/**
+ * Read-only adapter for the FOSSA API (https://docs.fossa.com/docs/api).
+ *
+ * This module never mutates anything: it only issues GET requests and maps the
+ * responses onto Agendo's existing `ScanningFinding` shape so the code-scanning
+ * import pipeline can treat FOSSA like CodeQL and SonarQube.
+ *
+ * Endpoint assumptions come from the published reference:
+ *   - GET https://app.fossa.com/api/v2/issues  (paginated issue search)
+ *   - GET https://app.fossa.com/api/v2/projects (project discovery/search)
+ *   - GET https://app.fossa.com/api/projects/{locator}  (project metadata)
+ *
+ * Status handling: the default request sets `status=all`, so FOSSA returns both
+ * active and ignored issues. Ignored issues are kept (never silently dropped)
+ * and their status is surfaced in the finding message and aggregate count. Ignored
+ * is never reported as fixed or resolved. Filtering happens only when the caller
+ * passes an explicit `statusFilter`, which is forwarded verbatim to the API.
+ *
+ * Status is read from the issue's `projects[]` entry matching the requested
+ * revision, falling back to the top-level `status` and finally to `active`.
+ *
+ * Field names of the FOSSA issue payload are not fully specified in the
+ * reference, so the mapper is defensive: it prefers observed fields
+ * (`source`, `details`, `projects`), falls back to plausible aliases, and only
+ * hard-fails when a stable issue ID is missing.
+ */
+
+import type { ScanningFinding } from "./codeScanningService";
+
+/** Issue categories supported by the FOSSA issues API. */
+export type FossaCategory = "licensing" | "vulnerability" | "quality";
+
+/** Every category Agendo imports from, in stable order. */
+export const FOSSA_CATEGORIES: readonly FossaCategory[] = ["licensing", "vulnerability", "quality"];
+
+/**
+ * FOSSA's own issue status values. `all` is a request-side value meaning
+ * active + ignored; it never appears in a response payload.
+ */
+export type FossaIssueStatus = "active" | "ignored" | "all";
+
+/** Default request-side status filter: both active and ignored issues. */
+export const FOSSA_DEFAULT_STATUS: FossaIssueStatus = "all";
+
+export interface FossaProjectMetadata {
+  /** Raw locator, e.g. `git+github.com/owner/repo`. */
+  locator: string;
+  defaultBranch: string;
+  trackingBranches: string[];
+  /** Commit SHA of the most recent FOSSA scan; omitted when FOSSA has none. */
+  lastAnalyzedRevision?: string;
+}
+
+export interface FossaScanOptions {
+  locator: string;
+  /** Exact revision to scan. Required; never guessed from metadata. */
+  revision: string;
+  token: string;
+  /** Injectable request layer, mirroring `fetchSonarQube`. */
+  request?: FossaRequest;
+  /** Categories to fetch. Defaults to all three. */
+  categories?: readonly FossaCategory[];
+  /** Page size forwarded as `count`. Clamped to 1..500. */
+  count?: number;
+  /** Forwarded as `status`. Defaults to `"all"` (active + ignored). */
+  statusFilter?: FossaIssueStatus;
+  reportProgress?: (message: string) => void;
+}
+
+export interface FossaScanResult {
+  /** `${server}#${locator}`, matching the SonarQube scope convention. */
+  scope: string;
+  revision: string;
+  categories: readonly FossaCategory[];
+  findings: ScanningFinding[];
+  /** Number of findings whose FOSSA status is `ignored`. */
+  ignored: number;
+  /** FOSSA 202 build-status message when a category returns no results. */
+  message?: string;
+}
+
+export type FossaRequest = (url: URL) => Promise<unknown>;
+
+/**
+ * Thrown for any FOSSA API failure. `status` is 0 when the request never
+ * produced an HTTP response (DNS/TLS/timeout/reset).
+ */
+export class FossaApiError extends Error {
+  readonly status: number;
+  readonly code?: number;
+  readonly fossaName?: string;
+  readonly fossaMessage?: string;
+
+  constructor(message: string, status: number, details?: FossaErrorBody) {
+    super(message);
+    this.name = "FossaApiError";
+    this.status = status;
+    this.code = details?.code;
+    this.fossaName = details?.name;
+    this.fossaMessage = details?.message;
+  }
+}
+
+interface FossaErrorBody {
+  code?: number;
+  message?: string;
+  name?: string;
+}
+
+const DEFAULT_COUNT = 100;
+const MAX_COUNT = 500;
+const DISCOVERY_DEFAULT_COUNT = 100;
+const DISCOVERY_MAX_COUNT = 1000;
+const MAX_PAGES = 200;
+const TIMEOUT_MS = 30_000;
+
+/** Validates a FOSSA base URL: HTTPS only (HTTP allowed on loopback), no credentials. */
+export function validateFossaUrl(value: string): URL {
+  const url = new URL(value);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (
+    (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "Use an HTTPS FOSSA server URL (HTTP is allowed only on loopback), without credentials, query, or fragment.",
+    );
+  }
+  url.pathname = `${url.pathname.replace(/\/$/, "")}/`;
+  return url;
+}
+
+/**
+ * FOSSA project locators are percent-encoded once for the path segment.
+ * Query parameters carry the raw locator.
+ */
+function encodeLocatorPath(locator: string): string {
+  return encodeURIComponent(locator);
+}
+
+function requireToken(token: string): string {
+  const value = token?.trim();
+  if (!value) {
+    throw new Error("FOSSA API token is missing. Add a FOSSA API token in Settings.");
+  }
+  return value;
+}
+
+function requireRevision(revision: string): string {
+  const value = revision?.trim();
+  if (!value) {
+    throw new Error(
+      "A FOSSA revision is required. Read the project metadata first to get the last analyzed revision.",
+    );
+  }
+  return value;
+}
+
+function normalizeCount(count: number | undefined): number {
+  if (count === undefined) return DEFAULT_COUNT;
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error("FOSSA page count must be a positive integer.");
+  }
+  return Math.min(count, MAX_COUNT);
+}
+
+function normalizeCategories(
+  categories: readonly FossaCategory[] | undefined,
+): readonly FossaCategory[] {
+  const requested = categories ?? FOSSA_CATEGORIES;
+  const unique = [...new Set(requested)].filter((category) =>
+    (FOSSA_CATEGORIES as readonly string[]).includes(category),
+  );
+  if (unique.length === 0) {
+    throw new Error("FOSSA import needs at least one valid issue category.");
+  }
+  return FOSSA_CATEGORIES.filter((category) => unique.includes(category));
+}
+
+async function requestJson(
+  url: URL,
+  token: string,
+  request: FossaRequest | undefined,
+): Promise<unknown> {
+  if (request) return request(url);
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: "error",
+  }).catch((error: unknown) => {
+    throw new FossaApiError(
+      `The FOSSA request did not complete (${describeError(error)}). ` +
+        "Check the server URL and network connectivity.",
+      0,
+      { message: describeError(error) },
+    );
+  });
+
+  const body = await parseBody(response);
+  const status = response.status;
+  if (status === 202) {
+    // FOSSA reports "no results yet" with a build-status message; treat as empty.
+    return { __fossaEmpty: true, ...body };
+  }
+  if (status < 200 || status >= 300) {
+    const fosssaMessage = typeof body.message === "string" ? body.message : undefined;
+    throw new FossaApiError(
+      `FOSSA request failed (HTTP ${status})${fosssaMessage ? `: ${fosssaMessage}` : ""}. ` +
+        "Check the server URL, project locator, revision, and API token.",
+      status,
+      {
+        code: typeof body.code === "number" ? body.code : undefined,
+        name: typeof body.name === "string" ? body.name : undefined,
+        message: fosssaMessage,
+      },
+    );
+  }
+  return body;
+}
+
+/** Parses the JSON body, tolerating a non-JSON or empty response. */
+async function parseBody(
+  response: Response,
+): Promise<Partial<FossaErrorBody> & Record<string, unknown>> {
+  try {
+    const body: unknown = await response.json();
+    return isRecord(body) ? (body as Partial<FossaErrorBody> & Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return typeof error === "string" ? error : "unknown transport failure";
+}
+
+function buildQuery(base: URL, endpoint: string, params: Record<string, string | number>): URL {
+  const url = new URL(endpoint, base);
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    search.set(key, String(value));
+  }
+  url.search = search.toString();
+  return url;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function safeHttpsUrl(value: unknown): string | undefined {
+  const candidate = asString(value);
+  if (!candidate) return undefined;
+  try {
+    const url = new URL(candidate);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
+      return undefined;
+    }
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reads the issue status from the `projects[]` entry that matches the locator
+ * and revision under scan, falling back to the top-level `status`, then to
+ * `active`. FOSSA omits `status` on active issues, so absence means active.
+ */
+function resolveStatus(issue: Record<string, unknown>, locator: string, revision: string): string {
+  const projects = Array.isArray(issue.projects) ? issue.projects : [];
+  const match = projects.find(
+    (entry) =>
+      isRecord(entry) &&
+      entry.id === locator &&
+      (entry.revisionId === revision ||
+        (typeof entry.revisionId === "string" && entry.revisionId.endsWith(`$${revision}`))),
+  );
+  const fromProject = isRecord(match) ? asString(match.status) : undefined;
+  if (fromProject === "ignored" || fromProject === "active") return fromProject;
+  const topLevel = asString(issue.status);
+  if (topLevel === "ignored" || topLevel === "active") return topLevel;
+  return "active";
+}
+
+/** Builds the message body from the observed `details` plus quality rule notes. */
+function buildMessage(issue: Record<string, unknown>, status: string): string {
+  const title = asString(issue.title) ?? asString(issue.name);
+  const description =
+    asString(issue.details) ?? asString(issue.description) ?? asString(issue.summary);
+  const qualityRule = isRecord(issue.qualityRule) ? issue.qualityRule : undefined;
+  const notes = qualityRule ? asString(qualityRule.notes) : undefined;
+  const latestVersion = qualityRule ? asString(qualityRule.latestVersion) : undefined;
+  const issueType = asString(issue.type) ?? asString(issue.issue_type);
+
+  const parts = [
+    title && title !== description ? title : undefined,
+    description || (title && title !== description ? undefined : description),
+    notes,
+    latestVersion ? `Latest available version: ${latestVersion}` : undefined,
+  ].filter((part): part is string => Boolean(part));
+
+  const body = parts.join("\n\n") || issueType || "No description provided.";
+  return status === "ignored" ? `Ignored in FOSSA: ${body}` : body;
+}
+
+/**
+ * Maps one FOSSA issue payload to Agendo's `ScanningFinding`.
+ *
+ * `id` is category-scoped (`${category}:${numericId}`) so the same FOSSA issue
+ * can appear in three categories without colliding in the shared snapshot.
+ * `path` carries the package coordinate (name@version) because FOSSA findings
+ * are dependency-level, not file-level. `line` is always undefined.
+ */
+function toFinding(
+  issue: Record<string, unknown>,
+  category: FossaCategory,
+  base: URL,
+  locator: string,
+  status: string,
+): ScanningFinding {
+  const numericId = asNumber(issue.id);
+  if (numericId === undefined) {
+    throw new Error("Unexpected FOSSA issues response: an issue is missing its numeric id.");
+  }
+
+  const source = isRecord(issue.source) ? issue.source : {};
+  const packageName = asString(source.name) ?? asString(issue.package_name);
+  const version = asString(source.version);
+  const packageManager = asString(source.packageManager);
+  const coordinate = packageName ? `${packageName}${version ? `@${version}` : ""}` : locator;
+  const packageLabel = packageManager ? `${packageManager}:${coordinate}` : coordinate;
+
+  const severity = asString(issue.severity)?.toLowerCase() ?? "info";
+
+  return {
+    id: `${category}:${numericId}`,
+    rule: asString(issue.type) ?? asString(issue.issue_type) ?? `${category} issue`,
+    severity,
+    message: buildMessage(issue, status),
+    path: packageLabel,
+    url:
+      safeHttpsUrl(issue.url) ??
+      safeHttpsUrl(issue.html_url) ??
+      safeHttpsUrl(issue.link) ??
+      new URL(`issues/${category}/${numericId}`, base).toString(),
+  };
+}
+
+export async function fetchFossaProjectMetadata(
+  server: string,
+  locator: string,
+  token: string,
+  request?: FossaRequest,
+  ref?: string,
+): Promise<FossaProjectMetadata> {
+  const base = validateFossaUrl(server);
+  const raw = requireLocator(locator);
+  const url = new URL(`api/projects/${encodeLocatorPath(raw)}`, base);
+  if (ref) {
+    url.searchParams.set("ref", ref);
+    url.searchParams.set("ref_type", "branch");
+  }
+
+  const payload = await requestJson(url, requireToken(token), request);
+  if (!isRecord(payload)) {
+    throw new Error("Unexpected FOSSA project response: expected an object.");
+  }
+  const defaultBranch = asString(payload.default_branch);
+  if (!defaultBranch) {
+    throw new Error(
+      `FOSSA did not return a default branch for "${raw}". Check the project locator and token.`,
+    );
+  }
+  const tracking = payload.tracking_branches;
+  const trackingBranches = Array.isArray(tracking)
+    ? tracking.map((entry) => asString(entry)).filter((entry): entry is string => Boolean(entry))
+    : [];
+  const lastAnalyzedRevision = asString(payload.last_analyzed_revision);
+
+  return {
+    locator: raw,
+    defaultBranch,
+    trackingBranches,
+    ...(lastAnalyzedRevision ? { lastAnalyzedRevision } : {}),
+  };
+}
+
+function requireLocator(locator: string): string {
+  const value = locator?.trim();
+  if (!value) {
+    throw new Error("A FOSSA project locator is required (for example git+github.com/owner/repo).");
+  }
+  return value;
+}
+
+/** A project returned by the FOSSA discovery endpoint (`GET /api/v2/projects`). */
+export interface FossaDiscoveredProject {
+  /** Canonical FOSSA project id, preserved exactly as the server returned it. */
+  id: string;
+  title: string;
+  branch?: string;
+  type?: string;
+  public?: boolean;
+  /** FOSSA web URL for the project. */
+  url: string;
+}
+
+export interface FossaDiscoveryOptions {
+  /** API token for the bearer header. Never forwarded as a query parameter. */
+  token: string;
+  /** Exact-match locators, forwarded as repeated `locators[]` parameters. */
+  locators?: readonly string[];
+  /** Title filter forwarded as the `title` parameter. */
+  title?: string;
+  /** Page size forwarded as `count`. Clamped to 1..1000. */
+  count?: number;
+  /** Injectable request layer, mirroring `fetchSonarQube`. */
+  request?: FossaRequest;
+  reportProgress?: (message: string) => void;
+}
+
+export interface FossaDiscoveryResult {
+  /** Deduplicated projects across all fetched pages. */
+  projects: FossaDiscoveredProject[];
+  /** Total number of matching projects reported by FOSSA. */
+  total: number;
+}
+
+function normalizeDiscoveryCount(count: number | undefined): number {
+  if (count === undefined) return DISCOVERY_DEFAULT_COUNT;
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error("FOSSA page count must be a positive integer.");
+  }
+  return Math.min(count, DISCOVERY_MAX_COUNT);
+}
+
+/** Builds a `GET /api/v2/projects` URL with exact-match locator parameters. */
+function buildDiscoveryQuery(
+  base: URL,
+  locators: readonly string[],
+  title: string | undefined,
+  page: number,
+  count: number,
+): URL {
+  const url = new URL("api/v2/projects", base);
+  const search = new URLSearchParams();
+  // Locators are exact-match filters; forward them verbatim (no case folding).
+  for (const locator of locators) {
+    search.append("locators[]", locator);
+  }
+  if (title) {
+    search.set("title", title);
+  }
+  search.set("page", String(page));
+  search.set("count", String(count));
+  url.search = search.toString();
+  return url;
+}
+
+function toDiscoveredProject(entry: Record<string, unknown>, base: URL): FossaDiscoveredProject {
+  const id = asString(entry.id);
+  if (!id) {
+    throw new Error("Unexpected FOSSA projects response: a project is missing its id.");
+  }
+  const branch = asString(entry.branch);
+  const type = asString(entry.type);
+  return {
+    id,
+    title: asString(entry.title) ?? "",
+    url: safeHttpsUrl(entry.url) ?? new URL(`projects/${encodeLocatorPath(id)}`, base).toString(),
+    ...(branch ? { branch } : {}),
+    ...(type ? { type } : {}),
+    ...(typeof entry.public === "boolean" ? { public: entry.public } : {}),
+  };
+}
+
+/**
+ * Lists/searches FOSSA projects via `GET /api/v2/projects`. Locators and title
+ * are forwarded verbatim as query parameters; FOSSA performs the exact-match
+ * filtering server-side, so no case folding is applied here. Pagination stops
+ * when a page returns fewer than `count` results or the bounded page maximum
+ * is reached.
+ */
+export async function discoverFossaProjects(
+  server: string,
+  options: FossaDiscoveryOptions,
+): Promise<FossaDiscoveryResult> {
+  const base = validateFossaUrl(server);
+  const token = requireToken(options.token);
+  const count = normalizeDiscoveryCount(options.count);
+  const locators = (options.locators ?? []).map((locator) => locator.trim()).filter(Boolean);
+  const title = options.title?.trim();
+
+  const byId = new Map<string, FossaDiscoveredProject>();
+  let reportedTotal: number | undefined;
+
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    options.reportProgress?.(`Fetching FOSSA projects (page ${page})…`);
+    const url = buildDiscoveryQuery(base, locators, title, page, count);
+    const payload = await requestJson(url, token, options.request);
+
+    if (isRecord(payload) && payload.__fossaEmpty === true) {
+      // FOSSA reported "no results yet"; treat as empty.
+      break;
+    }
+    if (!isRecord(payload) || !Array.isArray(payload.projects)) {
+      throw new Error(
+        "Unexpected FOSSA projects response: expected an object with a `projects` array.",
+      );
+    }
+
+    const projects = payload.projects;
+    if (page === 1) {
+      const value = asNumber(payload.total);
+      reportedTotal = value === undefined ? undefined : Math.max(value, 0);
+    }
+
+    for (const entry of projects) {
+      if (!isRecord(entry)) {
+        throw new Error("Unexpected FOSSA projects response: a project entry is not an object.");
+      }
+      const project = toDiscoveredProject(entry, base);
+      if (!byId.has(project.id)) {
+        byId.set(project.id, project);
+      }
+    }
+
+    // Paginate until a page returns fewer than `count` results.
+    if (projects.length < count) break;
+    if (
+      page === MAX_PAGES &&
+      (reportedTotal === undefined || reportedTotal > MAX_PAGES * count)
+    ) {
+      throw new Error(
+        `FOSSA projects exceed ${MAX_PAGES * count} results. Narrow the locators or title filter.`,
+      );
+    }
+  }
+
+  return { projects: [...byId.values()], total: reportedTotal ?? byId.size };
+}
+
+export async function fetchFossaFindings(
+  server: string,
+  options: FossaScanOptions,
+): Promise<FossaScanResult> {
+  const base = validateFossaUrl(server);
+  const raw = requireLocator(options.locator);
+  const revision = requireRevision(options.revision);
+  const token = requireToken(options.token);
+  const categories = normalizeCategories(options.categories);
+  const count = normalizeCount(options.count);
+
+  const byId = new Map<string, ScanningFinding>();
+  let ignored = 0;
+  let message: string | undefined;
+
+  for (const category of categories) {
+    options.reportProgress?.(`Fetching ${category} issues from FOSSA…`);
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const params: Record<string, string | number> = {
+        category,
+        "scope[type]": "project",
+        "scope[id]": raw,
+        "scope[revision]": revision,
+        page,
+        count,
+        // Default to active + ignored so ignored issues are never silently dropped.
+        status: options.statusFilter ?? FOSSA_DEFAULT_STATUS,
+      };
+
+      const url = buildQuery(base, "api/v2/issues", params);
+      const payload = await requestJson(url, token, options.request);
+
+      if (isRecord(payload) && payload.__fossaEmpty === true) {
+        message = asString(payload.message) ?? "FOSSA returned no results for this scope.";
+        break;
+      }
+      if (!isRecord(payload) || !Array.isArray(payload.issues)) {
+        throw new Error(
+          "Unexpected FOSSA issues response: expected an object with an `issues` array.",
+        );
+      }
+
+      const issues = payload.issues;
+      for (const entry of issues) {
+        if (!isRecord(entry)) {
+          throw new Error("Unexpected FOSSA issues response: an issue entry is not an object.");
+        }
+        const status = resolveStatus(entry, raw, revision);
+        const finding = toFinding(entry, category, base, raw, status);
+        if (!byId.has(finding.id)) {
+          byId.set(finding.id, finding);
+          if (status === "ignored") ignored++;
+        }
+      }
+
+      // Paginate until a page returns fewer than `count` items.
+      if (issues.length < count) break;
+      if (page === MAX_PAGES) {
+        throw new Error(
+          `FOSSA ${category} issues exceed ${MAX_PAGES * count} results. No todos were imported.`,
+        );
+      }
+    }
+  }
+
+  const findings = [...byId.values()];
+  return {
+    scope: `${base.toString()}#${raw}`,
+    revision,
+    categories,
+    findings,
+    ignored,
+    ...(message && findings.length === 0 ? { message } : {}),
+  };
+}
