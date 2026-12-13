@@ -5,6 +5,7 @@
 ![Skill Version](https://img.shields.io/badge/skill-1.9.5-orange.svg)
 ![Canvas Version](https://img.shields.io/badge/canvas-0.1.18-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_shield)
 
 Agendo is a VS Code extension for managing Markdown-backed engineering work. Todos stay as ordinary
 files in your workspace, while the Activity Bar tree, board, work-session canvas, and optional
@@ -272,3 +273,6 @@ Requests](https://github.com/JakeRoxs/agendo/issues).
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+
+
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_large)
