@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p1
 issue_id: "sq-025"
 tags: [code-scanning, sonarqube]
@@ -12,7 +12,7 @@ scan_target: "src/todos/fossaApi.ts"
 scan_refreshed_at: "2026-12-14T04:30:37.408Z"
 scan_analysis_branch: "main"
 scan_analyzed_at: "2026-12-14T03:12:06.000Z"
-scan_review_required: true
+scan_review_required: false
 ---
 
 # src/todos/fossaApi.ts
@@ -518,6 +518,6 @@ req:verify-tests-20261214-sq025
 
 <!-- agendo:scan-resume:start -->
 **Current state:** Scanner results retrieved at 2026-12-14T04:30:37.408Z. Scanner findings: 5 resolved, 0 open, 0 unknown.
-**Next step:** Check the local-test verification criterion to complete this todo.
+**Next step:** All findings and recorded acceptance criteria are satisfied.
 <!-- agendo:scan-resume:end -->
 

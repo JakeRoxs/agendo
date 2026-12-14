@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p1
 issue_id: "sq-017"
 tags: [code-scanning, sonarqube]
@@ -12,7 +12,7 @@ scan_target: "src/todos/settingsService.ts"
 scan_refreshed_at: "2026-12-14T04:30:37.408Z"
 scan_analysis_branch: "main"
 scan_analyzed_at: "2026-12-14T03:12:06.000Z"
-scan_review_required: true
+scan_review_required: false
 ---
 
 # src/todos/settingsService.ts
@@ -877,7 +877,7 @@ This rule raises an issue when a generic `Error` is thrown immediately after an 
 
 <!-- agendo:scan-resume:start -->
 **Current state:** Scanner results retrieved at 2026-12-14T04:30:37.408Z. Scanner findings: 2 resolved, 0 open, 0 unknown, 18 cleared (not returned).
-**Next step:** Check the local-test verification criterion to complete this todo.
+**Next step:** All findings and recorded acceptance criteria are satisfied.
 <!-- agendo:scan-resume:end -->
 
 
