@@ -1553,6 +1553,18 @@ suite("native code scanning", () => {
     await repository.refresh();
     const completedTodo = repository.getTodos().find((candidate) => candidate.status === "completed");
     assert.ok(completedTodo);
+    const current = await readText(completedTodo.uri);
+    const legacy = current
+      .replace(
+        "- [x] Scan findings are resolved and cleared by the latest scanner results",
+        "- [x] Review each finding and address or document its disposition",
+      )
+      .replace(
+        "- [x] Verify changes with local tests",
+        "- [x] Verify changes with tests and a new scan",
+      );
+    await vscode.workspace.fs.writeFile(completedTodo.uri, Buffer.from(legacy));
+    await repository.refresh();
     const before = await readText(completedTodo.uri);
     const refreshedAt = /scan_refreshed_at: "([^"]+)"/.exec(before)?.[1];
     assert.ok(refreshedAt);
@@ -1567,7 +1579,49 @@ suite("native code scanning", () => {
     );
     assert.strictEqual(refreshed.outcomes[0].lifecycle.action, "refreshed");
     assert.strictEqual(await readText(completedTodo.uri), before);
+    assert.match(before, /- \[x\] Review each finding and address or document its disposition/);
     assert.strictEqual(/scan_refreshed_at: "([^"]+)"/.exec(before)?.[1], refreshedAt);
+  });
+
+  test("legacy gate migration does not refresh scanner metadata when findings are unchanged", async () => {
+    const options = { analyzedAt: "2026-12-01T00:00:00.000Z" };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "finding", options);
+    const todo = repository.getTodos()[0];
+    const initial = await readText(todo.uri);
+    const oldRetrievedAt = /scan_refreshed_at: "([^"]+)"/.exec(initial)?.[1];
+    assert.ok(oldRetrievedAt);
+    const legacy = initial
+      .replace(
+        "- [ ] Scan findings are resolved and cleared by the latest scanner results",
+        "- [ ] Review each finding and address or document its disposition",
+      )
+      .replace(
+        "- [ ] Verify changes with local tests",
+        "- [ ] Verify changes with tests and a new scan",
+      );
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(legacy));
+    await repository.refresh();
+
+    const refreshed = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [finding],
+      "finding",
+      { analyzedAt: "2026-12-02T00:00:00.000Z" },
+    );
+    assert.strictEqual(refreshed.outcomes[0].lifecycle.action, "updated");
+
+    const migrated = await readText(repository.getTodos()[0].uri);
+    assert.strictEqual(/scan_refreshed_at: "([^"]+)"/.exec(migrated)?.[1], oldRetrievedAt);
+    assert.match(migrated, new RegExp(`\\*\\*Retrieved:\\*\\* ${oldRetrievedAt}`));
+    assert.match(migrated, /- \[ \] Scan findings are resolved and cleared by the latest scanner results/);
+    assert.match(migrated, /- \[ \] Verify changes with local tests/);
+    assert.strictEqual(
+      (migrated.match(/ - Scanner import/g) ?? []).length,
+      (initial.match(/ - Scanner import/g) ?? []).length,
+    );
   });
 
   test("cancelled scanner todos are reported without transition", async () => {

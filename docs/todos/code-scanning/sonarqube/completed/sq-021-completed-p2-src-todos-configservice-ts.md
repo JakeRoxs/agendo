@@ -9,7 +9,7 @@ scan_source: sonarqube
 scan_scope: "https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351"
 scan_grouping: file
 scan_target: "src/todos/configService.ts"
-scan_refreshed_at: "2026-12-14T03:30:20.180Z"
+scan_refreshed_at: "2026-12-14T04:30:37.408Z"
 scan_analysis_branch: "main"
 scan_analyzed_at: "2026-12-14T03:12:06.000Z"
 scan_review_required: false
@@ -22,7 +22,7 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-12-14T03:30:20.180Z
+**Retrieved:** 2026-12-14T04:30:37.408Z
 
 **Branch:** main
 
@@ -114,7 +114,7 @@ class Person {
 *   TypeScript Documentation - [readonly](https://www.typescriptlang.org/docs/handbook/2/classes.html#readonly)
 
 <!-- agendo:scan-snapshot
-{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/configService.ts","version":1,"retrievedAt":"2026-12-14T03:30:20.180Z","analysisBranch":"main","analyzedAt":"2026-12-14T03:12:06.000Z","findings":[{"id":"4de8c6fd-c1b6-4864-b779-bd891a5da748","rule":"typescript:S2933","severity":"MAJOR","message":"Mark this member as `readonly`.","path":"src/todos/configService.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=4de8c6fd-c1b6-4864-b779-bd891a5da748","resolved":true,"returned":true}],"rules":[{"id":"typescript:S2933","title":"Fields that are only assigned in the constructor should be \"readonly\"","description":"#### How to fix it\n\nMark the given field with the `readonly` modifier.\n\nFor JavaScript and TypeScript, [S2933](/coding_rules#rule_key=javascript%3AS2933) reports one issue per class and uses secondary locations for each field that should be marked `readonly`.\n\n##### Noncompliant code example\n\n```\nclass Person { // Noncompliant: Mark this member as `readonly`.\n  private birthYear: number;\n\n  constructor(birthYear: number) {\n    this.birthYear = birthYear;\n  }\n}\n```\n\n##### Compliant solution\n\n```\nclass Person {\n  private readonly birthYear: number;\n\n  constructor(birthYear: number) {\n    this.birthYear = birthYear;\n  }\n}\n```\n\nWhen more than one field in the same class should be marked `readonly`, the issue remains on the class and each affected field is listed as a secondary location.\n\n```\nclass Person { // Noncompliant: Mark these members as `readonly`.\n  private birthYear: number;\n  private age: number;\n\n  constructor(birthYear: number, age: number) {\n    this.birthYear = birthYear;\n    this.age = age;\n  }\n}\n```\n\n```\nclass Person {\n  private readonly birthYear: number;\n  private readonly age: number;\n\n  constructor(birthYear: number, age: number) {\n    this.birthYear = birthYear;\n    this.age = age;\n  }\n}\n```\n\n#### Why is this an issue?\n\n`readonly` fields can only be assigned in a class constructor. If a class has a field that’s not marked `readonly` but is only set in the constructor, it could cause confusion about the field’s intended use. To avoid confusion, such fields should be marked `readonly` to make their intended use explicit, and to prevent future maintainers from inadvertently changing their use.\n\n#### References\n\n##### Documentation\n\n*   [typescript-eslint](https://typescript-eslint.io/) - Rule [prefer-readonly](https://github.com/typescript-eslint/typescript-eslint/blob/main/packages/eslint-plugin/docs/rules/prefer-readonly.mdx)\n*   TypeScript Documentation - [readonly](https://www.typescriptlang.org/docs/handbook/2/classes.html#readonly)"}]}
+{"source":"sonarqube","scope":"https://sonarqube.jakesws.xyz/#JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/configService.ts","version":1,"retrievedAt":"2026-12-14T04:30:37.408Z","analysisBranch":"main","analyzedAt":"2026-12-14T03:12:06.000Z","findings":[{"id":"4de8c6fd-c1b6-4864-b779-bd891a5da748","rule":"typescript:S2933","severity":"MAJOR","message":"Mark this member as `readonly`.","path":"src/todos/configService.ts","url":"https://sonarqube.jakesws.xyz/project/issues?id=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351&issues=4de8c6fd-c1b6-4864-b779-bd891a5da748","resolved":true,"returned":true}],"rules":[{"id":"typescript:S2933","title":"Fields that are only assigned in the constructor should be \"readonly\"","description":"#### How to fix it\n\nMark the given field with the `readonly` modifier.\n\nFor JavaScript and TypeScript, [S2933](/coding_rules#rule_key=javascript%3AS2933) reports one issue per class and uses secondary locations for each field that should be marked `readonly`.\n\n##### Noncompliant code example\n\n```\nclass Person { // Noncompliant: Mark this member as `readonly`.\n  private birthYear: number;\n\n  constructor(birthYear: number) {\n    this.birthYear = birthYear;\n  }\n}\n```\n\n##### Compliant solution\n\n```\nclass Person {\n  private readonly birthYear: number;\n\n  constructor(birthYear: number) {\n    this.birthYear = birthYear;\n  }\n}\n```\n\nWhen more than one field in the same class should be marked `readonly`, the issue remains on the class and each affected field is listed as a secondary location.\n\n```\nclass Person { // Noncompliant: Mark these members as `readonly`.\n  private birthYear: number;\n  private age: number;\n\n  constructor(birthYear: number, age: number) {\n    this.birthYear = birthYear;\n    this.age = age;\n  }\n}\n```\n\n```\nclass Person {\n  private readonly birthYear: number;\n  private readonly age: number;\n\n  constructor(birthYear: number, age: number) {\n    this.birthYear = birthYear;\n    this.age = age;\n  }\n}\n```\n\n#### Why is this an issue?\n\n`readonly` fields can only be assigned in a class constructor. If a class has a field that’s not marked `readonly` but is only set in the constructor, it could cause confusion about the field’s intended use. To avoid confusion, such fields should be marked `readonly` to make their intended use explicit, and to prevent future maintainers from inadvertently changing their use.\n\n#### References\n\n##### Documentation\n\n*   [typescript-eslint](https://typescript-eslint.io/) - Rule [prefer-readonly](https://github.com/typescript-eslint/typescript-eslint/blob/main/packages/eslint-plugin/docs/rules/prefer-readonly.mdx)\n*   TypeScript Documentation - [readonly](https://www.typescriptlang.org/docs/handbook/2/classes.html#readonly)"}]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -132,10 +132,15 @@ class Person {
 
 
 - [x] Review each finding and document its local disposition
-- [x] Verify changes with tests and a new scan
+- [x] Verify changes with local tests
+- [x] Scan findings are resolved and cleared by the latest scanner results
 
 
 ## Work Log
+
+### 2026-12-14T04:30:37.408Z - Scanner import
+
+Scanner findings: 1 resolved, 0 open, 0 unknown.
 
 ### 2026-12-14T03:30:20.180Z - Scanner import
 
@@ -165,7 +170,7 @@ Scanner findings: 1 resolved, 0 open, 0 unknown.
 **Next step:** Run a fresh full SonarQube scan and verify S2933 clearance; do not complete before scan confirmation.
 
 <!-- agendo:scan-resume:start -->
-**Current state:** Scanner results retrieved at 2026-12-14T03:30:20.180Z. Scanner findings: 1 resolved, 0 open, 0 unknown.
+**Current state:** Scanner results retrieved at 2026-12-14T04:30:37.408Z. Scanner findings: 1 resolved, 0 open, 0 unknown.
 **Next step:** All findings and recorded acceptance criteria are satisfied.
 <!-- agendo:scan-resume:end -->
 

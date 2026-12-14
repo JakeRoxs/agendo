@@ -285,6 +285,7 @@ function updateImportNotes(
   summary: string,
   nextStep: string,
   statusChange: string,
+  recordScannerImport: boolean,
 ): string {
   const eol = content.includes("\r\n") ? "\r\n" : "\n";
   const withResume = updateTodoSection(content, "Resume Context", (previous) => {
@@ -303,6 +304,7 @@ function updateImportNotes(
     const priorContext = end < 0 ? `### Previous context${eol}${eol}${notes}` : notes;
     return `${priorContext}${eol}${eol}${context}`;
   });
+  if (!recordScannerImport) return withResume;
   return updateTodoSection(withResume, "Work Log", (previous) =>
     [`### ${retrievedAt} - Scanner import`, "", summary + statusChange, "", previous].join(eol),
   );
@@ -1328,6 +1330,7 @@ function processExistingImportGroup(
   snapshot: ScanningSnapshot,
   observations: ScanningFinding[],
   changed: boolean,
+  outcomeSnapshot: ScanningSnapshot = snapshot,
 ): ImportGroupWrite {
   const { source, grouping } = context.provenance;
   const { resolved, open, unknown, clearedByAbsence } = importFindingCounts(snapshot);
@@ -1368,6 +1371,7 @@ function processExistingImportGroup(
     summary,
     nextStep,
     statusChange,
+    changed,
   );
   const content = writeScanningProvenance(annotated, snapshot, review);
   const transition = planTransition({
@@ -1381,15 +1385,18 @@ function processExistingImportGroup(
   });
   // Do not rewrite a todo when neither the snapshot nor reconciled scanner
   // state changed. A new fetch timestamp alone is not a material change.
-  const materialChange = materialImportChange(
-    changed,
-    transition,
-    groupChanged,
-    nextStepChanged,
-    criteriaChanged,
-    findingsChecklistChanged,
-    todo.frontmatter.scan_review_required !== review,
-  );
+  const stableCompletedTodo = todo.status === "completed" && !changed && status === "completed";
+  const materialChange = stableCompletedTodo
+    ? false
+    : materialImportChange(
+        changed,
+        transition,
+        groupChanged,
+        nextStepChanged,
+        criteriaChanged,
+        findingsChecklistChanged,
+        todo.frontmatter.scan_review_required !== review,
+      );
   const autoCompleted = status === "completed" && todo.status !== status;
   const reopened = status === "in-progress" && todo.status === "completed";
   const action = importLifecycleAction(todo.status, autoCompleted, reopened, materialChange);
@@ -1405,7 +1412,7 @@ function processExistingImportGroup(
     outcome: {
       todoId: todo.id,
       findingCounts: { resolved, open, unknown: remainingUnknown, clearedByAbsence: cleared },
-      ...importOutcomeMetadata(snapshot),
+      ...importOutcomeMetadata(outcomeSnapshot),
       completionEligible: canComplete && todo.status !== "cancelled",
       lifecycle: {
         before: todo.status,
@@ -1501,6 +1508,9 @@ async function processImportGroup(
         }),
       ),
     );
+  const persistedSnapshot = previous && !changed
+    ? { ...snapshot, retrievedAt: previous.retrievedAt, analyzedAt: previous.analyzedAt }
+    : snapshot;
   const rules = new Map(snapshot.rules.map((rule) => [rule.id, rule]));
   const observations = snapshot.findings.map(({ returned: _returned, ...finding }) => ({
     ...finding,
@@ -1511,7 +1521,14 @@ async function processImportGroup(
   if (todo && before !== undefined) {
     return {
       write: processExistingImportGroup(
-        context, key, alerts, { todo, before, previous }, snapshot, observations, changed,
+        context,
+        key,
+        alerts,
+        { todo, before, previous },
+        persistedSnapshot,
+        observations,
+        changed,
+        snapshot,
       ),
       changes,
       nextId,
@@ -1592,6 +1609,7 @@ function newImportWrite(
       `Scanner findings: ${resolved} resolved, ${open} open, ${unknown} unknown.`,
       importNextStep(undefined, allResolved, true, false),
       "",
+      true,
     ),
     snapshot,
     true,
