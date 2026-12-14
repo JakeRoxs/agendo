@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: ready
 priority: p1
 issue_id: "sq-017"
 tags: [code-scanning, sonarqube]
@@ -860,7 +860,7 @@ This rule raises an issue when a generic `Error` is thrown immediately after an 
 - [x] Verify local behavior with regression tests
 - [x] Confirm finding clearance with a fresh full-project SonarQube scan
 - [x] Cover TypeError validation, asynchronous write-before-refresh ordering, and supplementary Unicode/control-character paths with regression tests
-- [ ] Verify changes with local tests
+- [x] Verify changes with local tests
 
 
 ## Related File Work
@@ -932,3 +932,10 @@ Scanner findings: 0 resolved, 0 open, 0 unknown, 18 cleared (not returned).
 - `npm test` passed: 563 tests; `npm run compile` passed; `git diff --check` passed.
 - The imported 2026-11-26 snapshot is retrieved existing data, not a fresh analysis. Kept full-project scan verification unchecked and status at ready.
 
+
+
+### 2026-12-14T04:47:20.010Z
+
+Ran npm test: 733 passing, 1 pending; pretest compile and full lint passed. Local-test verification is now satisfied.
+
+req:verify-tests-20261214-sq017

@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: ready
 priority: p1
 issue_id: "sq-001"
 tags: [code-scanning, sonarqube]
@@ -967,7 +967,7 @@ Regular expression engines rely on backtracking to evaluate patterns against inp
 ### End Findings
 
 - [x] Scan findings are resolved and cleared by the latest scanner results
-- [ ] Verify changes with local tests
+- [x] Verify changes with local tests
 
 
 ## Resume Context
@@ -1064,3 +1064,10 @@ Scanner findings: 7 resolved, 0 open, 0 unknown, 11 cleared (not returned).
 - `npm run compile`, `npm test` (563 passing), `npm run test:canvas` (301 passing), and `git diff --check` pass.
 - No fresh Sonar analysis is available. Keep S3776/duplication and scan confirmation open.
 
+
+
+### 2026-12-14T04:47:19.999Z
+
+Ran npm test: 733 passing, 1 pending; pretest compile and full lint passed. Local-test verification is now satisfied.
+
+req:verify-tests-20261214-sq001

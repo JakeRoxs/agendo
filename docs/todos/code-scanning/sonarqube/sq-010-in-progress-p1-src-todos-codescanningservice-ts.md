@@ -1290,7 +1290,7 @@ Regular expression engines rely on backtracking to evaluate patterns against inp
 - [x] Scan findings are resolved and cleared by the latest scanner results
 - [x] Verify local behavior with regression tests
 - [ ] Confirm finding clearance with a fresh full-project SonarQube scan
-- [ ] Verify changes with local tests
+- [x] Verify changes with local tests
 
 
 ## Work Log
@@ -1395,6 +1395,13 @@ Scanner findings: 13 resolved, 0 open, 0 unknown, 19 cleared (not returned).
 - `npm test` passed: 563 tests; `npm run compile` passed; `git diff --check` passed.
 - The imported 2026-11-26 snapshot is retrieved existing data, not a fresh analysis. Kept scan verification unchecked and status at ready.
 
+
+
+### 2026-12-14T04:47:20.005Z
+
+Ran npm test: 733 passing, 1 pending; pretest compile and full lint passed. Local-test verification is now satisfied; fresh full-project scan criterion remains open.
+
+req:verify-tests-20261214-sq010
 
 ## Resume Context
 

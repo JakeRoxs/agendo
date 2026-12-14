@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p1
 issue_id: "cql-006"
 tags: [code-scanning, codeql]
@@ -52,7 +52,7 @@ Review these scanner findings and verify any fix before completing this todo.
 ### End Findings
 
 - [x] Review each finding and address or document its disposition
-- [ ] Verify changes with tests and a new scan
+- [x] Verify changes with tests and a new scan
 
 
 ## Work Log
