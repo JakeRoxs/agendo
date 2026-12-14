@@ -1183,6 +1183,182 @@ suite("native code scanning", () => {
     );
   });
 
+  test("per-todo outcomes expose sanitized reconciliation state for new imports", async () => {
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      finding,
+    ]);
+    assert.strictEqual(result.todoCount, 1);
+    assert.strictEqual(result.outcomes.length, 1);
+    const outcome = result.outcomes[0];
+    assert.strictEqual(outcome.todoId, "cql-001");
+    assert.deepStrictEqual(outcome.findingCounts, {
+      resolved: 0,
+      open: 0,
+      unknown: 1,
+      clearedByAbsence: 0,
+    });
+    assert.strictEqual(outcome.lifecycle.action, "created");
+    assert.strictEqual(outcome.lifecycle.after, "pending");
+    assert.strictEqual(outcome.lifecycle.before, undefined);
+    assert.strictEqual(outcome.completionEligible, false);
+    assert.ok(Number.isFinite(Date.parse(outcome.retrievedAt)));
+    assert.strictEqual(outcome.analyzedAt, undefined);
+    assert.strictEqual(outcome.revision, undefined);
+    // The wire contract must never carry raw scanner details.
+    const serialized = JSON.stringify(result.outcomes);
+    assert.ok(!serialized.includes(finding.message));
+    assert.ok(!serialized.includes(finding.url));
+    assert.ok(!serialized.includes("owner/repo"));
+    assert.ok(!serialized.includes(finding.rule));
+  });
+
+  test("outcomes cover every group in a multi-group import", async () => {
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [
+        { ...finding, id: "42" },
+        { ...finding, id: "43", rule: "js/second" },
+      ],
+      "rule",
+    );
+    assert.strictEqual(result.todoCount, 2);
+    assert.strictEqual(result.outcomes.length, 2);
+    assert.deepStrictEqual(
+      result.outcomes.map((outcome) => outcome.todoId).sort(),
+      ["cql-001", "cql-002"],
+    );
+  });
+
+  test("refresh outcomes distinguish no-op refreshes from material updates", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    const noop = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      finding,
+    ]);
+    assert.strictEqual(noop.outcomes[0].lifecycle.action, "refreshed");
+    assert.strictEqual(noop.outcomes[0].lifecycle.before, "pending");
+    assert.strictEqual(noop.outcomes[0].lifecycle.after, "pending");
+    const changed = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, message: "Updated evidence" },
+    ]);
+    assert.strictEqual(changed.outcomes[0].lifecycle.action, "updated");
+    assert.deepStrictEqual(changed.outcomes[0].findingCounts, {
+      resolved: 0,
+      open: 0,
+      unknown: 1,
+      clearedByAbsence: 0,
+    });
+  });
+
+  test("outcomes carry scanner metadata only when the import provides it", async () => {
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      finding,
+    ], "file", {
+      revision: "abc123",
+      analyzedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const outcome = result.outcomes[0];
+    assert.strictEqual(outcome.revision, "abc123");
+    assert.strictEqual(outcome.analyzedAt, "2026-01-01T00:00:00.000Z");
+  });
+
+  test("findings without a scanner-reported state are classified as unknown", async () => {
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, resolved: undefined },
+    ]);
+    assert.deepStrictEqual(result.outcomes[0].findingCounts, {
+      resolved: 0,
+      open: 0,
+      unknown: 1,
+      clearedByAbsence: 0,
+    });
+  });
+
+  test("findings no longer returned by the scanner are cleared by absence", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", []);
+    assert.deepStrictEqual(result.outcomes[0].findingCounts, {
+      resolved: 0,
+      open: 0,
+      unknown: 0,
+      clearedByAbsence: 1,
+    });
+    assert.strictEqual(result.outcomes[0].lifecycle.action, "updated");
+  });
+
+  test("resolved scanner findings alone do not complete a todo with pending verification", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    const todo = repository.getTodos()[0];
+    const pendingVerification = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+    );
+    assert.strictEqual(pendingVerification.outcomes[0].completionEligible, false);
+    assert.strictEqual(pendingVerification.outcomes[0].findingCounts.resolved, 1);
+    assert.strictEqual(pendingVerification.outcomes[0].lifecycle.action, "updated");
+
+    const content = await readText(todo.uri);
+    const checked = content
+      .replace(
+        "- [ ] Review each finding and address or document its disposition",
+        "- [x] Review each finding and address or document its disposition",
+      )
+      .replace(
+        "- [ ] Verify changes with tests and a new scan",
+        "- [x] Verify changes with tests and a new scan",
+      );
+    assert.notStrictEqual(checked, content);
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(checked));
+    await repository.refresh();
+
+    const completed = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+    );
+    const outcome = completed.outcomes[0];
+    assert.strictEqual(outcome.completionEligible, true);
+    assert.strictEqual(outcome.lifecycle.action, "auto_completed");
+    assert.strictEqual(outcome.lifecycle.before, "pending");
+    assert.strictEqual(outcome.lifecycle.after, "completed");
+    assert.strictEqual(completed.autoCompleted, 1);
+
+    const reopened = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [finding],
+    );
+    assert.strictEqual(reopened.outcomes[0].lifecycle.action, "reopened");
+    assert.strictEqual(reopened.outcomes[0].lifecycle.before, "completed");
+    assert.strictEqual(reopened.outcomes[0].lifecycle.after, "in-progress");
+    assert.strictEqual(reopened.outcomes[0].completionEligible, false);
+  });
+
+  test("cancelled scanner todos are reported without transition", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    const status = new StatusService(config, repository);
+    await status.setStatus(repository.getTodos()[0], "cancelled");
+    await repository.refresh();
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      finding,
+    ]);
+    const outcome = result.outcomes[0];
+    assert.strictEqual(outcome.lifecycle.action, "cancelled_unchanged");
+    assert.strictEqual(outcome.lifecycle.before, "cancelled");
+    assert.strictEqual(outcome.lifecycle.after, "cancelled");
+    assert.strictEqual(outcome.completionEligible, false);
+  });
+
   test("all scanner lifecycle folders are discovered, linked, and retain the source on transition", async () => {
     await importScanningFindings(config, repository, "sonarqube", "server#project", [finding]);
     const status = new StatusService(config, repository);

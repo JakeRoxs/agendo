@@ -127,6 +127,57 @@ suite("fossa api adapter", () => {
     await assert.rejects(fetchFossaProjectMetadata(SERVER, "  ", "token"), /locator is required/);
   });
 
+  test("metadata normalizes a locator-qualified revision to the raw commit SHA", async () => {
+    const { request } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: [],
+      last_analyzed_revision: `${LOCATOR}$${REVISION}`,
+    }));
+    const metadata = await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request);
+    // Downstream, this revision is sent as `scope[revision]`; forwarding the
+    // qualified form causes FOSSA to report `locator$locator$sha` not found.
+    assert.strictEqual(metadata.lastAnalyzedRevision, REVISION);
+  });
+
+  test("metadata rejects a locator-qualified revision from a foreign locator", async () => {
+    const { request } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: [],
+      last_analyzed_revision: "git+github.com/other/repo$abc123",
+    }));
+    await assert.rejects(
+      fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request),
+      /unexpected locator-qualified revision/,
+    );
+  });
+
+  test("metadata rejects a locator-qualified revision with no commit id", async () => {
+    const { request } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: [],
+      last_analyzed_revision: `${LOCATOR}$`,
+    }));
+    await assert.rejects(
+      fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request),
+      /no commit id/,
+    );
+  });
+
+  test("findings reject a locator-qualified revision passed to scope[revision]", async () => {
+    const { request, calls } = recorder(() => ({ issues: [] }));
+    await assert.rejects(
+      fetchFossaFindings(SERVER, {
+        locator: LOCATOR,
+        revision: `${LOCATOR}$${REVISION}`,
+        token: "token",
+        request,
+        categories: ["quality"],
+      }),
+      /looks locator-qualified/,
+    );
+    assert.strictEqual(calls.length, 0);
+  });
+
   test("sends the documented query parameters for every category", async () => {
     const { request, calls } = recorder(() => ({ issues: [] }));
     const result = await fetchFossaFindings(SERVER, {

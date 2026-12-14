@@ -7,10 +7,16 @@ import * as vscode from "vscode";
 import type { GetProblemsParams, GetProblemsResult } from "../mcp/diagnosticsService";
 import {
   DiagnosticsService,
+  McpError,
   normalizeFolderKey,
   ProblemErrorCode,
 } from "../mcp/diagnosticsService";
 import { IpcBridge, windowsNamedPipe } from "../mcp/ipcBridge";
+import type {
+  ScanningImportMcpRequest,
+  ScanningImportMcpResult,
+} from "../mcp/scanningImportContract";
+import { ScanningImportError } from "../mcp/scanningImportContract";
 
 function makeUri(path: string): vscode.Uri {
   return vscode.Uri.file(path);
@@ -1936,6 +1942,388 @@ suite("mcpProblems", () => {
       for (const r of restore) {
         r();
       }
+    }
+  });
+
+  test("IpcBridge dispatches import_scanning to the injected callback with a fixed request", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    const received: ScanningImportMcpRequest[] = [];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async (request) => {
+          received.push(request);
+          return {
+            source: request.source,
+            created: 1,
+            updated: 0,
+            refreshed: 0,
+            autoCompleted: 0,
+            reopened: 0,
+            reviewRequiredCount: 0,
+            todoCount: 1,
+            outcomes: [],
+            outcomesTruncated: false,
+          };
+        },
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 91,
+        method: "import_scanning",
+        params: { source: "codeql", workspaceRoot: "/ws", rootMode: "workspace" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      assert.strictEqual(response.id, 91);
+      assert.deepStrictEqual(received, [{ source: "codeql", workspaceRoot: "/ws", rootMode: "workspace" }]);
+      assert.strictEqual((response.result as ScanningImportMcpResult).source, "codeql");
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge rejects an invalid scanning source", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async () => {
+          throw new Error("callback must not be reached");
+        },
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 92,
+        method: "import_scanning",
+        params: { source: "github", workspaceRoot: "/ws", rootMode: "workspace" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, false);
+      assert.strictEqual(response.id, 92);
+      assert.strictEqual(response.error?.code, "invalid_source");
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge refuses a manual root for import_scanning", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async () => {
+          throw new Error("callback must not be reached");
+        },
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 93,
+        method: "import_scanning",
+        params: { source: "codeql", workspaceRoot: "/ws", rootMode: "manual" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, false);
+      assert.strictEqual(response.id, 93);
+      assert.strictEqual(response.error?.code, "manual_root_not_supported");
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge rejects a workspace root it does not publish", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async () => {
+          throw new Error("callback must not be reached");
+        },
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 94,
+        method: "import_scanning",
+        params: { source: "codeql", workspaceRoot: "/somewhere/else", rootMode: "workspace" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, false);
+      assert.strictEqual(response.id, 94);
+      assert.strictEqual(response.error?.code, "invalid_workspace");
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge ignores unknown params on import_scanning", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    const received: ScanningImportMcpRequest[] = [];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async (request) => {
+          received.push(request);
+          return {
+            source: request.source,
+            created: 0,
+            updated: 0,
+            refreshed: 0,
+            autoCompleted: 0,
+            reopened: 0,
+            reviewRequiredCount: 0,
+            todoCount: 0,
+            outcomes: [],
+            outcomesTruncated: false,
+          };
+        },
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 95,
+        method: "import_scanning",
+        params: {
+          source: "fossa",
+          workspaceRoot: "/ws",
+          rootMode: "workspace",
+          token: "super-secret",
+          url: "https://fossa.example.com",
+          project: "acme",
+          branch: "main",
+          groupBy: "status",
+        },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      // Only the three contract fields reach the callback.
+      assert.deepStrictEqual(received, [{ source: "fossa", workspaceRoot: "/ws", rootMode: "workspace" }]);
+      const wire = JSON.stringify(response.result);
+      assert.ok(!wire.includes("super-secret"));
+      assert.ok(!wire.includes("fossa.example.com"));
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge reports editor_unavailable when no import callback is configured", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 96,
+        method: "import_scanning",
+        params: { source: "codeql", workspaceRoot: "/ws", rootMode: "workspace" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, false);
+      assert.strictEqual(response.id, 96);
+      assert.strictEqual(response.error?.code, "editor_unavailable");
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge propagates a stable scanner error code from the callback", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async () => {
+          throw new McpError("scanner_failed", "SonarQube returned HTTP 503 for the configured project.");
+        },
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 97,
+        method: "import_scanning",
+        params: { source: "sonarqube", workspaceRoot: "/ws", rootMode: "workspace" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, false);
+      assert.strictEqual(response.id, 97);
+      assert.strictEqual(response.error?.code, "scanner_failed");
+      assert.ok(response.error?.message.includes("HTTP 503"));
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge preserves typed headless import errors", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async () => {
+          throw new ScanningImportError("auth_required", "FOSSA credentials are unavailable.");
+        },
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 98,
+        method: "import_scanning",
+        params: { source: "fossa", workspaceRoot: "/ws", rootMode: "workspace" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, false);
+      assert.strictEqual(response.id, 98);
+      assert.strictEqual(response.error?.code, "auth_required");
+      assert.strictEqual(response.error?.message, "FOSSA credentials are unavailable.");
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
+    }
+  });
+
+  test("IpcBridge truncates scanning outcomes on overflow", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+      mockMcpProblemsEnabled(),
+    ];
+    const oversizedId = "x".repeat(5_000);
+    let bridge: IpcBridge | undefined;
+    try {
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: fs.mkdtempSync(path.join(tmpdir(), "agendo-scan-test-")), workspace: "/ws" }],
+        importScanning: async () => ({
+          source: "codeql" as const,
+          created: 7,
+          updated: 3,
+          refreshed: 1,
+          autoCompleted: 0,
+          reopened: 0,
+          reviewRequiredCount: 2,
+          todoCount: 11,
+          outcomes: Array.from({ length: 500 }, (_, i) => ({
+            todoId: `${i}-${oversizedId}`,
+            findingCounts: { resolved: 0, open: 0, unknown: 0, clearedByAbsence: 0 },
+            retrievedAt: "2026-01-01T00:00:00Z",
+            completionEligible: false,
+            lifecycle: { after: "pending" as const, action: "created" as const },
+          })),
+          outcomesTruncated: false,
+        }),
+      });
+      const endpoint = bridge.getEndpoint();
+      await waitForListening(endpoint);
+
+      const socket = net.createConnection(endpoint);
+      const response = await requestResponse(socket, {
+        id: 98,
+        method: "import_scanning",
+        params: { source: "codeql", workspaceRoot: "/ws", rootMode: "workspace" },
+      });
+      socket.end();
+
+      assert.strictEqual(response.ok, true);
+      const result = response.result as ScanningImportMcpResult;
+      // Counts stay authoritative; only the per-todo detail is dropped.
+      assert.strictEqual(result.created, 7);
+      assert.strictEqual(result.todoCount, 11);
+      assert.strictEqual(result.outcomesTruncated, true);
+      assert.ok(result.outcomes.length < 500);
+    } finally {
+      bridge?.dispose();
+      for (const r of restore) r();
     }
   });
 

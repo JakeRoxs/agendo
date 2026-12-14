@@ -6,6 +6,11 @@ import type { BusyIndicator } from "./busyIndicator";
 import { Command } from "./commands";
 import { get, Settings, set, setDefault } from "./configuration";
 import { installMcpServer } from "./mcp/installServer";
+import { ScanningImportError } from "./mcp/scanningImportContract";
+import type {
+  ScanningImportMcpRequest,
+  ScanningImportMcpResult,
+} from "./mcp/scanningImportContract";
 import {
   type AccomplishmentsFilter,
   buildAccomplishmentsPacket,
@@ -388,6 +393,14 @@ function readSavedScanningImport(
   const rootId =
     services.rootRegistry?.getActiveRoot()?.id ??
     (normalizedRootId || "/");
+  return readSavedScanningImportForRoot(context, rootId, source);
+}
+
+function readSavedScanningImportForRoot(
+  context: vscode.ExtensionContext,
+  rootId: string,
+  source: SavedScanningImport["source"],
+): { key: string; value?: SavedScanningImport } {
   const legacyKey = `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
   const key = `agendo.codeScanningImportBySource.${encodeURIComponent(rootId)}.${source}`;
   const saved = validateSavedScanningImport(context.workspaceState.get<unknown>(key));
@@ -892,7 +905,76 @@ async function promptScanningGrouping(
         ? "Default: by package. Changing grouping creates separate todos; previous imports remain."
         : "Default: by file. Changing grouping creates separate todos; previous imports remain.",
       },
+  );
+}
+
+async function executeScanningImport(
+  config: ConfigService,
+  repository: TodoRepository,
+  workspace: vscode.WorkspaceFolder,
+  selection: ScanningSelection,
+  reportProgress?: (message: string) => void,
+  isCancellationRequested?: () => boolean,
+): Promise<{
+  scan: NonNullable<Awaited<ReturnType<typeof loadScanningFindings>>>;
+  result: Awaited<ReturnType<typeof importScanningFindings>>;
+}> {
+  const { source, sonar, fossa, branch, grouping } = selection;
+  const scan = await loadScanningFindings(
+    repository,
+    workspace,
+    source,
+    sonar,
+    fossa,
+    branch.branch,
+    grouping.grouping,
+    { reportProgress },
+  );
+  if (!scan) {
+    throw new ScanningImportError(
+      "scanner_failed",
+      "The scanner did not return results for the saved configuration.",
     );
+  }
+  if (isCancellationRequested?.()) {
+    throw new ScanningImportCancelledError();
+  }
+  reportProgress?.("Preparing findings…");
+  const result = await importScanningFindings(
+    config,
+    repository,
+    source.source,
+    scan.scope,
+    scan.findings,
+    grouping.grouping,
+    {
+      branch: branch.branch,
+      revision: scan.revision,
+      analyzedAt: scan.analyzedAt,
+      analysisBranch: scan.analysisBranch,
+      isCancellationRequested,
+      onWriting: () => reportProgress?.("Writing todos…"),
+      onProgress: ({ completed, total, label }) => {
+        reportProgress?.(
+          total === 0
+            ? "No findings to import"
+            : `Preparing groups: ${completed}/${total} · ${label}`,
+        );
+      },
+    },
+  );
+  return { scan, result };
+}
+
+function savedScanningImportFromSelection(selection: ScanningSelection): SavedScanningImport {
+  const { source, sonar, fossa, branch, grouping } = selection;
+  return {
+    source: source.source,
+    branch: branch.branch,
+    grouping: grouping.grouping,
+    ...(sonar ? { sonar: { server: sonar.server, project: sonar.project, cli: sonar.cli } } : {}),
+    ...(fossa ? { fossa: { project: fossa.project } } : {}),
+  };
 }
 
 async function runScanningImport(
@@ -903,65 +985,190 @@ async function runScanningImport(
   selection: ScanningSelection,
 ): Promise<void> {
   const { config, repository } = services;
-  const { source, sonar, fossa, branch, grouping } = selection;
+  const { source, branch, grouping } = selection;
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Importing ${source.label} todos...` },
     async (progress, token) => {
-      const scan = await loadScanningFindings(
-        repository, workspace, source, sonar, fossa, branch.branch, grouping.grouping,
-        { reportProgress: (message) => progress.report({ message }) },
-      );
-      if (!scan) return;
-      if (token.isCancellationRequested) {
-        vscode.window.showInformationMessage(`${source.label} import cancelled before any todos were written.`);
-        return;
-      }
-      let result: Awaited<ReturnType<typeof importScanningFindings>>;
+      let execution: Awaited<ReturnType<typeof executeScanningImport>>;
       try {
-        progress.report({ message: "Preparing findings…" });
-        result = await importScanningFindings(
+        execution = await executeScanningImport(
           config,
           repository,
-          source.source,
-          scan.scope,
-          scan.findings,
-          grouping.grouping,
-          {
-            branch: branch.branch,
-            revision: scan.revision,
-            analyzedAt: scan.analyzedAt,
-            analysisBranch: scan.analysisBranch,
-            isCancellationRequested: () => token.isCancellationRequested,
-            onWriting: () => progress.report({ message: "Writing todos…" }),
-            onProgress: ({ completed, total, label }) => {
-              progress.report({
-                message: total === 0
-                  ? "No findings to import"
-                  : `Preparing groups: ${completed}/${total} · ${label}`,
-              });
-            },
-          },
+          workspace,
+          selection,
+          (message) => progress.report({ message }),
+          () => token.isCancellationRequested,
         );
       } catch (error) {
         if (!(error instanceof ScanningImportCancelledError)) throw error;
         vscode.window.showInformationMessage(`${source.label} import cancelled before any todos were written.`);
         return;
       }
+      const { scan, result } = execution;
       vscode.window.showInformationMessage(
         `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings.` +
           (scan.ignored ? ` ${scan.ignored} ignored in FOSSA are included for review, not marked fixed.` : "") +
           (scan.message ? ` ${scan.message}` : "") +
           ` ${result.autoCompleted} completed, ${result.reopened} reopened, ${result.reviewRequired.length} need review.`,
       );
-      await context.workspaceState.update(configKey, {
-        source: source.source,
-        branch: branch.branch,
-        grouping: grouping.grouping,
-        ...(sonar ? { sonar: { server: sonar.server, project: sonar.project, cli: sonar.cli } } : {}),
-        ...(fossa ? { fossa: { project: fossa.project } } : {}),
-      } satisfies SavedScanningImport);
+      await context.workspaceState.update(
+        configKey,
+        savedScanningImportFromSelection(selection),
+      );
     },
   );
+}
+
+const MAX_MCP_SCANNING_OUTCOMES = 1000;
+
+function canonicalWorkspacePath(value: string): string {
+  const resolved = path.resolve(value);
+  return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
+}
+
+function selectionFromSavedConfig(
+  saved: SavedScanningImport,
+  context: vscode.ExtensionContext,
+): Promise<ScanningSelection> {
+  return (async () => {
+    let sonar: ScanningSelection["sonar"];
+    if (saved.sonar) {
+      const token = saved.sonar.cli
+        ? ""
+        : await context.secrets.get(`agendo.sonarqube:${saved.sonar.server}`);
+      if (!saved.sonar.cli && !token) {
+        throw new ScanningImportError(
+          "auth_required",
+          "SonarQube credentials are unavailable in VS Code SecretStorage.",
+        );
+      }
+      sonar = { ...saved.sonar, token: token ?? "" };
+    }
+
+    let fossa: ScanningSelection["fossa"];
+    if (saved.fossa) {
+      const token = await context.secrets.get(`agendo.fossa:${saved.fossa.project}`);
+      if (!token) {
+        throw new ScanningImportError(
+          "auth_required",
+          "FOSSA credentials are unavailable in VS Code SecretStorage.",
+        );
+      }
+      fossa = { ...saved.fossa, token };
+    }
+
+    const source = { source: saved.source, label: SCANNING_SOURCE_LABEL[saved.source] };
+    const groupingLabel = saved.grouping;
+    return {
+      source,
+      ...(sonar ? { sonar } : {}),
+      ...(fossa ? { fossa } : {}),
+      branch: {
+        label: saved.branch ?? "Default branch",
+        branch: saved.branch,
+      },
+      grouping: { label: groupingLabel, grouping: saved.grouping },
+    };
+  })();
+}
+
+/**
+ * Headless MCP entrypoint. The caller supplies only a source and the resolved
+ * registered workspace root; configuration and credentials are read from the
+ * extension's root-scoped workspaceState and SecretStorage. No UI prompts or
+ * dialogs are used.
+ */
+export async function runScanningImportForMcp(
+  context: vscode.ExtensionContext,
+  registry: TodoRootRegistry,
+  request: ScanningImportMcpRequest,
+): Promise<ScanningImportMcpResult> {
+  if (!SCANNING_SOURCES.includes(request.source)) {
+    throw new ScanningImportError("invalid_source", "Select a supported scanner source.");
+  }
+  if (!vscode.workspace.isTrusted) {
+    throw new ScanningImportError(
+      "untrusted_workspace",
+      "Trust the workspace before importing scanner findings.",
+    );
+  }
+  if (request.rootMode === "manual") {
+    throw new ScanningImportError(
+      "manual_root_not_supported",
+      "Scanner imports require a registered source-code workspace, not a manual todo root.",
+    );
+  }
+  if (
+    request.rootMode !== "workspace" ||
+    typeof request.workspaceRoot !== "string" ||
+    !path.isAbsolute(request.workspaceRoot) ||
+    request.workspaceRoot.length > 4096
+  ) {
+    throw new ScanningImportError("invalid_workspace", "Select a registered local workspace.");
+  }
+  const selectedPath = canonicalWorkspacePath(request.workspaceRoot);
+  const descriptor = registry.getRoots().find((root) =>
+    root.source === "workspace" &&
+    root.folder?.uri.scheme === "file" &&
+    canonicalWorkspacePath(root.folder.uri.fsPath) === selectedPath,
+  );
+  if (!descriptor || !descriptor.folder) {
+    throw new ScanningImportError(
+      "root_not_found",
+      "The selected workspace is not a registered Agendo workspace root.",
+    );
+  }
+
+  const rootContext = registry.resolveContext(descriptor);
+  const savedConfig = readSavedScanningImportForRoot(
+    context,
+    descriptor.id,
+    request.source,
+  );
+  if (!savedConfig.value) {
+    throw new ScanningImportError(
+      "config_missing",
+      `No saved ${request.source} import configuration exists for the selected workspace.`,
+    );
+  }
+
+  const selection = await selectionFromSavedConfig(savedConfig.value, context);
+  let execution: Awaited<ReturnType<typeof executeScanningImport>>;
+  try {
+    execution = await executeScanningImport(
+      rootContext.config,
+      rootContext.repository,
+      descriptor.folder,
+      selection,
+    );
+  } catch (error) {
+    if (error instanceof ScanningImportError) throw error;
+    // Never reflect scanner URLs, remote error bodies, or other config-bearing
+    // details through the IPC response.
+    throw new ScanningImportError(
+      "scanner_failed",
+      "Scanner import failed; verify saved configuration and authentication, then retry.",
+    );
+  }
+
+  await context.workspaceState.update(savedConfig.key, savedConfig.value);
+  const { result, scan } = execution;
+  const outcomes = result.outcomes.slice(0, MAX_MCP_SCANNING_OUTCOMES);
+  return {
+    source: request.source,
+    ...(scan.branch ?? savedConfig.value.branch
+      ? { branch: scan.branch ?? savedConfig.value.branch }
+      : {}),
+    created: result.created,
+    updated: result.updated,
+    refreshed: result.refreshed,
+    autoCompleted: result.autoCompleted,
+    reopened: result.reopened,
+    reviewRequiredCount: result.reviewRequired.length,
+    todoCount: result.outcomes.length,
+    outcomes,
+    outcomesTruncated: outcomes.length < result.outcomes.length,
+  };
 }
 
 async function loadScanningFindings(

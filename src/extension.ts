@@ -2,7 +2,11 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import { BusyIndicator } from "./busyIndicator";
 import type { CommandServices } from "./commandRegistration";
-import { registerCommands, updateFilterContexts } from "./commandRegistration";
+import {
+  registerCommands,
+  runScanningImportForMcp,
+  updateFilterContexts,
+} from "./commandRegistration";
 import { Command } from "./commands";
 import { get, Settings, set, setDefault } from "./configuration";
 import { DiagnosticsService } from "./mcp/diagnosticsService";
@@ -21,6 +25,7 @@ import { SettingsService } from "./todos/settingsService";
 import { SkillManager } from "./todos/skillManager";
 import { StatusService } from "./todos/statusService";
 import { findTodoCollisions } from "./todos/todoCollisions";
+import { todoIdFromFileName } from "./todos/todoModel";
 import { TodoRepository } from "./todos/todoRepository";
 import { TreeStateService } from "./todos/treeStateService";
 import { MultiRootTreeProvider } from "./todos/multiRootTreeProvider";
@@ -230,7 +235,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // The base (active) config's opener delegates to the same root-aware path so
   // the active-root case goes through setActiveRoot / rebindRoot / sync as well.
   config.setCanvasOpener(async (uri, returnTo) => {
-    const todoId = /^((?:(?:cql|sq)-)?\d{3,})-/.exec(path.basename(uri.fsPath))?.[1];
+    const todoId = todoIdFromFileName(path.basename(uri.fsPath));
     if (!todoId) {
       return false;
     }
@@ -398,6 +403,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const problemsBridge = await IpcBridge.create({
     context,
     diagnostics: new DiagnosticsService(),
+    importScanning: (request) => runScanningImportForMcp(context, registry, request),
     discoveryDirectories,
   });
   // Reconcile the active workspace folder, todo repository, and live MCP

@@ -13,12 +13,45 @@ import type {
 } from "./diagnosticsService";
 import { McpError, ProblemErrorCode } from "./diagnosticsService";
 import { publishEndpoint } from "./workspaceDiscovery";
+import type {
+  ScanningImportMcpRequest,
+  ScanningImportMcpResult,
+  ScanningImportSource,
+} from "./scanningImportContract";
+import { ScanningImportError } from "./scanningImportContract";
 
 const MAX_FRAME = 64 * 1024; // 64 KiB, aligned with the MCP client's outbound request cap
 const MAX_RESPONSE = 1024 * 1024; // 1 MiB, aligned with the MCP client's inbound response cap
 const REQUEST_TIMEOUT = 30_000; // 30 seconds
+/**
+ * Import-specific request timeout for `import_scanning`. The headless import
+ * makes network calls to the scanner, so it gets a much longer budget than the
+ * read-only diagnostics methods. Mirrored by the MCP client in
+ * resources/mcp/ipc.mjs (`SCANNING_IMPORT_TIMEOUT_MS`).
+ */
+const SCANNING_IMPORT_TIMEOUT = 120_000;
 
-type IpcResult = GetProblemsResult | WorkspaceFoldersResult;
+/** Scanner sources accepted by `import_scanning`. */
+const SCANNING_IMPORT_SOURCES: readonly ScanningImportSource[] = ["codeql", "sonarqube", "fossa"];
+
+/**
+ * Stable error codes the bridge may return for `import_scanning`. Mirrors
+ * `ScanningImportErrorCode` in scanningImportContract.ts. The MCP client
+ * surfaces these as-is instead of flattening them to `editor_unavailable`.
+ */
+const ScanningImportErrorCode = {
+  INVALID_SOURCE: "invalid_source",
+  INVALID_WORKSPACE: "invalid_workspace",
+  UNTRUSTED_WORKSPACE: "untrusted_workspace",
+  MANUAL_ROOT_NOT_SUPPORTED: "manual_root_not_supported",
+  ROOT_NOT_FOUND: "root_not_found",
+  CONFIG_MISSING: "config_missing",
+  AUTH_REQUIRED: "auth_required",
+  SCANNER_FAILED: "scanner_failed",
+  EDITOR_UNAVAILABLE: "editor_unavailable",
+} as const;
+
+type IpcResult = GetProblemsResult | WorkspaceFoldersResult | ScanningImportMcpResult;
 type IpcResponse = {
   id: unknown;
   ok: boolean;
@@ -35,6 +68,12 @@ export interface IpcBridgeOptions {
    * MCP server can bind the bridge to a specific workspace root.
    */
   discoveryDirectories?: Array<{ directory: string; workspace: string; rootMode?: "workspace" | "manual"; label?: string }>;
+  /**
+   * Optional headless code-scanning import callback for the `import_scanning`
+   * IPC method. Injected by the extension host (not the bridge); when absent,
+   * `import_scanning` fails with `editor_unavailable` rather than guessing.
+   */
+  importScanning?: (request: ScanningImportMcpRequest) => Promise<ScanningImportMcpResult>;
 }
 
 /**
@@ -66,8 +105,10 @@ function computeEndpoint(): string {
  * - Linux: Unix domain socket under a private mode-0700 temp directory.
  * - Windows: named pipe `\\.\pipe\agendo-<random-token>` (no readableAll/writableAll).
  *
- * One request per connection, byte-bounded 64 KiB frame, 30 s request timeout.
- * The bridge observes `agendo.mcp.problems.enabled` (default true) and stops
+ * One request per connection. Read-only diagnostics methods get a 30 s request
+ * timeout; `import_scanning` gets a 120 s import-specific timeout because it
+ * makes network calls to the scanner. The bridge observes
+ * `agendo.mcp.problems.enabled` (default true) and stops
  * listening on opt-out while keeping the configuration listener alive so a
  * later opt-in re-enables it. It refuses/disables on web or remote hosts.
  * `dispose()` is terminal: it stops listening, unsubscribes the configuration
@@ -82,6 +123,9 @@ export class IpcBridge implements vscode.Disposable {
   private endpointCleaned = false;
   private readonly context: vscode.ExtensionContext;
   private readonly diagnostics: DiagnosticsService;
+  private readonly importScanning:
+    | ((request: ScanningImportMcpRequest) => Promise<ScanningImportMcpResult>)
+    | undefined;
   private configListener: vscode.Disposable | undefined;
   private discoveryDirectories: Array<{ directory: string; workspace: string; rootMode?: "workspace" | "manual"; label?: string }> | undefined;
   private readonly registrations: Array<vscode.Disposable> = [];
@@ -107,6 +151,7 @@ export class IpcBridge implements vscode.Disposable {
   constructor(options: IpcBridgeOptions) {
     this.context = options.context;
     this.diagnostics = options.diagnostics;
+    this.importScanning = options.importScanning;
     this.discoveryDirectories = options.discoveryDirectories;
     this.endpoint = computeEndpoint();
 
@@ -312,17 +357,21 @@ export class IpcBridge implements vscode.Disposable {
   private handleConnection(socket: net.Socket): void {
     let buffer: Buffer | undefined;
     let timer: NodeJS.Timeout | undefined;
-    const refresh = () => {
+    // Longest timeout requested by any handler on this connection. `handleRequest`
+    // raises this to the import budget; later data chunks must not shorten it.
+    let requestedTimeout = REQUEST_TIMEOUT;
+    const refresh = (timeout: number = requestedTimeout): void => {
+      requestedTimeout = Math.max(requestedTimeout, timeout);
       if (timer) {
         clearTimeout(timer);
       }
-      timer = setTimeout(() => socket.destroy(), REQUEST_TIMEOUT);
+      timer = setTimeout(() => socket.destroy(), requestedTimeout);
     };
     refresh();
 
     const processLine = (lineBuf: Buffer): void => {
       try {
-        void this.handleRequest(socket, lineBuf.toString("utf8"));
+        void this.handleRequest(socket, lineBuf.toString("utf8"), refresh);
       } catch {
         // handleRequest converts all errors into a wire response internally.
       }
@@ -461,6 +510,31 @@ export class IpcBridge implements vscode.Disposable {
       }
       return response;
     }
+    if (isScanningImportResult(result)) {
+      // Per-todo outcomes are the only unbounded part of the result. Halve
+      // them until the serialized response fits; counts stay authoritative and
+      // `outcomesTruncated` reports the drop.
+      let outcomes = result.outcomes;
+      let truncated = result.outcomesTruncated;
+      let payload = `${JSON.stringify(response)}\n`;
+      while (Buffer.byteLength(payload) > MAX_RESPONSE && outcomes.length > 0) {
+        outcomes = outcomes.slice(0, Math.floor(outcomes.length / 2));
+        truncated = true;
+        response = {
+          ...response,
+          result: { ...result, outcomes, outcomesTruncated: truncated },
+        };
+        payload = `${JSON.stringify(response)}\n`;
+      }
+      if (Buffer.byteLength(payload) > MAX_RESPONSE) {
+        // Last resort: report no per-todo outcomes so the reply always fits.
+        response = {
+          ...response,
+          result: { ...result, outcomes: [], outcomesTruncated: true },
+        };
+      }
+      return response;
+    }
     const total = result.total;
     let truncated = result.truncated;
     let kept = result.diagnostics;
@@ -482,7 +556,11 @@ export class IpcBridge implements vscode.Disposable {
   }
 
   /** Handle one JSONL request and send one JSONL response, then close. */
-  private async handleRequest(socket: net.Socket, line: string): Promise<void> {
+  private async handleRequest(
+    socket: net.Socket,
+    line: string,
+    refresh: (timeout: number) => void,
+  ): Promise<void> {
     let id: unknown;
     let response: IpcResponse;
     try {
@@ -500,6 +578,13 @@ export class IpcBridge implements vscode.Disposable {
       } else if (method === "list_workspace_folders") {
         const result = this.diagnostics.getWorkspaceFolders();
         response = { id, ok: true, result };
+      } else if (method === "import_scanning") {
+        // Raise the connection budget before awaiting the scanner: the import
+        // makes network calls and must not be cut short by the 30 s default.
+        refresh(SCANNING_IMPORT_TIMEOUT);
+        const params = (parsed as { params?: unknown }).params ?? {};
+        const request = this.validateImportScanningParams(params);
+        response = { id, ok: true, result: await this.runScanningImport(request) };
       } else {
         throw new McpError(ProblemErrorCode.INVALID_PARAMS, `Unknown method: ${String(method)}`);
       }
@@ -518,8 +603,82 @@ export class IpcBridge implements vscode.Disposable {
     });
   }
 
+  /**
+   * Validate and normalize the `import_scanning` params. Only the three
+   * contract fields are read; every other key on the wire is ignored, so a
+   * caller cannot smuggle scanner configuration through. Unknown methods stay
+   * rejected by the dispatcher above.
+   */
+  private validateImportScanningParams(params: unknown): ScanningImportMcpRequest {
+    this.requireJsonObject(params);
+    const p = params as {
+      source?: unknown;
+      workspaceRoot?: unknown;
+      rootMode?: unknown;
+    };
+
+    if (typeof p.source !== "string" || !SCANNING_IMPORT_SOURCES.includes(p.source as ScanningImportSource)) {
+      throw new McpError(
+        ScanningImportErrorCode.INVALID_SOURCE,
+        `source must be one of ${SCANNING_IMPORT_SOURCES.join(", ")}.`,
+      );
+    }
+    if (typeof p.workspaceRoot !== "string" || p.workspaceRoot.length === 0) {
+      throw new McpError(ScanningImportErrorCode.INVALID_WORKSPACE, "workspaceRoot must be a non-empty string.");
+    }
+    const rootMode = p.rootMode;
+    if (rootMode !== "workspace" && rootMode !== "manual") {
+      throw new McpError(ScanningImportErrorCode.INVALID_WORKSPACE, "rootMode must be workspace or manual.");
+    }
+    if (rootMode === "manual") {
+      throw new McpError(
+        ScanningImportErrorCode.MANUAL_ROOT_NOT_SUPPORTED,
+        "import_scanning requires a workspace root registered by the VS Code extension; manually added roots are not supported.",
+      );
+    }
+    return {
+      source: p.source as ScanningImportSource,
+      workspaceRoot: p.workspaceRoot,
+      rootMode,
+    };
+  }
+
+  /**
+   * Confirm the resolved root is one of the workspace paths this bridge
+   * publishes. The MCP server resolves roots from registration records it did
+   * not create, so the bridge re-checks identity here rather than trusting the
+   * caller.
+   */
+  private requireRegisteredWorkspace(workspaceRoot: string): void {
+    const directories = this.discoveryDirectories ?? [];
+    const requested = normalizeWorkspacePath(workspaceRoot);
+    const registered = directories.some((entry) => normalizeWorkspacePath(entry.workspace) === requested);
+    if (!registered) {
+      throw new McpError(
+        ScanningImportErrorCode.INVALID_WORKSPACE,
+        "workspaceRoot is not a workspace registered by this bridge.",
+      );
+    }
+  }
+
+  /** Run the injected headless import callback, or fail when it is absent. */
+  private async runScanningImport(request: ScanningImportMcpRequest): Promise<ScanningImportMcpResult> {
+    this.requireRegisteredWorkspace(request.workspaceRoot);
+    const callback = this.importScanning;
+    if (!callback) {
+      throw new McpError(
+        ScanningImportErrorCode.EDITOR_UNAVAILABLE,
+        "The headless code-scanning import handler is not configured.",
+      );
+    }
+    return callback(request);
+  }
+
   private toError(error: unknown): { code: string; message: string } {
     if (error instanceof McpError) {
+      return { code: error.code, message: error.message };
+    }
+    if (error instanceof ScanningImportError) {
       return { code: error.code, message: error.message };
     }
     if (error instanceof Error) {
@@ -531,4 +690,25 @@ export class IpcBridge implements vscode.Disposable {
 
 function isLocalDesktopHost(): boolean {
   return vscode.env.uiKind === vscode.UIKind.Desktop && vscode.env.remoteName === undefined;
+}
+
+/**
+ * Normalize a workspace path for identity comparison. Separators are unified to
+ * `/` on every platform and the path is folded to lower case on Windows so
+ * drive-letter case differences do not break the match.
+ */
+function normalizeWorkspacePath(workspaceRoot: string): string {
+  const unified = workspaceRoot.replace(/\\/g, "/");
+  return process.platform === "win32" ? unified.toLowerCase() : unified;
+}
+
+/** Distinguish a scanning-import result from the other IPC result shapes. */
+function isScanningImportResult(result: unknown): result is ScanningImportMcpResult {
+  return (
+    typeof result === "object" &&
+    result !== null &&
+    "source" in result &&
+    "outcomes" in result &&
+    Array.isArray((result as { outcomes: unknown }).outcomes)
+  );
 }

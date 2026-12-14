@@ -111,6 +111,15 @@ export function isTodoFileName(fileName: string): boolean {
   return FILENAME_RE.test(fileName);
 }
 
+/**
+ * Extract the todo id (including any scanner prefix, e.g. `sq-001`) from a
+ * filename that matches the Agendo naming contract. Returns undefined when
+ * the filename does not match.
+ */
+export function todoIdFromFileName(fileName: string): string | undefined {
+  return FILENAME_RE.exec(fileName)?.[1];
+}
+
 /** Normalize a todo description into a safe filename segment. */
 function unquote(value: string): string {
   const trimmed = value.trim();

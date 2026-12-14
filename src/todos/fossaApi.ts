@@ -156,6 +156,45 @@ function requireRevision(revision: string): string {
       "A FOSSA revision is required. Read the project metadata first to get the last analyzed revision.",
     );
   }
+  // FOSSA revision ids are raw commit SHAs. A `$` indicates the locator-qualified
+  // `locator$sha` form leaking into a scope[revision] parameter, which FOSSA
+  // rejects with "Project revision not found: locator$locator$sha".
+  if (value.includes("$")) {
+    throw new Error(
+      "The FOSSA revision looks locator-qualified (for example `locator$sha`). " +
+        "Pass the raw commit SHA from project metadata instead.",
+    );
+  }
+  return value;
+}
+
+/**
+ * Normalizes FOSSA's `last_analyzed_revision`, which may be returned as
+ * `${locator}$<sha>` (locator-qualified) or as a raw commit SHA. Returns the
+ * raw SHA either way; unknown locator-qualified forms are rejected rather than
+ * silently forwarded as a revision.
+ */
+function normalizeLastAnalyzedRevision(
+  value: string | undefined,
+  locator: string,
+): string | undefined {
+  if (!value) return undefined;
+  const prefix = `${locator}$`;
+  if (value.startsWith(prefix)) {
+    const sha = value.slice(prefix.length);
+    if (!sha) {
+      throw new Error(
+        `FOSSA returned a locator-qualified revision with no commit id: "${value}".`,
+      );
+    }
+    return sha;
+  }
+  if (value.includes("$")) {
+    throw new Error(
+      `FOSSA returned an unexpected locator-qualified revision for "${locator}": "${value}". ` +
+        "Expected a raw commit SHA or this project's locator prefix.",
+    );
+  }
   return value;
 }
 
@@ -391,7 +430,10 @@ export async function fetchFossaProjectMetadata(
   const trackingBranches = Array.isArray(tracking)
     ? tracking.map((entry) => asString(entry)).filter((entry): entry is string => Boolean(entry))
     : [];
-  const lastAnalyzedRevision = asString(payload.last_analyzed_revision);
+  const lastAnalyzedRevision = normalizeLastAnalyzedRevision(
+    asString(payload.last_analyzed_revision),
+    raw,
+  );
 
   return {
     locator: raw,

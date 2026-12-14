@@ -35,6 +35,7 @@ import {
   getBlockedBy,
   isBlocked,
   isTodoFileName,
+  todoIdFromFileName,
   parseFrontmatter,
   parseTodo,
   splitFrontmatter,
@@ -112,6 +113,14 @@ suite("todoModel", () => {
     assert.ok(!isTodoFileName("readme.md"));
     assert.ok(!isTodoFileName("60-pending-p3-short-id.md"));
     assert.ok(!isTodoFileName("060-unknown-p3-bad-status.md"));
+  });
+
+  test("todoIdFromFileName extracts the scanner-prefixed id", () => {
+    assert.strictEqual(todoIdFromFileName("060-pending-p3-vscode-extension.md"), "060");
+    assert.strictEqual(todoIdFromFileName("cql-001-pending-p1-codeql-finding.md"), "cql-001");
+    assert.strictEqual(todoIdFromFileName("sq-007-pending-p3-sonar-finding.md"), "sq-007");
+    assert.strictEqual(todoIdFromFileName("fossa-001-pending-p1-npm-diff-8-0-4.md"), "fossa-001");
+    assert.strictEqual(todoIdFromFileName("readme.md"), undefined);
   });
 
   test("buildFileName composes parts", () => {

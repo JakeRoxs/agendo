@@ -6,6 +6,7 @@ import TurndownService = require("turndown");
 
 import { planTransition } from "../../resources/canvas/agendo-work-session/statusLifecycle.js";
 
+import type { ScanningTodoImportOutcome } from "../mcp/scanningImportContract";
 import type { ConfigService } from "./configService";
 import { readText } from "./fileSystem";
 import { validateFossaUrl } from "./fossaApi";
@@ -1147,6 +1148,10 @@ export interface ScanningImportResult {
   reopened: number;
   changes: FindingChanges;
   reviewRequired: string[];
+  /** Total todos touched by this import, including unchanged refreshes. */
+  todoCount: number;
+  /** Per-todo sanitized outcomes derived from the reconciliation pass. */
+  outcomes: ScanningTodoImportOutcome[];
 }
 
 /** Outcome of processing one scanner import group. */
@@ -1161,6 +1166,25 @@ interface ImportGroupWrite {
   /** True when this write auto-completed the todo to completed status. */
   autoCompleted?: boolean;
   reopened?: boolean;
+  /** Sanitized per-todo outcome for the shared MCP import contract. */
+  outcome?: ScanningTodoImportOutcome;
+}
+
+/** Finding state counts derived from a reconciled snapshot, sanitized for the wire contract. */
+function importFindingCounts(snapshot: ScanningSnapshot) {
+  const resolved = snapshot.findings.filter((finding) => finding.returned && finding.resolved === true).length;
+  const open = snapshot.findings.filter((finding) => finding.returned && finding.resolved === false).length;
+  const clearedByAbsence = snapshot.findings.filter((finding) => !finding.returned && isFindingCleared(finding)).length;
+  const unknown = snapshot.findings.length - resolved - open - clearedByAbsence;
+  return { resolved, open, unknown, clearedByAbsence };
+}
+
+function importOutcomeMetadata(snapshot: ScanningSnapshot) {
+  return {
+    retrievedAt: snapshot.retrievedAt,
+    ...(snapshot.analyzedAt ? { analyzedAt: snapshot.analyzedAt } : {}),
+    ...(snapshot.revision ? { revision: snapshot.revision } : {}),
+  };
 }
 
 interface ImportContext {
@@ -1281,6 +1305,18 @@ function processExistingImportGroup(
     groupChanged ||
     findingsChecklistChanged ||
     todo.frontmatter.scan_review_required !== review;
+  const autoCompleted = status === "completed" && todo.status !== status;
+  const reopened = status === "in-progress" && todo.status === "completed";
+  const action: ScanningTodoImportOutcome["lifecycle"]["action"] =
+    todo.status === "cancelled"
+      ? "cancelled_unchanged"
+      : autoCompleted
+        ? "auto_completed"
+        : reopened
+          ? "reopened"
+          : materialChange
+            ? "updated"
+            : "refreshed";
   return {
     uri,
     sourceUri: todo.uri,
@@ -1288,8 +1324,19 @@ function processExistingImportGroup(
     after: materialChange ? transition?.newContent ?? content : before,
     changed: materialChange,
     reviewRequired: review ? [todo.id] : [],
-    autoCompleted: status === "completed" && todo.status !== status,
-    reopened: status === "in-progress" && todo.status === "completed",
+    autoCompleted,
+    reopened,
+    outcome: {
+      todoId: todo.id,
+      findingCounts: { resolved, open, unknown: remainingUnknown, clearedByAbsence: cleared },
+      ...importOutcomeMetadata(snapshot),
+      completionEligible: canComplete && todo.status !== "cancelled",
+      lifecycle: {
+        before: todo.status,
+        after: status,
+        action,
+      },
+    },
   };
 }
 
@@ -1410,7 +1457,22 @@ function newImportWrite(
     snapshot,
     true,
   );
-  return { uri, after, changed: false, reviewRequired: [id] };
+  return {
+    uri,
+    after,
+    changed: false,
+    reviewRequired: [id],
+    outcome: {
+      todoId: id,
+      findingCounts: { resolved, open, unknown, clearedByAbsence: 0 },
+      ...importOutcomeMetadata(snapshot),
+      completionEligible: false,
+      lifecycle: {
+        after: "pending",
+        action: "created",
+      },
+    },
+  };
 }
 
 function assertCleanImportDocuments(write: ImportGroupWrite): void {
@@ -1556,12 +1618,14 @@ function accumulateImportResult(
     result.refreshed++;
     if (write.changed) result.updated++;
   }
+  result.todoCount++;
   for (const field of Object.keys(result.changes) as Array<keyof FindingChanges>) {
     result.changes[field] += changes[field];
   }
   result.reviewRequired.push(...write.reviewRequired);
   if (write.autoCompleted) result.autoCompleted++;
   if (write.reopened) result.reopened++;
+  if (write.outcome) result.outcomes.push(write.outcome);
 }
 
 function filterResolvedSonarQubeFindings(
@@ -1651,6 +1715,8 @@ export async function importScanningFindings(
     reopened: 0,
     changes: { added: 0, changed: 0, unchanged: 0, notReturned: 0, uncompared: 0 },
     reviewRequired: [],
+    todoCount: 0,
+    outcomes: [],
   };
   const writes: ImportGroupWrite[] = [];
   const context: ImportContext = {

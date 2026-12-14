@@ -598,6 +598,18 @@ suite("root registry", () => {
     assert.strictEqual(captured[2], manualDir);
     assert.strictEqual(captured[3], "manual");
 
+    // FOSSA-scanned todo: the fossa- prefix must reach the canvas opener
+    // unchanged (regression: the host extractor previously dropped it).
+    captured = undefined;
+    const fossaUri = vscode.Uri.file(
+      path.join("/path/a", "docs", "todos", "code-scanning", "fossa", "fossa-001-pending-p1-npm-diff-8-0-4.md"),
+    );
+    await workspaceCtx.config.openInCanvas(fossaUri, { kind: "board", scope: "todos" });
+    assert.ok(captured);
+    assert.strictEqual(captured[0], "fossa-001");
+    assert.strictEqual(captured[2], "/path/a");
+    assert.strictEqual(captured[3], "workspace");
+
     registry.dispose();
   });
 });
