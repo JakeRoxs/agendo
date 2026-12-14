@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: ready
 priority: p2
 issue_id: "089"
 tags: [code-scanning, fossa, import, investigation]
@@ -105,9 +105,10 @@ An abridged vulnerability response illustrates the observed nested shape; other 
 
 ## Resume Context
 
-**Current state:** Native FOSSA import, refresh, source-ID compatibility, repository-based project discovery, ambiguity selection, manual fallback, and the dependency updates are implemented. Automated command-flow tests exercise first-time discovery through import, multiple-match selection, no-match fallback, and saved-config reuse. The import adapter remains read-only; no scan upload was performed.
 
-**Next step:** When authorized, run a read-only live import smoke test using the VS Code command flow and confirm FOSSA returns the expected canonical project ID/revision. Do not run `fossa analyze` or upload a scan as part of this task.
+**Current state:** FOSSA imports and refreshes now resolve explicit branches from `references[]` and fail closed when a non-default branch has no authoritative revision. Regression coverage proves the `dev` reference revision is used instead of project-wide main revision. Compile, full tests, scoped lint, and diff check pass. Live authenticated schema confirmation and reimport are still pending; no scanner findings were cleared.
+
+**Next step:** Confirm `references[].name`/`revision_id` from the live FOSSA `dev` metadata response, then re-import the branch and verify revision `1db719a` before reconciling findings.
 
 ## Work Log
 
@@ -209,3 +210,17 @@ An abridged vulnerability response illustrates the observed nested shape; other 
 **Learnings:**
 
 - The current help-text/manual-locator flow is not reliable for the user; the next iteration must discover the project from the workspace/repository instead of asking users to guess its FOSSA locator.
+
+
+### 2026-12-14T05:52:03.208Z
+
+User confirmed FOSSA UI shows dev scanned at revision 1db719a. The imported dev snapshot instead used bdda9af (main) and FOSSA finding links identify branch main. Official GET /api/projects/{locator} docs say ref selects the branch/tag for computed revision metadata. Branch-specific revision resolution and fail-closed regression coverage are in progress; no scan or finding clearance is claimed.
+
+req:fossa-branch-metadata-incident-2026-12-14
+
+
+### 2026-12-14T05:52:59.852Z
+
+Implemented branch-correct FOSSA revision resolution in src/todos/fossaApi.ts: explicit branch imports resolve matching references[].revision_id; only the default branch can fall back to project-wide last_analyzed_revision; missing non-default refs fail closed. Added adapter and import/refresh regressions. Verified with npm run compile and npm test (743 passing, 1 pending), npx biome lint on the three changed source/test files, and scoped git diff --check. No live authenticated FOSSA request, reimport, scan, or finding clearance. Live references schema confirmation is the next gate.
+
+req:fossa-branch-revision-fix-verified-2026-12-14

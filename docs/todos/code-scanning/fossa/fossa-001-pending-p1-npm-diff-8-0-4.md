@@ -56,9 +56,9 @@ Review these scanner findings and verify any fix before completing this todo.
 
 ### End Findings
 
+- [ ] Scan findings are resolved and cleared by the latest scanner results
+- [ ] Verify changes with local tests
 
-- [ ] Review each finding and address or document its disposition
-- [ ] Verify changes with tests and a new scan
 
 ## Work Log
 
@@ -78,5 +78,6 @@ req:investigate-defer-20261214-fossa001
 
 <!-- agendo:scan-resume:start -->
 **Current state:** Scanner results retrieved at 2026-12-13T23:07:38.006Z. Scanner findings: 0 resolved, 0 open, 1 unknown.
-**Next step:** Review the imported findings and verify any changes.
+**Next step:** Verify the remaining findings against the scanner before completing this todo.
 <!-- agendo:scan-resume:end -->
+

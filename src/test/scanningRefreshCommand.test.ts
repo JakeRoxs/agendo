@@ -1207,6 +1207,121 @@ suite("scanning refresh command", () => {
     );
   });
 
+  test("FOSSA refresh with a branch provenance uses that branch's revision", async () => {
+    // Regression: a todo stamped `scan_branch: dev` must refresh at the dev
+    // reference revision. Falling back to the project-wide main revision would
+    // silently re-import main's findings under the dev label.
+    const scope = "https://app.fossa.com/#git+github.com/owner/repo";
+    const { id } = await createScanningTodo(
+      "fossa",
+      "npm:lodash@4.17.21",
+      "package",
+      scope,
+      "dev",
+      "stored-rev",
+    );
+    let metadataRef: string | undefined;
+    let fetchedRevision: string | undefined;
+    let importedRevision: string | undefined;
+    let importedAnalysisBranch: string | undefined;
+    mock(
+      require("../todos/fossaApi"),
+      "fetchFossaProjectMetadata",
+      async (
+        _server: string,
+        _locator: string,
+        _token: string,
+        _request: unknown,
+        ref?: string,
+      ) => {
+        metadataRef = ref;
+        return {
+          locator: "git+github.com/owner/repo",
+          defaultBranch: "main",
+          trackingBranches: ["main", "dev"],
+          lastAnalyzedRevision: "dev-rev",
+        };
+      },
+      restore,
+    );
+    mock(
+      require("../todos/fossaApi"),
+      "fetchFossaFindings",
+      async (_server: string, options: { revision: string }) => {
+        fetchedRevision = options.revision;
+        return {
+          scope,
+          revision: options.revision,
+          categories: ["vulnerability"],
+          findings: [fossaFinding],
+          ignored: 0,
+        };
+      },
+      restore,
+    );
+    mock(
+      require("../todos/codeScanningService"),
+      "importScanningFindings",
+      async (
+        _config: unknown,
+        _repository: unknown,
+        _source: string,
+        _scanScope: string,
+        _findings: ScanningFinding[],
+        _grouping: string,
+        options?: { revision?: string; analysisBranch?: string },
+      ) => {
+        importedRevision = options?.revision;
+        importedAnalysisBranch = options?.analysisBranch;
+        return {
+          created: 0,
+          updated: 0,
+          refreshed: 1,
+          changes: { added: 0, changed: 0, unchanged: 1, notReturned: 0, uncompared: 0 },
+          reviewRequired: [],
+        };
+      },
+      restore,
+    );
+    mock(vscode.window, "showErrorMessage", async () => undefined, restore);
+    mock(vscode.window, "showInformationMessage", async () => undefined, restore);
+    mock(
+      vscode.window,
+      "withProgress",
+      async (_opts: unknown, work: () => Promise<void>) => work(),
+      restore,
+    );
+    const callbacks = new Map<string, (...args: any[]) => Promise<void>>();
+    const subscriptions: vscode.Disposable[] = [];
+    mock(
+      vscode.commands,
+      "registerCommand",
+      (id: string, cb: (...args: any[]) => Promise<void>) => {
+        callbacks.set(id, cb);
+        return new vscode.Disposable(() => {});
+      },
+    );
+    registerCommands(
+      {
+        subscriptions,
+        secrets: {
+          get: async (key: string) => (key === `agendo.fossa:git+github.com/owner/repo` ? "token" : undefined),
+          store: async () => undefined,
+        },
+      } as never,
+      {
+        config: { getWorkspaceFolder: () => ({ uri: root }) },
+        repository: { getTodos: () => repository.getTodos(), refresh: () => repository.refresh() },
+      } as never,
+    );
+    const handler = callbacks.get(Command.RefreshScanningTodo) as any;
+    await handler({ kind: "todo", todo: repository.getTodos().find((t) => t.id === id) as any });
+    assert.strictEqual(metadataRef, "dev", "metadata ref must carry the todo's branch");
+    assert.strictEqual(fetchedRevision, "dev-rev", "findings must use the branch revision");
+    assert.strictEqual(importedRevision, "dev-rev", "provenance revision must match the branch");
+    assert.strictEqual(importedAnalysisBranch, "dev", "provenance analysis branch must match");
+  });
+
   test("FOSSA scope mismatch rejects before importing", async () => {
     const scope = "https://app.fossa.com/#git+github.com/owner/repo";
     const { id } = await createScanningTodo(
@@ -1764,9 +1879,12 @@ const CANONICAL_ID = "git+github.com/JakeRoxs/agendo";
 interface ImportProbe {
   discoveryCalls: Array<Record<string, unknown>>;
   metadataLocators: string[];
+  metadataRefs: Array<string | undefined>;
   findingsLocator: string | undefined;
   importedScope: string | undefined;
   importedGrouping: string | undefined;
+  importedRevision: string | undefined;
+  importedAnalysisBranch: string | undefined;
   warnings: string[];
   errors: string[];
   inputTitles: string[];
@@ -1798,14 +1916,18 @@ async function runFossaImport(
     projectChoice?: number;
     manualLocator?: string;
     grouping?: string;
+    branch?: string;
   },
 ): Promise<ImportProbe> {
   const probe: ImportProbe = {
     discoveryCalls: [],
     metadataLocators: [],
+    metadataRefs: [],
     findingsLocator: undefined,
     importedScope: undefined,
     importedGrouping: undefined,
+    importedRevision: undefined,
+    importedAnalysisBranch: undefined,
     warnings: [],
     errors: [],
     inputTitles: [],
@@ -1827,7 +1949,9 @@ async function runFossaImport(
         return items.find((item) => item.source === "fossa");
       }
       if (first && "branch" in first) {
-        return items[0];
+        return options.branch
+          ? items.find((item) => item.branch === options.branch)
+          : items[0];
       }
       if (first && "grouping" in first) {
         return items.find((item) => item.grouping === (options.grouping ?? "package"));
@@ -1884,13 +2008,14 @@ async function runFossaImport(
   mock(
     require("../todos/fossaApi"),
     "fetchFossaProjectMetadata",
-    async (_server: string, locator: string) => {
+    async (_server: string, locator: string, _token: string, _request: unknown, ref?: string) => {
       probe.metadataLocators.push(locator);
+      probe.metadataRefs.push(ref);
       return {
         locator,
         defaultBranch: "main",
-        trackingBranches: ["main"],
-        lastAnalyzedRevision: "rev-1",
+        trackingBranches: ["main", "dev"],
+        lastAnalyzedRevision: ref === "dev" ? "dev-rev" : "rev-1",
       };
     },
     restore,
@@ -1899,11 +2024,11 @@ async function runFossaImport(
   mock(
     require("../todos/fossaApi"),
     "fetchFossaFindings",
-    async (_server: string, call: { locator: string }) => {
+    async (_server: string, call: { locator: string; revision: string }) => {
       probe.findingsLocator = call.locator;
       return {
         scope: `https://app.fossa.com/#${call.locator}`,
-        revision: "rev-1",
+        revision: call.revision,
         categories: ["vulnerability"],
         findings: [fossaFinding],
         ignored: 0,
@@ -1915,9 +2040,19 @@ async function runFossaImport(
   mock(
     require("../todos/codeScanningService"),
     "importScanningFindings",
-    async (_c: unknown, _r: unknown, _s: unknown, scope: string, _f: unknown, grouping: string) => {
+    async (
+      _c: unknown,
+      _r: unknown,
+      _s: unknown,
+      scope: string,
+      _f: unknown,
+      grouping: string,
+      options?: { revision?: string; analysisBranch?: string },
+    ) => {
       probe.importedScope = scope;
       probe.importedGrouping = grouping;
+      probe.importedRevision = options?.revision;
+      probe.importedAnalysisBranch = options?.analysisBranch;
       return {
         created: 1,
         updated: 0,
@@ -2097,5 +2232,41 @@ suite("FOSSA import discovery", () => {
     );
     assert.strictEqual(probe.findingsLocator, "git+github.com/saved/repo");
     assert.strictEqual(probe.inputTitles.includes("FOSSA project"), false, "reuse path must not prompt for locator");
+  });
+
+  test("initial import forwards the selected branch and its resolved revision", async () => {
+    // Regression: selecting a non-default branch must reach the adapter as the
+    // `ref` and the adapter's branch-specific revision must reach provenance.
+    // Echoing the project-wide revision here is what stamped main's scan as `dev`.
+    const probe = await runFossaImport(restore, root, repository, {
+      discovery: () => ({ projects: [{ id: CANONICAL_ID, title: "agendo", url: "https://app.fossa.com/projects/x" }], total: 1 }),
+      branch: "dev",
+    });
+
+    assert.ok(
+      probe.metadataRefs.includes("dev"),
+      "the selected branch must be forwarded to fetchFossaProjectMetadata",
+    );
+    assert.strictEqual(
+      probe.importedRevision,
+      "dev-rev",
+      "provenance revision must be the selected branch's revision, not the project-wide one",
+    );
+    assert.strictEqual(probe.importedAnalysisBranch, "dev", "provenance analysis branch must match the selection");
+  });
+
+  test("default-branch import keeps the project-wide revision", async () => {
+    const probe = await runFossaImport(restore, root, repository, {
+      discovery: () => ({ projects: [{ id: CANONICAL_ID, title: "agendo", url: "https://app.fossa.com/projects/x" }], total: 1 }),
+    });
+
+    // FOSSA's default-branch option forwards the default branch name; the
+    // adapter falls back to the project-wide revision for it.
+    assert.ok(
+      probe.metadataRefs.every((ref) => ref === undefined || ref === "main"),
+      "only the default branch may be forwarded",
+    );
+    assert.strictEqual(probe.importedRevision, "rev-1");
+    assert.strictEqual(probe.importedAnalysisBranch, "main");
   });
 });

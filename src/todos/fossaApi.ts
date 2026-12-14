@@ -10,6 +10,14 @@
  *   - GET https://app.fossa.com/api/v2/projects (project discovery/search)
  *   - GET https://app.fossa.com/api/projects/{locator}  (project metadata)
  *
+ * Branch-scoped revisions: the project metadata endpoint computes its
+ * `last_analyzed_revision` for the requested `ref`, but the response also
+ * carries a `references` array describing every branch FOSSA has scanned.
+ * `resolveAnalyzedRevision` prefers the matching reference so a selected
+ * non-default branch never silently inherits the project-wide revision; when
+ * no reference exists it fails closed with an actionable error instead of
+ * falling back across branches.
+ *
  * Status handling: the default request sets `status=all`, so FOSSA returns both
  * active and ignored issues. Ignored issues are kept (never silently dropped)
  * and their status is surfaced in the finding message and aggregate count. Ignored
@@ -47,7 +55,11 @@ export interface FossaProjectMetadata {
   locator: string;
   defaultBranch: string;
   trackingBranches: string[];
-  /** Commit SHA of the most recent FOSSA scan; omitted when FOSSA has none. */
+  /**
+   * Commit SHA of the most recent FOSSA scan for the requested `ref`; omitted
+   * when FOSSA has none. Resolved from the matching `references` entry when a
+   * branch was requested, so it never describes a different branch.
+   */
   lastAnalyzedRevision?: string;
 }
 
@@ -168,17 +180,80 @@ function requireRevision(revision: string): string {
   return value;
 }
 
+/** One entry of FOSSA's computed `references` metadata. */
+interface FossaBranchReference {
+  name: string;
+  revision: string;
+}
+
+/**
+ * Parses FOSSA's computed `references` array into branch name → raw commit SHA.
+ * Only `type: "branch"` entries are considered; the documented fields are
+ * `name` and `revision_id`. Malformed entries are skipped rather than fatal,
+ * so a partial response still resolves the branches it does describe.
+ */
+function parseBranchReferences(payload: Record<string, unknown>): FossaBranchReference[] {
+  const raw = payload.references;
+  if (!Array.isArray(raw)) return [];
+  const references: FossaBranchReference[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    // FOSSA documents `type` as a lowercase enum (`branch`/`tag`); compare
+    // case-insensitively so a casing drift cannot fail every non-default
+    // branch import closed.
+    if (asString(entry.type)?.toLowerCase() !== "branch") continue;
+    const name = asString(entry.name);
+    const revision = asString(entry.revision_id);
+    if (!name || !revision) continue;
+    references.push({ name, revision });
+  }
+  return references;
+}
+
+/**
+ * Resolves the revision to scan for the requested ref. An explicit `ref` must
+ * come from FOSSA's `references` metadata; only the default branch may fall
+ * back to the project-wide `last_analyzed_revision`. Without this, selecting a
+ * non-default branch would silently import another branch's findings under the
+ * requested branch's label.
+ */
+function resolveAnalyzedRevision(
+  locator: string,
+  defaultBranch: string,
+  payload: Record<string, unknown>,
+  ref: string | undefined,
+): string | undefined {
+  const projectRevision = asString(payload.last_analyzed_revision);
+  if (!ref) {
+    return projectRevision ? normalizeLastAnalyzedRevision(projectRevision, locator) : undefined;
+  }
+
+  const references = parseBranchReferences(payload);
+  const match = references.find((reference) => reference.name === ref);
+  if (match) return normalizeLastAnalyzedRevision(match.revision, locator);
+
+  // Only the default branch may fall back to the project-wide revision; any
+  // other branch must be resolved from FOSSA's own reference metadata.
+  if (ref === defaultBranch) {
+    return projectRevision ? normalizeLastAnalyzedRevision(projectRevision, locator) : undefined;
+  }
+
+  const known = references.map((reference) => reference.name).join(", ");
+  throw new Error(
+    `FOSSA has no analyzed revision for branch "${ref}" of ${locator}. ` +
+      (known
+        ? `FOSSA reports analyzed branches: ${known}. Import one of those, or scan "${ref}" in FOSSA first.`
+        : "FOSSA did not report any branch references for this project."),
+  );
+}
+
 /**
  * Normalizes FOSSA's `last_analyzed_revision`, which may be returned as
  * `${locator}$<sha>` (locator-qualified) or as a raw commit SHA. Returns the
  * raw SHA either way; unknown locator-qualified forms are rejected rather than
  * silently forwarded as a revision.
  */
-function normalizeLastAnalyzedRevision(
-  value: string | undefined,
-  locator: string,
-): string | undefined {
-  if (!value) return undefined;
+function normalizeLastAnalyzedRevision(value: string, locator: string): string {
   const prefix = `${locator}$`;
   if (value.startsWith(prefix)) {
     const sha = value.slice(prefix.length);
@@ -432,10 +507,7 @@ export async function fetchFossaProjectMetadata(
   const trackingBranches = Array.isArray(tracking)
     ? tracking.map((entry) => asString(entry)).filter((entry): entry is string => Boolean(entry))
     : [];
-  const lastAnalyzedRevision = normalizeLastAnalyzedRevision(
-    asString(payload.last_analyzed_revision),
-    raw,
-  );
+  const lastAnalyzedRevision = resolveAnalyzedRevision(raw, defaultBranch, payload, ref);
 
   return {
     locator: raw,

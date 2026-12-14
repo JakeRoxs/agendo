@@ -113,10 +113,21 @@ suite("fossa api adapter", () => {
   });
 
   test("project metadata passes the branch ref through", async () => {
-    const { request, calls } = recorder(() => ({ default_branch: "main", tracking_branches: [] }));
-    await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "release/1.x");
+    const { request, calls } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: [],
+      references: [{ type: "branch", name: "release/1.x", revision_id: REVISION }],
+    }));
+    const metadata = await fetchFossaProjectMetadata(
+      SERVER,
+      LOCATOR,
+      "token",
+      request,
+      "release/1.x",
+    );
     assert.strictEqual(calls[0].searchParams.get("ref"), "release/1.x");
     assert.strictEqual(calls[0].searchParams.get("ref_type"), "branch");
+    assert.strictEqual(metadata.lastAnalyzedRevision, REVISION);
   });
 
   test("project metadata requires a default branch and a locator", async () => {
@@ -137,6 +148,130 @@ suite("fossa api adapter", () => {
     // Downstream, this revision is sent as `scope[revision]`; forwarding the
     // qualified form causes FOSSA to report `locator$locator$sha` not found.
     assert.strictEqual(metadata.lastAnalyzedRevision, REVISION);
+  });
+
+  test("resolves the requested branch from references, not the project-wide revision", async () => {
+    // Regression: FOSSA reports a project-wide `last_analyzed_revision` for the
+    // default branch, plus per-branch `references`. Selecting a non-default
+    // branch must use that branch's revision, never the project-wide one.
+    const { request, calls } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main", "dev"],
+      last_analyzed_revision: `${LOCATOR}$bdda9af5`,
+      references: [
+        {
+          id: "r1",
+          type: "branch",
+          name: "main",
+          revision_id: `${LOCATOR}$bdda9af5`,
+          project_id: LOCATOR,
+        },
+        {
+          id: "r2",
+          type: "branch",
+          name: "dev",
+          revision_id: `${LOCATOR}$1db719a`,
+          project_id: LOCATOR,
+        },
+      ],
+    }));
+    const metadata = await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "dev");
+    assert.strictEqual(metadata.lastAnalyzedRevision, "1db719a");
+    assert.strictEqual(calls[0].searchParams.get("ref"), "dev");
+  });
+
+  test("passes the resolved branch revision to the issues query, not the project-wide one", async () => {
+    // End-to-end: metadata resolution must feed `scope[revision]` on every
+    // category request. A project-wide main revision leaking here is the exact
+    // bug that stamped main's scan as `dev`.
+    const { request, calls } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main", "dev"],
+      last_analyzed_revision: `${LOCATOR}$bdda9af5`,
+      references: [
+        { type: "branch", name: "main", revision_id: `${LOCATOR}$bdda9af5` },
+        { type: "branch", name: "dev", revision_id: `${LOCATOR}$1db719a` },
+      ],
+      issues: [],
+    }));
+    const metadata = await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "dev");
+    const revision = metadata.lastAnalyzedRevision;
+    assert.ok(revision, "metadata must resolve a revision for the selected branch");
+    await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision,
+      token: "token",
+      request,
+      categories: ["quality"],
+    });
+    const issueCalls = calls.filter((url) => url.pathname === "/api/v2/issues");
+    assert.strictEqual(issueCalls.length, 1);
+    assert.strictEqual(issueCalls[0].searchParams.get("scope[revision]"), "1db719a");
+  });
+
+  test("falls back to the project-wide revision only for the default branch", async () => {
+    const { request } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main"],
+      last_analyzed_revision: `${LOCATOR}$bdda9af5`,
+      references: [{ type: "branch", name: "main", revision_id: `${LOCATOR}$bdda9af5` }],
+    }));
+    const metadata = await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "main");
+    assert.strictEqual(metadata.lastAnalyzedRevision, "bdda9af5");
+  });
+
+  test("fails closed when the selected branch has no reference", async () => {
+    const { request, calls } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main"],
+      last_analyzed_revision: `${LOCATOR}$bdda9af5`,
+      references: [{ type: "branch", name: "main", revision_id: `${LOCATOR}$bdda9af5` }],
+    }));
+    await assert.rejects(
+      fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "dev"),
+      /no analyzed revision for branch "dev"/,
+    );
+    // No findings request may be issued with the wrong branch's revision.
+    assert.strictEqual(calls.length, 1);
+  });
+
+  test("fails closed when FOSSA reports no branch references at all", async () => {
+    const { request } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main"],
+      last_analyzed_revision: `${LOCATOR}$bdda9af5`,
+    }));
+    await assert.rejects(
+      fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "dev"),
+      /did not report any branch references/,
+    );
+  });
+
+  test("ignores non-branch references when resolving a branch", async () => {
+    const { request } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main", "dev"],
+      last_analyzed_revision: `${LOCATOR}$bdda9af5`,
+      references: [
+        { type: "branch", name: "main", revision_id: `${LOCATOR}$bdda9af5` },
+        { type: "tag", name: "dev", revision_id: `${LOCATOR}$tag-sha` },
+      ],
+    }));
+    await assert.rejects(
+      fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "dev"),
+      /no analyzed revision for branch "dev"/,
+    );
+  });
+
+  test("matches a branch reference regardless of type casing", async () => {
+    const { request } = recorder(() => ({
+      default_branch: "main",
+      tracking_branches: ["main", "dev"],
+      last_analyzed_revision: `${LOCATOR}$bdda9af5`,
+      references: [{ type: "BRANCH", name: "dev", revision_id: `${LOCATOR}$1db719a` }],
+    }));
+    const metadata = await fetchFossaProjectMetadata(SERVER, LOCATOR, "token", request, "dev");
+    assert.strictEqual(metadata.lastAnalyzedRevision, "1db719a");
   });
 
   test("metadata rejects a locator-qualified revision from a foreign locator", async () => {
