@@ -436,14 +436,17 @@ function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): str
         return `${target}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${observation}[View finding ${text(finding.id)}](<${finding.url.replace(/[<>\r\n]/g, "")}>)`;
       },
     );
-  const latestAnalysis = snapshot?.source === "sonarqube"
-    ? `**Latest analysis reported by SonarQube:** ${snapshot.analyzedAt ?? "Unknown"}\n\n`
-    : snapshot?.analyzedAt
-      ? `**Latest analysis reported by ${SCANNING_SOURCE_LABEL[snapshot.source]}:** ${snapshot.analyzedAt}\n\n`
-      : "";
-  const refresh = snapshot
-    ? `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.analysisBranch || snapshot.branch || "Default branch")}\n\n${snapshot.revision ? `**Revision:** ${text(snapshot.revision)}\n\n` : ""}${latestAnalysis}${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`
-    : "";
+  let latestAnalysis = "";
+  if (snapshot?.source === "sonarqube") {
+    latestAnalysis = `**Latest analysis reported by SonarQube:** ${snapshot.analyzedAt ?? "Unknown"}\n\n`;
+  } else if (snapshot?.analyzedAt) {
+    latestAnalysis = `**Latest analysis reported by ${SCANNING_SOURCE_LABEL[snapshot.source]}:** ${snapshot.analyzedAt}\n\n`;
+  }
+  let refresh = "";
+  if (snapshot) {
+    const revisionLine = snapshot.revision ? `**Revision:** ${text(snapshot.revision)}\n\n` : "";
+    refresh = `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.analysisBranch || snapshot.branch || "Default branch")}\n\n${revisionLine}${latestAnalysis}${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`;
+  }
   const baseline = snapshot ? `\n\n${serializeScanningSnapshot(snapshot)}` : "";
   return `${START}\n## Scanner Evidence\n\n${refresh}### Affected Locations\n\n${rows.join("\n\n")}${problem}${baseline}\n${END}`;
 }
@@ -1179,6 +1182,155 @@ function importFindingCounts(snapshot: ScanningSnapshot) {
   return { resolved, open, unknown, clearedByAbsence };
 }
 
+/** True when a previously-cleared finding reappears unresolved in the latest snapshot. */
+function hasNewlyUnresolvedFindings(previous: ScanningSnapshot | undefined, snapshot: ScanningSnapshot): boolean {
+  if (previous === undefined) return false;
+  const previousById = new Map(previous.findings.map((finding) => [finding.id, finding]));
+  return snapshot.findings.some((finding) => {
+    const prior = previousById.get(finding.id);
+    return finding.returned && !isFindingCleared(finding) && (!prior || isFindingCleared(prior));
+  });
+}
+
+/** Status the todo takes after reconciliation, given completion eligibility. */
+function importStatusFor(todoStatus: Todo["status"], canComplete: boolean): Todo["status"] {
+  if (todoStatus === "completed" && !canComplete) return "in-progress";
+  if (todoStatus !== "cancelled" && canComplete) return "completed";
+  return todoStatus;
+}
+
+/** The "Scanner findings:" summary line rendered under the evidence block. */
+function importGroupSummary(resolved: number, open: number, remainingUnknown: number, cleared: number): string {
+  const clearedSummary = cleared ? `, ${cleared} cleared (not returned)` : "";
+  return `Scanner findings: ${resolved} resolved, ${open} open, ${remainingUnknown} unknown${clearedSummary}.`;
+}
+
+/** Destination URI for a planned status-folder transition, or the todo's current URI. */
+function transitionedImportUri(
+  context: ImportContext,
+  todo: Todo,
+  transition: ReturnType<typeof planTransition> | undefined,
+): vscode.Uri {
+  if (!transition) return todo.uri;
+  return vscode.Uri.joinPath(
+    context.root,
+    codeScanningBase(todo.folder) ?? "",
+    transition.targetFolder,
+    transition.fileName,
+  );
+}
+
+/** A todo is rewritten only when scanner state actually changed. */
+function materialImportChange(
+  changed: boolean,
+  transition: ReturnType<typeof planTransition> | undefined,
+  groupChanged: boolean,
+  findingsChecklistChanged: boolean,
+  reviewRequiredChanged: boolean,
+): boolean {
+  return changed || Boolean(transition) || groupChanged || findingsChecklistChanged || reviewRequiredChanged;
+}
+
+/** Lifecycle action label reported for a refreshed existing todo. */
+function importLifecycleAction(
+  todoStatus: Todo["status"],
+  autoCompleted: boolean,
+  reopened: boolean,
+  materialChange: boolean,
+): ScanningTodoImportOutcome["lifecycle"]["action"] {
+  if (todoStatus === "cancelled") return "cancelled_unchanged";
+  if (autoCompleted) return "auto_completed";
+  if (reopened) return "reopened";
+  if (materialChange) return "updated";
+  return "refreshed";
+}
+
+function processExistingImportGroup(
+  context: ImportContext,
+  key: string,
+  alerts: ScanningFinding[],
+  { todo, before, previous }: { todo: Todo; before: string; previous?: ScanningSnapshot },
+  snapshot: ScanningSnapshot,
+  observations: ScanningFinding[],
+  changed: boolean,
+): ImportGroupWrite {
+  const { source, grouping } = context.provenance;
+  const { resolved, open, unknown, clearedByAbsence } = importFindingCounts(snapshot);
+  const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot);
+  let cleared = clearedByAbsence;
+  let remainingUnknown = unknown;
+  let verificationPending = false;
+  let findingsChecklistChanged = false;
+  const resetVerification = newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
+  const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
+    const reconciled = reconcileCriteria(criteria, snapshot, resetVerification);
+    cleared += reconciled.legacyCleared;
+    remainingUnknown += reconciled.legacyUnknown;
+    verificationPending = reconciled.verificationPending;
+    findingsChecklistChanged = reconciled.findingsChanged;
+    return reconciled.content;
+  });
+  const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
+  const canComplete = allResolved && !verificationPending;
+  const status = importStatusFor(todo.status, canComplete);
+  const review = !canComplete;
+  const summary = importGroupSummary(resolved, open, remainingUnknown, cleared);
+  const nextStep = importNextStep(todo, allResolved, verificationPending);
+  const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
+  const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
+  const groupChanged = scannerGroup(before) !== scannerGroup(updated);
+  const annotated = updateImportNotes(
+    updateScanningEvidence(updated, observations, snapshot),
+    snapshot.retrievedAt,
+    summary,
+    nextStep,
+    statusChange,
+  );
+  const content = writeScanningProvenance(annotated, snapshot, review);
+  const transition = planTransition({
+    content,
+    id: todo.id,
+    status: todo.status,
+    priority: todo.priority,
+    description: todo.description,
+    newStatus: status,
+    folders: { completed: context.completedFolder },
+  });
+  // Do not rewrite a todo when neither the snapshot nor reconciled scanner
+  // state changed. A new fetch timestamp alone is not a material change.
+  const materialChange = materialImportChange(
+    changed,
+    transition,
+    groupChanged,
+    findingsChecklistChanged,
+    todo.frontmatter.scan_review_required !== review,
+  );
+  const autoCompleted = status === "completed" && todo.status !== status;
+  const reopened = status === "in-progress" && todo.status === "completed";
+  const action = importLifecycleAction(todo.status, autoCompleted, reopened, materialChange);
+  return {
+    uri: transitionedImportUri(context, todo, transition),
+    sourceUri: todo.uri,
+    before,
+    after: materialChange ? transition?.newContent ?? content : before,
+    changed: materialChange,
+    reviewRequired: review ? [todo.id] : [],
+    autoCompleted,
+    reopened,
+    outcome: {
+      todoId: todo.id,
+      findingCounts: { resolved, open, unknown: remainingUnknown, clearedByAbsence: cleared },
+      ...importOutcomeMetadata(snapshot),
+      completionEligible: canComplete && todo.status !== "cancelled",
+      lifecycle: {
+        before: todo.status,
+        after: status,
+        action,
+      },
+    },
+  };
+}
+
 function importOutcomeMetadata(snapshot: ScanningSnapshot) {
   return {
     retrievedAt: snapshot.retrievedAt,
@@ -1226,119 +1378,6 @@ function importNextStep(todo: Todo, allResolved: boolean, verificationPending: b
   return "All findings and recorded acceptance criteria are satisfied.";
 }
 
-function processExistingImportGroup(
-  context: ImportContext,
-  key: string,
-  alerts: ScanningFinding[],
-  { todo, before, previous }: { todo: Todo; before: string; previous?: ScanningSnapshot },
-  snapshot: ScanningSnapshot,
-  observations: ScanningFinding[],
-  changed: boolean,
-): ImportGroupWrite {
-  const { source, grouping } = context.provenance;
-  const resolved = snapshot.findings.filter((finding) => finding.returned && finding.resolved === true).length;
-  const open = snapshot.findings.filter((finding) => finding.returned && finding.resolved === false).length;
-  const clearedByAbsence = snapshot.findings.filter((finding) => !finding.returned && isFindingCleared(finding)).length;
-  const unknown = snapshot.findings.length - resolved - open - clearedByAbsence;
-  const previousById = new Map(previous?.findings.map((finding) => [finding.id, finding]));
-  const newlyUnresolved = previous !== undefined && snapshot.findings.some((finding) => {
-    const prior = previousById.get(finding.id);
-    return finding.returned && !isFindingCleared(finding) && (!prior || isFindingCleared(prior));
-  });
-  let cleared = clearedByAbsence;
-  let remainingUnknown = unknown;
-  let verificationPending = false;
-  let findingsChecklistChanged = false;
-  const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
-    const resetVerification =
-      newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
-    const reconciled = reconcileCriteria(criteria, snapshot, resetVerification);
-    cleared += reconciled.legacyCleared;
-    remainingUnknown += reconciled.legacyUnknown;
-    verificationPending = reconciled.verificationPending;
-    findingsChecklistChanged = reconciled.findingsChanged;
-    return reconciled.content;
-  });
-  const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
-  const canComplete = allResolved && !verificationPending;
-  let status = todo.status;
-  if (todo.status === "completed" && !canComplete) status = "in-progress";
-  else if (todo.status !== "cancelled" && canComplete) status = "completed";
-
-  const review = !canComplete;
-  const clearedSummary = cleared ? `, ${cleared} cleared (not returned)` : "";
-  const summary = `Scanner findings: ${resolved} resolved, ${open} open, ${remainingUnknown} unknown${clearedSummary}.`;
-  const nextStep = importNextStep(todo, allResolved, verificationPending);
-  const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
-  const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
-  const groupChanged = scannerGroup(before) !== scannerGroup(updated);
-  const annotated = updateImportNotes(
-    updateScanningEvidence(updated, observations, snapshot),
-    snapshot.retrievedAt,
-    summary,
-    nextStep,
-    statusChange,
-  );
-  const content = writeScanningProvenance(annotated, snapshot, review);
-  const transition = planTransition({
-    content,
-    id: todo.id,
-    status: todo.status,
-    priority: todo.priority,
-    description: todo.description,
-    newStatus: status,
-    folders: { completed: context.completedFolder },
-  });
-  const uri = transition
-    ? vscode.Uri.joinPath(
-        context.root,
-        codeScanningBase(todo.folder) ?? "",
-        transition.targetFolder,
-        transition.fileName,
-      )
-    : todo.uri;
-  // Do not rewrite a todo when neither the snapshot nor reconciled scanner
-  // state changed. A new fetch timestamp alone is not a material change.
-  const materialChange =
-    changed ||
-    Boolean(transition) ||
-    groupChanged ||
-    findingsChecklistChanged ||
-    todo.frontmatter.scan_review_required !== review;
-  const autoCompleted = status === "completed" && todo.status !== status;
-  const reopened = status === "in-progress" && todo.status === "completed";
-  const action: ScanningTodoImportOutcome["lifecycle"]["action"] =
-    todo.status === "cancelled"
-      ? "cancelled_unchanged"
-      : autoCompleted
-        ? "auto_completed"
-        : reopened
-          ? "reopened"
-          : materialChange
-            ? "updated"
-            : "refreshed";
-  return {
-    uri,
-    sourceUri: todo.uri,
-    before,
-    after: materialChange ? transition?.newContent ?? content : before,
-    changed: materialChange,
-    reviewRequired: review ? [todo.id] : [],
-    autoCompleted,
-    reopened,
-    outcome: {
-      todoId: todo.id,
-      findingCounts: { resolved, open, unknown: remainingUnknown, clearedByAbsence: cleared },
-      ...importOutcomeMetadata(snapshot),
-      completionEligible: canComplete && todo.status !== "cancelled",
-      lifecycle: {
-        before: todo.status,
-        after: status,
-        action,
-      },
-    },
-  };
-}
 
 async function processImportGroup(
   context: ImportContext,
@@ -1641,24 +1680,52 @@ function filterResolvedSonarQubeFindings(
   }
 }
 
-export async function importScanningFindings(
+type ScanningImportOptions = {
+  target?: string;
+  branch?: string;
+  revision?: string;
+  analysisBranch?: string;
+  analyzedAt?: string;
+  onProgress?: (progress: { completed: number; total: number; label: string }) => void;
+  onWriting?: () => void;
+  isCancellationRequested?: () => boolean;
+};
+
+/** Validates the scanner source and scope pair. */
+function validateScannerSourceScope(source: ScanningSource, scope: string): void {
+  if (!SCANNING_SOURCES.includes(source) || !scope || /[\r\n]/.test(scope)) {
+    throw new Error("Invalid scanner source or scope.");
+  }
+}
+
+/** Validates the scanner revision; FOSSA requires an exact revision, others reject malformed ones. */
+function validateScannerRevision(source: ScanningSource, revision?: string): void {
+  const invalid =
+    (source === "fossa" && !revision?.trim()) ||
+    (revision !== undefined && (!revision.trim() || /[\r\n]/.test(revision)));
+  if (invalid) {
+    throw new Error(source === "fossa"
+      ? "An exact, valid scanner revision is required for FOSSA imports."
+      : "Invalid scanner revision.");
+  }
+}
+
+/** Validates the scanner scope URL when it looks like an absolute URL. */
+function validateScannerScopeUrl(source: ScanningSource, scope: string): void {
+  if (!scope.includes("://")) return;
+  const base = scope.split("#")[0];
+  if (source === "fossa") validateFossaUrl(base);
+  else validateSonarUrl(base);
+}
+
+/** Validates scanner import inputs; throws the same errors as before in the same order. */
+function validateImportRequest(
   config: ConfigService,
-  repository: TodoRepository,
   source: ScanningSource,
   scope: string,
-  findings: ScanningFinding[],
-  grouping: ScanningGrouping = "file",
-  options: {
-    target?: string;
-    branch?: string;
-    revision?: string;
-    analysisBranch?: string;
-    analyzedAt?: string;
-    onProgress?: (progress: { completed: number; total: number; label: string }) => void;
-    onWriting?: () => void;
-    isCancellationRequested?: () => boolean;
-  } = {},
-): Promise<ScanningImportResult> {
+  grouping: ScanningGrouping,
+  options: ScanningImportOptions,
+): vscode.Uri {
   if (!["file", "rule", "finding", "package"].includes(grouping)) {
     throw new Error("Choose a supported scanner import grouping.");
   }
@@ -1666,27 +1733,28 @@ export async function importScanningFindings(
   if (!root) {
     throw new Error("Open a workspace before importing code-scanning todos.");
   }
-  if (!SCANNING_SOURCES.includes(source) || !scope || /[\r\n]/.test(scope)) {
-    throw new Error("Invalid scanner source or scope.");
-  }
+  validateScannerSourceScope(source, scope);
   if (grouping === "package" && source !== "fossa") {
     throw new Error("Package grouping is only supported for FOSSA findings.");
   }
   if (options.branch !== undefined && (!options.branch.trim() || /[\r\n]/.test(options.branch))) {
     throw new Error("Invalid scanner branch.");
   }
-  const invalidRevision =
-    (source === "fossa" && !options.revision?.trim()) ||
-    (options.revision !== undefined && (!options.revision.trim() || /[\r\n]/.test(options.revision)));
-  if (invalidRevision) {
-    throw new Error(source === "fossa"
-      ? "An exact, valid scanner revision is required for FOSSA imports."
-      : "Invalid scanner revision.");
-  }
-  if (scope.includes("://")) {
-    if (source === "fossa") validateFossaUrl(scope.split("#")[0]);
-    else validateSonarUrl(scope.split("#")[0]);
-  }
+  validateScannerRevision(source, options.revision);
+  validateScannerScopeUrl(source, scope);
+  return root;
+}
+
+export async function importScanningFindings(
+  config: ConfigService,
+  repository: TodoRepository,
+  source: ScanningSource,
+  scope: string,
+  findings: ScanningFinding[],
+  grouping: ScanningGrouping = "file",
+  options: ScanningImportOptions = {},
+): Promise<ScanningImportResult> {
+  const root = validateImportRequest(config, source, scope, grouping, options);
   await repository.refresh();
   const existing = repository.getTodos();
   const groups = groupImportFindings(findings, grouping);

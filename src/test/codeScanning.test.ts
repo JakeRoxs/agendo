@@ -241,6 +241,43 @@ suite("native code scanning", () => {
     assert.ok(updated.endsWith("Personal notes\n"));
   });
 
+  test("scanner evidence renders refresh metadata from each scanner source's snapshot", () => {
+    const base = {
+      version: 1 as const,
+      retrievedAt: "2026-12-14T02:15:57.324Z",
+      scope: "owner/repo",
+      grouping: "file" as const,
+      target: "src/example.ts",
+      findings: [],
+      rules: [],
+    };
+    const render = (snapshot: object) =>
+      updateScanningEvidence(
+        "<!-- agendo:scan-evidence:start -->\n<!-- agendo:scan-evidence:end -->",
+        [finding],
+        snapshot as never,
+      );
+    // No analyzedAt and no revision: neither metadata line is emitted.
+    const bare = render({ ...base, source: "codeql" });
+    assert.doesNotMatch(bare, /Latest analysis reported/);
+    assert.doesNotMatch(bare, /\*\*Revision:\*\*/);
+    // CodeQL with an analysis timestamp reports it under the CodeQL label.
+    const codeql = render({ ...base, source: "codeql", analyzedAt: "2026-01-01T00:00:00.000Z" });
+    assert.match(codeql, /\*\*Latest analysis reported by CodeQL:\*\* 2026-01-01T00:00:00\.000Z/);
+    // SonarQube without an analysis timestamp still reports the source label.
+    const sonar = render({ ...base, source: "sonarqube" });
+    assert.match(sonar, /\*\*Latest analysis reported by SonarQube:\*\* Unknown/);
+    // A revision is rendered on its own line when provided.
+    const revision = render({
+      ...base,
+      source: "fossa",
+      revision: "abc123",
+      analyzedAt: "2026-01-01T00:00:00.000Z",
+    });
+    assert.match(revision, /\*\*Revision:\*\* abc123/);
+    assert.match(revision, /\*\*Latest analysis reported by FOSSA:\*\* 2026-01-01T00:00:00\.000Z/);
+  });
+
   test("canvas keeps scanner headings above body text with code labels and safe source links", async () => {
     const load = new Function("url", "return import(url)") as (url: string) => Promise<any>;
     const { renderMarkdown } = await load(
@@ -2965,5 +3002,34 @@ suite("native code scanning", () => {
       /Package grouping is only supported for FOSSA findings/,
     );
     assert.deepStrictEqual(await fs.readdir(root.fsPath), []);
+  });
+
+  test("scanner import validation reports the first failed check", async () => {
+    // Grouping is checked before the workspace root, even when no root is open.
+    const emptyConfig = new ScanningConfig(undefined as unknown as vscode.Uri);
+    await assert.rejects(
+      importScanningFindings(emptyConfig, repository, "codeql", "owner/repo", [finding], "bogus" as never),
+      /Choose a supported scanner import grouping/,
+    );
+    // Without a root, the workspace error comes before source/scope checks.
+    await assert.rejects(
+      importScanningFindings(emptyConfig, repository, "bad-source" as never, "", []),
+      /Open a workspace before importing code-scanning todos/,
+    );
+    // A valid root surfaces the source/scope error.
+    await assert.rejects(
+      importScanningFindings(config, repository, "bad-source" as never, "owner/repo", []),
+      /Invalid scanner source or scope/,
+    );
+    // Branch and revision errors are independent of source validity.
+    await assert.rejects(
+      importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", { branch: "" }),
+      /Invalid scanner branch/,
+    );
+    await assert.rejects(
+      importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", { revision: "x\r\ny" }),
+      /Invalid scanner revision/,
+    );
+    assert.strictEqual(repository.getTodos().length, 0);
   });
 });

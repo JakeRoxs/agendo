@@ -388,6 +388,22 @@ suite("fossa api adapter", () => {
     );
   });
 
+  test("throws when a category exceeds the bounded page maximum", async () => {
+    const { request, calls } = recorder(() => ({ issues: [issue(1), issue(2)] }));
+    await assert.rejects(
+      fetchFossaFindings(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "token",
+        request,
+        count: 2,
+        categories: ["quality"],
+      }),
+      /FOSSA quality issues exceed 400 results\. No todos were imported\./,
+    );
+    assert.strictEqual(calls.length, 200);
+  });
+
   test("stops immediately on an empty first page", async () => {
     const { request, calls } = recorder(() => ({ issues: [] }));
     const result = await fetchFossaFindings(SERVER, {
@@ -478,6 +494,48 @@ suite("fossa api adapter", () => {
     );
   });
 
+  test("omits the server-message suffix when FOSSA returns no message", async () => {
+    await withFetch(
+      () => response({ code: 500, name: "ServerError" }, 500),
+      () =>
+        fetchFossaFindings(SERVER, {
+          locator: LOCATOR,
+          revision: REVISION,
+          token: "token",
+          categories: ["quality"],
+        }),
+    ).then(
+      () => assert.fail("expected the request to fail"),
+      (error: unknown) => {
+        assert.ok(error instanceof FossaApiError);
+        assert.strictEqual(error.status, 500);
+        assert.strictEqual(
+          error.message,
+          "FOSSA request failed (HTTP 500). " +
+            "Check the server URL, project locator, revision, and API token.",
+        );
+      },
+    );
+  });
+
+  test("falls back to the locator when the package name is missing and drops the version suffix when absent", async () => {
+    const { request } = recorder(() => ({
+      issues: [
+        issue(401, { source: { name: "lodash", packageManager: "npm" } }),
+        issue(402, { source: { version: "1.2.3" } }),
+      ],
+    }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["quality"],
+    });
+    assert.strictEqual(result.findings[0].path, "npm:lodash");
+    assert.strictEqual(result.findings[1].path, LOCATOR);
+  });
+
   test("rejects missing revision, locator, token, and invalid count", async () => {
     const noop: FossaRequest = async () => ({ issues: [] });
     await assert.rejects(
@@ -502,6 +560,16 @@ suite("fossa api adapter", () => {
         revision: REVISION,
         token: "t",
         categories: [],
+      }),
+      /at least one valid issue category/,
+    );
+    await assert.rejects(
+      fetchFossaFindings(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "t",
+        categories: [],
+        count: 0,
       }),
       /at least one valid issue category/,
     );
@@ -648,6 +716,12 @@ suite("fossa api adapter", () => {
     assert.strictEqual(calls.length, 200);
     assert.strictEqual(result.total, 200);
     assert.strictEqual(result.projects.length, 200);
+  });
+
+  test("clamps a negative server-reported total to zero", async () => {
+    const { request } = recorder(() => ({ total: -10, projects: [] }));
+    const result = await discoverFossaProjects(SERVER, { token: "token", request });
+    assert.strictEqual(result.total, 0);
   });
 
   test("discovery counts collected projects when the API omits total", async () => {

@@ -249,8 +249,9 @@ async function requestJson(
   }
   if (status < 200 || status >= 300) {
     const fosssaMessage = typeof body.message === "string" ? body.message : undefined;
+    const detail = fosssaMessage ? `: ${fosssaMessage}` : "";
     throw new FossaApiError(
-      `FOSSA request failed (HTTP ${status})${fosssaMessage ? `: ${fosssaMessage}` : ""}. ` +
+      `FOSSA request failed (HTTP ${status})${detail}. ` +
         "Check the server URL, project locator, revision, and API token.",
       status,
       {
@@ -382,7 +383,8 @@ function toFinding(
   const packageName = asString(source.name) ?? asString(issue.package_name);
   const version = asString(source.version);
   const packageManager = asString(source.packageManager);
-  const coordinate = packageName ? `${packageName}${version ? `@${version}` : ""}` : locator;
+  const versionSuffix = version ? `@${version}` : "";
+  const coordinate = packageName ? `${packageName}${versionSuffix}` : locator;
   const packageLabel = packageManager ? `${packageManager}:${coordinate}` : coordinate;
 
   const severity = asString(issue.severity)?.toLowerCase() ?? "info";
@@ -532,6 +534,114 @@ function toDiscoveredProject(entry: Record<string, unknown>, base: URL): FossaDi
   };
 }
 
+/** Normalized inputs shared by the discovery pagination helpers. */
+interface FossaDiscoveryContext {
+  base: URL;
+  token: string;
+  count: number;
+  locators: string[];
+  title: string | undefined;
+  request?: FossaRequest;
+  reportProgress?: (message: string) => void;
+}
+
+/** One `GET api/v2/projects` page result. */
+interface FossaDiscoveryPage {
+  /** Raw project entries; `null` when FOSSA reported "no results yet". */
+  entries: Record<string, unknown>[] | null;
+  /** Server-reported total count, as returned by the first page. */
+  total: number | undefined;
+}
+
+/**
+ * Fetches a single page of discovered projects. Returns the raw entries and
+ * server-reported total, or `null` entries when FOSSA reports "no results
+ * yet"; throws on a malformed payload.
+ */
+async function fetchDiscoveryPage(
+  context: FossaDiscoveryContext,
+  page: number,
+): Promise<FossaDiscoveryPage> {
+  const url = buildDiscoveryQuery(
+    context.base,
+    context.locators,
+    context.title,
+    page,
+    context.count,
+  );
+  const payload = await requestJson(url, context.token, context.request);
+
+  if (isRecord(payload) && payload.__fossaEmpty === true) {
+    // FOSSA reported "no results yet"; treat as empty.
+    return { entries: null, total: undefined };
+  }
+  if (!isRecord(payload) || !Array.isArray(payload.projects)) {
+    throw new Error(
+      "Unexpected FOSSA projects response: expected an object with a `projects` array.",
+    );
+  }
+  const value = asNumber(payload.total);
+  return {
+    entries: payload.projects,
+    total: value === undefined ? undefined : Math.max(value, 0),
+  };
+}
+
+/** Adds a page's project entries to the dedup map, validating each entry. */
+function addDiscoveredProjects(
+  entries: Record<string, unknown>[],
+  base: URL,
+  byId: Map<string, FossaDiscoveredProject>,
+): void {
+  for (const entry of entries) {
+    if (!isRecord(entry)) {
+      throw new Error("Unexpected FOSSA projects response: a project entry is not an object.");
+    }
+    const project = toDiscoveredProject(entry, base);
+    if (!byId.has(project.id)) {
+      byId.set(project.id, project);
+    }
+  }
+}
+
+/**
+ * Pages through discovered projects until a short page, the bounded page
+ * maximum, or a FOSSA "no results yet" response. Returns the server-reported
+ * total (clamped to >= 0) from the first page, or undefined when FOSSA omits it.
+ */
+async function collectDiscoveredProjects(
+  context: FossaDiscoveryContext,
+  byId: Map<string, FossaDiscoveredProject>,
+): Promise<number | undefined> {
+  let reportedTotal: number | undefined;
+
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    context.reportProgress?.(`Fetching FOSSA projects (page ${page})…`);
+    const result = await fetchDiscoveryPage(context, page);
+    if (result.entries === null) break;
+    const projects = result.entries;
+
+    if (page === 1) {
+      reportedTotal = result.total;
+    }
+
+    addDiscoveredProjects(projects, context.base, byId);
+
+    // Paginate until a page returns fewer than `count` results.
+    if (projects.length < context.count) break;
+    if (
+      page === MAX_PAGES &&
+      (reportedTotal === undefined || reportedTotal > MAX_PAGES * context.count)
+    ) {
+      throw new Error(
+        `FOSSA projects exceed ${MAX_PAGES * context.count} results. Narrow the locators or title filter.`,
+      );
+    }
+  }
+
+  return reportedTotal;
+}
+
 /**
  * Lists/searches FOSSA projects via `GET /api/v2/projects`. Locators and title
  * are forwarded verbatim as query parameters; FOSSA performs the exact-match
@@ -543,59 +653,131 @@ export async function discoverFossaProjects(
   server: string,
   options: FossaDiscoveryOptions,
 ): Promise<FossaDiscoveryResult> {
-  const base = validateFossaUrl(server);
-  const token = requireToken(options.token);
-  const count = normalizeDiscoveryCount(options.count);
-  const locators = (options.locators ?? []).map((locator) => locator.trim()).filter(Boolean);
-  const title = options.title?.trim();
+  const context: FossaDiscoveryContext = {
+    base: validateFossaUrl(server),
+    token: requireToken(options.token),
+    count: normalizeDiscoveryCount(options.count),
+    locators: (options.locators ?? []).map((locator) => locator.trim()).filter(Boolean),
+    title: options.title?.trim(),
+    request: options.request,
+    reportProgress: options.reportProgress,
+  };
 
   const byId = new Map<string, FossaDiscoveredProject>();
-  let reportedTotal: number | undefined;
+  const reportedTotal = await collectDiscoveredProjects(context, byId);
 
+  return { projects: [...byId.values()], total: reportedTotal ?? byId.size };
+}
+
+/** Normalized inputs shared by the per-category fetch helpers. */
+interface FossaScanContext {
+  base: URL;
+  locator: string;
+  revision: string;
+  token: string;
+  count: number;
+  statusFilter: FossaIssueStatus | undefined;
+  request: FossaRequest | undefined;
+}
+
+/** Deduplicated findings accumulator shared across categories. */
+interface FossaFindingsAccumulator {
+  byId: Map<string, ScanningFinding>;
+  ignored: number;
+}
+
+/** One `GET api/v2/issues` page result. */
+interface FossaIssuesPage {
+  issues: unknown[];
+  /** FOSSA 202 build-status message; set when the page reports "no results yet". */
+  emptyMessage?: string;
+}
+
+/**
+ * Fetches a single page of issues for one category. Returns the parsed issues
+ * or the FOSSA build-status message; throws on a malformed payload.
+ */
+async function fetchIssuesPage(
+  context: FossaScanContext,
+  category: FossaCategory,
+  page: number,
+): Promise<FossaIssuesPage> {
+  const params: Record<string, string | number> = {
+    category,
+    "scope[type]": "project",
+    "scope[id]": context.locator,
+    "scope[revision]": context.revision,
+    page,
+    count: context.count,
+    // Default to active + ignored so ignored issues are never silently dropped.
+    status: context.statusFilter ?? FOSSA_DEFAULT_STATUS,
+  };
+  const url = buildQuery(context.base, "api/v2/issues", params);
+  const payload = await requestJson(url, context.token, context.request);
+
+  if (isRecord(payload) && payload.__fossaEmpty === true) {
+    // FOSSA reports "no results yet" with a build-status message; treat as empty.
+    return {
+      issues: [],
+      emptyMessage: asString(payload.message) ?? "FOSSA returned no results for this scope.",
+    };
+  }
+  if (!isRecord(payload) || !Array.isArray(payload.issues)) {
+    throw new Error("Unexpected FOSSA issues response: expected an object with an `issues` array.");
+  }
+  return { issues: payload.issues };
+}
+
+/**
+ * Maps one page of issue payloads onto findings, resolving each issue's status
+ * for the scanned project and deduplicating by finding id. Increments the
+ * shared ignored counter for newly added ignored findings.
+ */
+function mapIssuesToFindings(
+  issues: unknown[],
+  category: FossaCategory,
+  context: FossaScanContext,
+  accumulator: FossaFindingsAccumulator,
+): void {
+  for (const entry of issues) {
+    if (!isRecord(entry)) {
+      throw new Error("Unexpected FOSSA issues response: an issue entry is not an object.");
+    }
+    const status = resolveStatus(entry, context.locator, context.revision);
+    const finding = toFinding(entry, category, context.base, context.locator, status);
+    if (!accumulator.byId.has(finding.id)) {
+      accumulator.byId.set(finding.id, finding);
+      if (status === "ignored") accumulator.ignored++;
+    }
+  }
+}
+
+/**
+ * Pages through one category's issues until a short page, the bounded page
+ * maximum, or a FOSSA "no results yet" response. Returns the build-status
+ * message when FOSSA reports no results; otherwise undefined.
+ */
+async function collectCategoryFindings(
+  context: FossaScanContext,
+  category: FossaCategory,
+  accumulator: FossaFindingsAccumulator,
+): Promise<string | undefined> {
   for (let page = 1; page <= MAX_PAGES; page++) {
-    options.reportProgress?.(`Fetching FOSSA projects (page ${page})…`);
-    const url = buildDiscoveryQuery(base, locators, title, page, count);
-    const payload = await requestJson(url, token, options.request);
-
-    if (isRecord(payload) && payload.__fossaEmpty === true) {
-      // FOSSA reported "no results yet"; treat as empty.
-      break;
+    const result = await fetchIssuesPage(context, category, page);
+    if (result.emptyMessage !== undefined) {
+      return result.emptyMessage;
     }
-    if (!isRecord(payload) || !Array.isArray(payload.projects)) {
+    mapIssuesToFindings(result.issues, category, context, accumulator);
+
+    // Paginate until a page returns fewer than `count` items.
+    if (result.issues.length < context.count) break;
+    if (page === MAX_PAGES) {
       throw new Error(
-        "Unexpected FOSSA projects response: expected an object with a `projects` array.",
-      );
-    }
-
-    const projects = payload.projects;
-    if (page === 1) {
-      const value = asNumber(payload.total);
-      reportedTotal = value === undefined ? undefined : Math.max(value, 0);
-    }
-
-    for (const entry of projects) {
-      if (!isRecord(entry)) {
-        throw new Error("Unexpected FOSSA projects response: a project entry is not an object.");
-      }
-      const project = toDiscoveredProject(entry, base);
-      if (!byId.has(project.id)) {
-        byId.set(project.id, project);
-      }
-    }
-
-    // Paginate until a page returns fewer than `count` results.
-    if (projects.length < count) break;
-    if (
-      page === MAX_PAGES &&
-      (reportedTotal === undefined || reportedTotal > MAX_PAGES * count)
-    ) {
-      throw new Error(
-        `FOSSA projects exceed ${MAX_PAGES * count} results. Narrow the locators or title filter.`,
+        `FOSSA ${category} issues exceed ${MAX_PAGES * context.count} results. No todos were imported.`,
       );
     }
   }
-
-  return { projects: [...byId.values()], total: reportedTotal ?? byId.size };
+  return undefined;
 }
 
 export async function fetchFossaFindings(
@@ -603,73 +785,36 @@ export async function fetchFossaFindings(
   options: FossaScanOptions,
 ): Promise<FossaScanResult> {
   const base = validateFossaUrl(server);
-  const raw = requireLocator(options.locator);
+  const locator = requireLocator(options.locator);
   const revision = requireRevision(options.revision);
   const token = requireToken(options.token);
   const categories = normalizeCategories(options.categories);
   const count = normalizeCount(options.count);
-
-  const byId = new Map<string, ScanningFinding>();
-  let ignored = 0;
+  const context: FossaScanContext = {
+    base,
+    locator,
+    revision,
+    token,
+    statusFilter: options.statusFilter,
+    request: options.request,
+    count,
+  };
+  const accumulator: FossaFindingsAccumulator = { byId: new Map(), ignored: 0 };
   let message: string | undefined;
 
   for (const category of categories) {
     options.reportProgress?.(`Fetching ${category} issues from FOSSA…`);
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const params: Record<string, string | number> = {
-        category,
-        "scope[type]": "project",
-        "scope[id]": raw,
-        "scope[revision]": revision,
-        page,
-        count,
-        // Default to active + ignored so ignored issues are never silently dropped.
-        status: options.statusFilter ?? FOSSA_DEFAULT_STATUS,
-      };
-
-      const url = buildQuery(base, "api/v2/issues", params);
-      const payload = await requestJson(url, token, options.request);
-
-      if (isRecord(payload) && payload.__fossaEmpty === true) {
-        message = asString(payload.message) ?? "FOSSA returned no results for this scope.";
-        break;
-      }
-      if (!isRecord(payload) || !Array.isArray(payload.issues)) {
-        throw new Error(
-          "Unexpected FOSSA issues response: expected an object with an `issues` array.",
-        );
-      }
-
-      const issues = payload.issues;
-      for (const entry of issues) {
-        if (!isRecord(entry)) {
-          throw new Error("Unexpected FOSSA issues response: an issue entry is not an object.");
-        }
-        const status = resolveStatus(entry, raw, revision);
-        const finding = toFinding(entry, category, base, raw, status);
-        if (!byId.has(finding.id)) {
-          byId.set(finding.id, finding);
-          if (status === "ignored") ignored++;
-        }
-      }
-
-      // Paginate until a page returns fewer than `count` items.
-      if (issues.length < count) break;
-      if (page === MAX_PAGES) {
-        throw new Error(
-          `FOSSA ${category} issues exceed ${MAX_PAGES * count} results. No todos were imported.`,
-        );
-      }
-    }
+    const emptyMessage = await collectCategoryFindings(context, category, accumulator);
+    if (emptyMessage !== undefined) message = emptyMessage;
   }
 
-  const findings = [...byId.values()];
+  const findings = [...accumulator.byId.values()];
   return {
-    scope: `${base.toString()}#${raw}`,
-    revision,
+    scope: `${context.base.toString()}#${context.locator}`,
+    revision: context.revision,
     categories,
     findings,
-    ignored,
+    ignored: accumulator.ignored,
     ...(message && findings.length === 0 ? { message } : {}),
   };
 }

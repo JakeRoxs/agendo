@@ -469,72 +469,90 @@ export class IpcBridge implements vscode.Disposable {
     }
   }
 
-  /** Bound the serialized response to the 1 MiB frame by truncating diagnostics
-   * when the result is large. `total` stays the count of all matching
-   * diagnostics; `truncated` is true whenever any diagnostics are dropped. */
+  /** Bound the serialized response to the 1 MiB frame by truncating the
+   * unbounded portion of the result when it is large. Each result shape has its
+   * own helper so the truncation policy stays local to it; `total` stays the
+   * count of all matching items and `truncated` is true whenever any are
+   * dropped. */
   private boundResponse(response: IpcResponse): IpcResponse {
     if (!response.ok || !response.result) {
       return response;
     }
     const result = response.result;
     if ("folders" in result) {
-      let folders = result.folders;
-      // `availableWorkspaceFolders` is an explicit alias for `folders` and must
-      // stay in lockstep: truncating one without the other would desynchronize
-      // the two arrays on the wire.
-      let available = result.availableWorkspaceFolders;
-      let truncated = result.truncated;
-      let payload = `${JSON.stringify(response)}\n`;
-      while (Buffer.byteLength(payload) > MAX_RESPONSE && folders.length > 0) {
-        folders = folders.slice(0, Math.floor(folders.length / 2));
-        available = available.slice(0, Math.floor(available.length / 2));
-        truncated = true;
-        response = {
-          ...response,
-          result: { ...result, folders, availableWorkspaceFolders: available, truncated },
-        };
-        payload = `${JSON.stringify(response)}\n`;
-      }
-      if (Buffer.byteLength(payload) > MAX_RESPONSE) {
-        // Last resort: report an empty result so the reply always fits the frame.
-        response = {
-          ...response,
-          result: {
-            ...result,
-            workspaceName: null,
-            folders: [],
-            availableWorkspaceFolders: [],
-            truncated: true,
-          },
-        };
-      }
-      return response;
+      return this.boundFolders(response, result);
     }
     if (isScanningImportResult(result)) {
-      // Per-todo outcomes are the only unbounded part of the result. Halve
-      // them until the serialized response fits; counts stay authoritative and
-      // `outcomesTruncated` reports the drop.
-      let outcomes = result.outcomes;
-      let truncated = result.outcomesTruncated;
-      let payload = `${JSON.stringify(response)}\n`;
-      while (Buffer.byteLength(payload) > MAX_RESPONSE && outcomes.length > 0) {
-        outcomes = outcomes.slice(0, Math.floor(outcomes.length / 2));
-        truncated = true;
-        response = {
-          ...response,
-          result: { ...result, outcomes, outcomesTruncated: truncated },
-        };
-        payload = `${JSON.stringify(response)}\n`;
-      }
-      if (Buffer.byteLength(payload) > MAX_RESPONSE) {
-        // Last resort: report no per-todo outcomes so the reply always fits.
-        response = {
-          ...response,
-          result: { ...result, outcomes: [], outcomesTruncated: true },
-        };
-      }
-      return response;
+      return this.boundImportOutcomes(response, result);
     }
+    return this.boundProblems(response, result);
+  }
+
+  /** Halve `folders` (and its `availableWorkspaceFolders` alias) until the
+   * serialized response fits the frame. */
+  private boundFolders(response: IpcResponse, result: WorkspaceFoldersResult): IpcResponse {
+    let folders = result.folders;
+    // `availableWorkspaceFolders` is an explicit alias for `folders` and must
+    // stay in lockstep: truncating one without the other would desynchronize
+    // the two arrays on the wire.
+    let available = result.availableWorkspaceFolders;
+    let truncated = result.truncated;
+    let payload = `${JSON.stringify(response)}\n`;
+    while (Buffer.byteLength(payload) > MAX_RESPONSE && folders.length > 0) {
+      folders = folders.slice(0, Math.floor(folders.length / 2));
+      available = available.slice(0, Math.floor(available.length / 2));
+      truncated = true;
+      response = {
+        ...response,
+        result: { ...result, folders, availableWorkspaceFolders: available, truncated },
+      };
+      payload = `${JSON.stringify(response)}\n`;
+    }
+    if (Buffer.byteLength(payload) > MAX_RESPONSE) {
+      // Last resort: report an empty result so the reply always fits the frame.
+      response = {
+        ...response,
+        result: {
+          ...result,
+          workspaceName: null,
+          folders: [],
+          availableWorkspaceFolders: [],
+          truncated: true,
+        },
+      };
+    }
+    return response;
+  }
+
+  /** Halve the per-todo outcomes of an `import_scanning` result until the
+   * serialized response fits the frame; counts stay authoritative and
+   * `outcomesTruncated` reports the drop. */
+  private boundImportOutcomes(response: IpcResponse, result: ScanningImportMcpResult): IpcResponse {
+    let outcomes = result.outcomes;
+    let truncated = result.outcomesTruncated;
+    let payload = `${JSON.stringify(response)}\n`;
+    while (Buffer.byteLength(payload) > MAX_RESPONSE && outcomes.length > 0) {
+      outcomes = outcomes.slice(0, Math.floor(outcomes.length / 2));
+      truncated = true;
+      response = {
+        ...response,
+        result: { ...result, outcomes, outcomesTruncated: truncated },
+      };
+      payload = `${JSON.stringify(response)}\n`;
+    }
+    if (Buffer.byteLength(payload) > MAX_RESPONSE) {
+      // Last resort: report no per-todo outcomes so the reply always fits.
+      response = {
+        ...response,
+        result: { ...result, outcomes: [], outcomesTruncated: true },
+      };
+    }
+    return response;
+  }
+
+  /** Halve the diagnostics of a `get_problems` result until the serialized
+   * response fits the frame; `total` stays authoritative. */
+  private boundProblems(response: IpcResponse, result: GetProblemsResult): IpcResponse {
     const total = result.total;
     let truncated = result.truncated;
     let kept = result.diagnostics;

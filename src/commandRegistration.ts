@@ -525,6 +525,17 @@ async function chooseScanningSonar(
   }
 }
 
+async function resolveReusedFossaProject(
+  context: vscode.ExtensionContext,
+  saved?: SavedScanningImport,
+): Promise<FossaSettings | undefined> {
+  const savedProject = saved?.fossa?.project;
+  if (!savedProject) return undefined;
+  const token = await promptFossaToken(context, `agendo.fossa:${savedProject}`);
+  if (!token) return undefined;
+  return { project: savedProject, token };
+}
+
 async function chooseScanningFossa(
   context: vscode.ExtensionContext,
   workspace: vscode.WorkspaceFolder,
@@ -535,11 +546,8 @@ async function chooseScanningFossa(
   if (source.source !== "fossa") return undefined;
 
   // Saved configuration wins: reuse it verbatim without contacting FOSSA.
-  const savedProject = reuse ? saved?.fossa?.project : undefined;
-  if (savedProject) {
-    const token = await promptFossaToken(context, `agendo.fossa:${savedProject}`);
-    if (!token) return undefined;
-    return { project: savedProject, token };
+  if (reuse && saved?.fossa?.project) {
+    return resolveReusedFossaProject(context, saved);
   }
 
   // Automatic discovery from the workspace git remote.
@@ -764,7 +772,7 @@ async function promptFossaLocatorManually(
     validateInput: (value) => {
       const trimmed = value.trim();
       if (!trimmed) return "Enter a FOSSA project locator.";
-      if (/[\r\n\s]/.test(trimmed)) return "Project locators cannot contain whitespace.";
+      if (/\s/.test(trimmed)) return "Project locators cannot contain whitespace.";
       return undefined;
     },
   });
@@ -927,8 +935,7 @@ async function executeScanningImport(
     sonar,
     fossa,
     branch.branch,
-    grouping.grouping,
-    { reportProgress },
+    { reportProgress, grouping: grouping.grouping },
   );
   if (!scan) {
     throw new ScanningImportError(
@@ -1112,7 +1119,7 @@ export async function runScanningImportForMcp(
     root.folder?.uri.scheme === "file" &&
     canonicalWorkspacePath(root.folder.uri.fsPath) === selectedPath,
   );
-  if (!descriptor || !descriptor.folder) {
+  if (!descriptor?.folder) {
     throw new ScanningImportError(
       "root_not_found",
       "The selected workspace is not a registered Agendo workspace root.",
@@ -1178,8 +1185,7 @@ async function loadScanningFindings(
   sonar: ScanningSelection["sonar"],
   fossa: ScanningSelection["fossa"],
   branch: string | undefined,
-  grouping: SavedScanningImport["grouping"],
-  { reportProgress, target }: { reportProgress?: (message: string) => void; target?: string } = {},
+  options: { reportProgress?: (message: string) => void; target?: string; grouping: SavedScanningImport["grouping"] },
 ): Promise<{
   scope: string;
   branch?: string;
@@ -1190,6 +1196,7 @@ async function loadScanningFindings(
   message?: string;
   findings: Awaited<ReturnType<typeof fetchSonarQube>>["findings"];
 } | undefined> {
+  const { reportProgress, target, grouping } = options;
   if (source.source === "codeql") return fetchCodeQL(workspace.uri.fsPath, undefined, branch);
   if (source.source === "fossa") {
     if (!fossa) return undefined;
@@ -1643,7 +1650,7 @@ async function refreshSonarTodo(
     async () => {
       const scan = await loadScanningFindings(
         services.repository, workspace, { label: "SonarQube", source: "sonarqube" },
-        sonar, undefined, provenance.branch, provenance.grouping, { target: provenance.target },
+        sonar, undefined, provenance.branch, { target: provenance.target, grouping: provenance.grouping },
       );
       if (!scan) return;
       if (scan.scope !== provenance.scope || scan.branch !== provenance.branch) {
