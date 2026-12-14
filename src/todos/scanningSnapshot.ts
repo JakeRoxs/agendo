@@ -21,21 +21,119 @@ export interface FindingChanges {
   uncompared: number;
 }
 
+/**
+ * Verified evidence that a full-project scan completed for an exact revision.
+ * Only FOSSA imports carry this; it is the shared gate that makes absence of
+ * a finding meaningful. Without it, an import that merely retrieves existing
+ * results can never clear a finding by absence.
+ */
+export interface ScanEvidence {
+  scanId: string;
+  scanType: string;
+  /** ISO timestamp reported by the scanner for the scan. */
+  scannedAt: string;
+  revision: string;
+}
+
 export interface ScanningSnapshot extends ScanningProvenance {
   version: 1;
   retrievedAt: string;
   analysisBranch?: string;
   analyzedAt?: string;
+  scanEvidence?: ScanEvidence;
+  /** Finding IDs established as cleared by absence under a verified scan.
+   * Carried forward across imports so a repeat of the same scan preserves
+   * established clearance without re-deriving it from absence alone. */
+  clearedIds?: string[];
   findings: Array<Omit<ScanningFinding, "ruleTitle" | "ruleDescription"> & { returned: boolean }>;
   rules: Array<{ id: string; title?: string; description?: string }>;
 }
+
+/** Prior scan evidence available for comparison; `scannedAt` may be unknown
+ * when recovered from persisted finding URLs of older imports. */
+export interface PriorScanEvidence {
+  scanId: string;
+  scannedAt?: string;
+}
+
+/** Outcome of the scan-freshness gate.
+ *
+ * - `"open"`: a strictly newer full-project scan may establish absence-based
+ *   clearance for any absent finding.
+ * - `"preserved"`: the current scan is the same as the prior scan (repeat
+ *   import of a pinned scan). Only clearance already established by that scan
+ *   is preserved; a previously-returned finding must not be newly cleared.
+ * - `"closed"`: freshness cannot be proven (missing prior, stale, invalid,
+ *   or no documented scan ordering). No absence-based clearance.
+ */
+export type ClearanceGate = "open" | "preserved" | "closed";
 
 export const DUPLICATION_RULE = "sonarqube:duplicated_lines";
 
 export function isFindingCleared(
   finding: Pick<ScanningSnapshot["findings"][number], "returned" | "resolved" | "rule">,
+  allowAbsenceClearance: boolean,
 ): boolean {
-  return finding.returned ? finding.resolved === true : finding.rule !== DUPLICATION_RULE;
+  return finding.returned
+    ? finding.resolved === true
+    : allowAbsenceClearance && finding.rule !== DUPLICATION_RULE;
+}
+
+/** True when verified scan evidence can establish absence-based clearance for
+ * `revision`. Any missing, malformed, or wrong-type evidence fails closed. */
+export function isScanEvidenceValid(evidence: ScanEvidence | undefined, revision: string): boolean {
+  if (!evidence) return false;
+  return (
+    evidence.scanType === "project" &&
+    evidence.revision === revision &&
+    typeof evidence.scanId === "string" &&
+    evidence.scanId.trim() !== "" &&
+    Number.isFinite(Date.parse(evidence.scannedAt))
+  );
+}
+
+const SCAN_ID_QUERY = /revisionScanId=(\d+)/;
+
+/**
+ * Recovers the prior scan id from persisted finding URLs. Returns the id only
+ * when every finding URL carries the same `revisionScanId`; anything else
+ * (missing ids, conflicting ids, no findings) is ambiguous and fails closed.
+ */
+export function recoverPriorScanId(snapshot: ScanningSnapshot | undefined): string | undefined {
+  if (!snapshot?.findings.length) return undefined;
+  const ids = new Set<string>();
+  for (const finding of snapshot.findings) {
+    const match = SCAN_ID_QUERY.exec(finding.url);
+    if (!match) return undefined;
+    ids.add(match[1]);
+  }
+  return ids.size === 1 ? [...ids][0] : undefined;
+}
+
+/**
+ * Decides whether a newly retrieved full-project scan may establish
+ * absence-based clearance. Fail-closed whenever freshness cannot be proven:
+ *
+ * - invalid or missing current evidence: closed
+ * - no prior scan evidence: closed
+ * - same scan id as the prior scan: preserved (repeat import of a pinned
+ *   scan); clearance already established is kept, nothing new is cleared
+ * - known prior scan time: current scan must be strictly newer
+ * - prior scan time unknown (recovered from finding URLs): closed; scan-id
+ *   monotonicity is not documented, so ids cannot establish freshness
+ */
+export function scanClearanceGate(
+  previous: PriorScanEvidence | undefined,
+  current: ScanEvidence | undefined,
+  revision: string,
+): ClearanceGate {
+  if (!current || !isScanEvidenceValid(current, revision)) return "closed";
+  if (!previous?.scanId) return "closed";
+  if (previous.scanId === current.scanId) return "preserved";
+  const priorAt = previous.scannedAt ? Date.parse(previous.scannedAt) : NaN;
+  const currentAt = Date.parse(current.scannedAt);
+  if (!Number.isFinite(priorAt)) return "closed";
+  return currentAt > priorAt ? "open" : "closed";
 }
 
 const SNAPSHOT = /<!-- agendo:scan-snapshot\n([\s\S]*?)\n-->/;
@@ -166,6 +264,15 @@ export function readScanningSnapshot(
     (snapshot.analysisBranch !== undefined && typeof snapshot.analysisBranch !== "string") ||
     (snapshot.revision !== undefined && typeof snapshot.revision !== "string") ||
     (snapshot.source === "fossa" && !snapshot.revision) ||
+    (snapshot.scanEvidence !== undefined &&
+      (typeof snapshot.scanEvidence.scanId !== "string" ||
+        snapshot.scanEvidence.scanId.trim() === "" ||
+        typeof snapshot.scanEvidence.scanType !== "string" ||
+        typeof snapshot.scanEvidence.revision !== "string" ||
+        typeof snapshot.scanEvidence.scannedAt !== "string" ||
+        !Number.isFinite(Date.parse(snapshot.scanEvidence.scannedAt)))) ||
+    (snapshot.clearedIds !== undefined &&
+      (!Array.isArray(snapshot.clearedIds) || !snapshot.clearedIds.every((id) => typeof id === "string"))) ||
     snapshot.source !== provenance.source ||
     snapshot.scope !== provenance.scope ||
     snapshot.grouping !== provenance.grouping ||
@@ -197,7 +304,7 @@ export function reconcileScanningSnapshot(
   findings: ScanningFinding[],
   existing: boolean,
   retrievedAt: string,
-  analysis: { analysisBranch?: string; analyzedAt?: string } = {},
+  analysis: { analysisBranch?: string; analyzedAt?: string; scan?: ScanEvidence } = {},
 ): { snapshot: ScanningSnapshot; changes: FindingChanges } {
   const old = new Map(previous?.findings.map((f) => [f.id, f]) ?? []);
   const rules = new Map(previous?.rules.map((rule) => [rule.id, rule]) ?? []);
@@ -228,12 +335,22 @@ export function reconcileScanningSnapshot(
   }
   const usedRules = new Set(current.map((finding) => finding.rule));
   current.sort((a, b) => a.id.localeCompare(b.id));
+  const { scan, ...analysisFields } = analysis;
+  // Record the most recent verified scan evidence. When no valid current scan
+  // exists (e.g. the scan lookup failed), preserve the prior evidence rather
+  // than dropping it; the freshness gate in the caller decides clearance, not
+  // this field.
+  const scanEvidence =
+    scan && isScanEvidenceValid(scan, provenance.revision ?? "")
+      ? scan
+      : previous?.scanEvidence;
   return {
     snapshot: {
       ...provenance,
       version: 1,
       retrievedAt,
-      ...analysis,
+      ...analysisFields,
+      ...(scanEvidence ? { scanEvidence } : {}),
       findings: current,
       rules: [...rules.values()]
         .filter((rule) => usedRules.has(rule.id))

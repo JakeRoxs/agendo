@@ -14,9 +14,14 @@ import {
   DUPLICATION_RULE,
   type FindingChanges,
   isFindingCleared,
+  isScanEvidenceValid,
   readScanningProvenance,
   readScanningSnapshot,
   reconcileScanningSnapshot,
+  recoverPriorScanId,
+  scanClearanceGate,
+  type ClearanceGate,
+  type ScanEvidence,
   type ScanningProvenance,
   type ScanningSnapshot,
   scanningIdentity,
@@ -363,21 +368,25 @@ function reconcileCriteria(
   criteria: string,
   snapshot: ScanningSnapshot,
   resetVerification: boolean,
+  gate: ClearanceGate,
+  priorCleared: Set<string>,
 ): ReconciledCriteria {
+  const canClearAbsent = (id: string): boolean =>
+    gate === "open" || (gate === "preserved" && priorCleared.has(id));
   const knownIds = new Set(snapshot.findings.map((finding) => finding.id));
   const block = FINDINGS_BLOCK.exec(criteria);
   // Older imports may have a checklist but no snapshot. Keep unobserved IDs visible.
   const legacyMissing = (block?.[0].split(/\r?\n/) ?? []).flatMap((line) => {
     const entry = FINDING_ENTRY_RE.exec(line);
     if (!entry || knownIds.has(entry[2])) return [];
-    const cleared = !entry[3].startsWith(`\`${DUPLICATION_RULE}\` `);
+    const cleared = canClearAbsent(entry[2]) && !entry[3].startsWith(`\`${DUPLICATION_RULE}\` `);
     const description = entry[3].replace(/ \(not returned\)$/, "");
     return [{ cleared, line: `- [${cleared ? "x" : " "}] [${entry[2]}] ${description} (not returned)` }];
   });
   const eol = criteria.includes("\r\n") ? "\r\n" : "\n";
   const findingRows = [
     ...snapshot.findings.map((finding) =>
-      findingCriterionLine(finding, isFindingCleared(finding), finding.returned),
+      findingCriterionLine(finding, isFindingCleared(finding, canClearAbsent(finding.id)), finding.returned),
     ),
     ...legacyMissing.map((finding) => finding.line),
   ];
@@ -395,8 +404,9 @@ function reconcileCriteria(
   let scanGateSeen = false;
   let testGateSeen = false;
   let otherCriteriaPending = false;
-  const scanPending = snapshot.findings.some((finding) => !isFindingCleared(finding)) ||
-    legacyMissing.some((finding) => !finding.cleared);
+  const scanPending = snapshot.findings.some(
+    (finding) => !isFindingCleared(finding, canClearAbsent(finding.id)),
+  ) || legacyMissing.some((finding) => !finding.cleared);
 
   let fence: string | undefined;
   let humanCriteria = otherCriteria.split(/\r?\n/).map((line) => {
@@ -462,13 +472,19 @@ function reconcileCriteria(
 export function updateFindingsChecklist(
   content: string,
   snapshot: ScanningSnapshot,
+  gate: ClearanceGate = "closed",
 ): string {
   return updateTodoSection(content, "Acceptance Criteria", (previous) =>
-    reconcileCriteria(previous, snapshot, false).content,
+    reconcileCriteria(previous, snapshot, false, gate, new Set()).content,
   );
 }
 
-function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): string {
+function evidence(
+  findings: ScanningFinding[],
+  snapshot?: ScanningSnapshot,
+  gate: ClearanceGate = "closed",
+  priorCleared: Set<string> = new Set(),
+): string {
   const rules = new Map<string, ScanningFinding>();
   for (const finding of findings) {
     if (finding.ruleTitle || finding.ruleDescription) rules.set(finding.rule, finding);
@@ -492,7 +508,9 @@ function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): str
         if (missing.has(finding.id)) {
           observation = finding.rule === DUPLICATION_RULE
             ? "**Observation:** Duplication status is unknown.\n\n"
-            : "**Observation:** Cleared because it was absent from the latest successful result.\n\n";
+            : gate === "open" || (gate === "preserved" && priorCleared.has(finding.id))
+              ? "**Observation:** Cleared because it was absent from the latest successful result.\n\n"
+              : "**Observation:** Not returned by the latest results; clearance unverified (no newer full-project scan).\n\n";
         }
         const target = snapshot?.source === "fossa"
           ? `#### ${targetLabel}: ${text(finding.path || "Project-level finding")}`
@@ -509,7 +527,10 @@ function evidence(findings: ScanningFinding[], snapshot?: ScanningSnapshot): str
   let refresh = "";
   if (snapshot) {
     const revisionLine = snapshot.revision ? `**Revision:** ${text(snapshot.revision)}\n\n` : "";
-    refresh = `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.analysisBranch || snapshot.branch || "Default branch")}\n\n${revisionLine}${latestAnalysis}${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`;
+    const scanLine = gate !== "closed" && snapshot.scanEvidence
+      ? `**Scan verification:** Full-project scan ${text(snapshot.scanEvidence.scanId)} completed at ${text(snapshot.scanEvidence.scannedAt)} for revision ${text(snapshot.revision ?? "")}.\n\n`
+      : "";
+    refresh = `**Retrieved:** ${snapshot.retrievedAt}\n\n**Branch:** ${text(snapshot.analysisBranch || snapshot.branch || "Default branch")}\n\n${revisionLine}${scanLine}${latestAnalysis}${findings.length - missing.size} reported; ${missing.size} not returned. This retrieves existing scanner results, not a new analysis.\n\n`;
   }
   const baseline = snapshot ? `\n\n${serializeScanningSnapshot(snapshot)}` : "";
   return `${START}\n## Scanner Evidence\n\n${refresh}### Affected Locations\n\n${rows.join("\n\n")}${problem}${baseline}\n${END}`;
@@ -520,6 +541,8 @@ export function updateScanningEvidence(
   content: string,
   findings: ScanningFinding[],
   snapshot?: ScanningSnapshot,
+  gate: ClearanceGate = "closed",
+  priorCleared: Set<string> = new Set(),
 ): string {
   const start = content.indexOf(START);
   const end = content.indexOf(END, start);
@@ -531,7 +554,7 @@ export function updateScanningEvidence(
   ) {
     throw new Error("Scanner evidence markers are missing; restore them before importing again.");
   }
-  return content.slice(0, start) + evidence(findings, snapshot) + content.slice(end + END.length);
+  return content.slice(0, start) + evidence(findings, snapshot, gate, priorCleared) + content.slice(end + END.length);
 }
 
 export function validateSonarUrl(value: string): URL {
@@ -1238,21 +1261,31 @@ interface ImportGroupWrite {
 }
 
 /** Finding state counts derived from a reconciled snapshot, sanitized for the wire contract. */
-function importFindingCounts(snapshot: ScanningSnapshot) {
+function importFindingCounts(snapshot: ScanningSnapshot, gate: ClearanceGate, priorCleared: Set<string>) {
   const resolved = snapshot.findings.filter((finding) => finding.returned && finding.resolved === true).length;
   const open = snapshot.findings.filter((finding) => finding.returned && finding.resolved === false).length;
-  const clearedByAbsence = snapshot.findings.filter((finding) => !finding.returned && isFindingCleared(finding)).length;
+  const clearedByAbsence = snapshot.findings.filter(
+    (finding) =>
+      !finding.returned &&
+      isFindingCleared(finding, gate === "open" || (gate === "preserved" && priorCleared.has(finding.id))),
+  ).length;
   const unknown = snapshot.findings.length - resolved - open - clearedByAbsence;
   return { resolved, open, unknown, clearedByAbsence };
 }
 
 /** True when a previously-cleared finding reappears unresolved in the latest snapshot. */
-function hasNewlyUnresolvedFindings(previous: ScanningSnapshot | undefined, snapshot: ScanningSnapshot): boolean {
+function hasNewlyUnresolvedFindings(
+  previous: ScanningSnapshot | undefined,
+  snapshot: ScanningSnapshot,
+  gate: ClearanceGate,
+  priorCleared: Set<string>,
+): boolean {
   if (previous === undefined) return false;
   const previousById = new Map(previous.findings.map((finding) => [finding.id, finding]));
   return snapshot.findings.some((finding) => {
     const prior = previousById.get(finding.id);
-    return finding.returned && !isFindingCleared(finding) && (!prior || isFindingCleared(prior));
+    const clears = (id: string): boolean => gate === "open" || (gate === "preserved" && priorCleared.has(id));
+    return finding.returned && !isFindingCleared(finding, clears(finding.id)) && (!prior || isFindingCleared(prior, clears(prior.id)));
   });
 }
 
@@ -1335,6 +1368,8 @@ interface ExistingImportGroupParams {
   observations: ScanningFinding[];
   changed: boolean;
   outcomeSnapshot: ScanningSnapshot;
+  gate: ClearanceGate;
+  priorCleared: Set<string>;
 }
 
 function processExistingImportGroup({
@@ -1348,10 +1383,12 @@ function processExistingImportGroup({
   observations,
   changed,
   outcomeSnapshot,
+  gate,
+  priorCleared,
 }: ExistingImportGroupParams): ImportGroupWrite {
   const { source, grouping } = context.provenance;
-  const { resolved, open, unknown, clearedByAbsence } = importFindingCounts(snapshot);
-  const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot);
+  const { resolved, open, unknown, clearedByAbsence } = importFindingCounts(snapshot, gate, priorCleared);
+  const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot, gate, priorCleared);
   let cleared = clearedByAbsence;
   let remainingUnknown = unknown;
   let scanPending = false;
@@ -1361,7 +1398,7 @@ function processExistingImportGroup({
   let findingsChecklistChanged = false;
   const resetVerification = newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
   const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
-    const reconciled = reconcileCriteria(criteria, snapshot, resetVerification);
+    const reconciled = reconcileCriteria(criteria, snapshot, resetVerification, gate, priorCleared);
     cleared += reconciled.legacyCleared;
     remainingUnknown += reconciled.legacyUnknown;
     scanPending = reconciled.scanPending;
@@ -1383,7 +1420,7 @@ function processExistingImportGroup({
   const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
   const groupChanged = scannerGroup(before) !== scannerGroup(updated);
   const annotated = updateImportNotes(
-    updateScanningEvidence(updated, observations, snapshot),
+    updateScanningEvidence(updated, observations, snapshot, gate, priorCleared),
     snapshot.retrievedAt,
     summary,
     nextStep,
@@ -1455,6 +1492,10 @@ interface ImportContext {
   root: vscode.Uri;
   retrievedAt: string;
   analysis: SonarAnalysis;
+  /** Verified scan evidence for FOSSA imports; gates absence-based clearance. */
+  scan?: ScanEvidence;
+  /** True when any FOSSA category returned HTTP 202 (build in progress). */
+  incomplete?: boolean;
   /** Completed folder name (e.g. "completed") for moving auto-completed todos. */
   completedFolder: string;
 }
@@ -1504,14 +1545,47 @@ async function processImportGroup(
 ): Promise<{ write: ImportGroupWrite; changes: FindingChanges; nextId: number }> {
   const provenance = { ...context.provenance, target: key };
   const { todo, before, previous } = await readImportBaseline(context, provenance);
-  const { snapshot, changes } = reconcileScanningSnapshot(
+  // The scan-freshness gate applies only to FOSSA, whose imports retrieve
+  // existing results rather than triggering a new analysis. CodeQL and
+  // SonarQube preserve their established absence-clearance behavior.
+  const recoveredId = recoverPriorScanId(previous);
+  const priorScan = previous?.scanEvidence
+    ? { scanId: previous.scanEvidence.scanId, scannedAt: previous.scanEvidence.scannedAt }
+    : recoveredId
+      ? { scanId: recoveredId }
+      : undefined;
+  const gate: ClearanceGate = provenance.source !== "fossa"
+    ? "open"
+    : context.incomplete
+      ? "closed"
+      : previous === undefined
+        ? todo
+          ? "closed"
+          : isScanEvidenceValid(context.scan, provenance.revision ?? "")
+            ? "open"
+            : "closed"
+        : previous.revision !== undefined && previous.revision !== provenance.revision
+          ? "open"
+          : scanClearanceGate(priorScan, context.scan, provenance.revision ?? "");
+  // Established clearance is tracked explicitly in the snapshot so a repeat
+  // of the same scan preserves it without re-deriving from absence alone.
+  // Always persist the scan as baseline (even when the gate is closed) so a
+  // subsequent newer scan can be compared; the gate only controls clearance.
+  const priorCleared = new Set(previous?.clearedIds ?? []);
+  const { snapshot: reconciled, changes } = reconcileScanningSnapshot(
     provenance,
     previous,
     alerts,
     Boolean(todo),
     context.retrievedAt,
-    context.analysis,
+    { ...context.analysis, ...(context.scan ? { scan: context.scan } : {}) },
   );
+  const clearedIds = gate === "open"
+    ? reconciled.findings
+        .filter((finding) => !finding.returned && finding.rule !== DUPLICATION_RULE)
+        .map((finding) => finding.id)
+    : [...priorCleared];
+  const snapshot = clearedIds.length ? { ...reconciled, clearedIds } : reconciled;
   const changed =
     !previous ||
     // Compare the persisted JSON shape, ignoring key order and scanner timestamps.
@@ -1548,6 +1622,8 @@ async function processImportGroup(
         observations,
         changed,
         outcomeSnapshot: snapshot,
+        gate,
+        priorCleared,
       }),
       changes,
       nextId,
@@ -1555,7 +1631,7 @@ async function processImportGroup(
   }
   const id = `${SCANNING_ID_PREFIX[provenance.source]}-${String(nextId).padStart(3, "0")}`;
   return {
-    write: newImportWrite(context, provenance, snapshot, observations, alerts, id),
+    write: newImportWrite(context, provenance, snapshot, observations, alerts, id, gate),
     changes,
     nextId: nextId + 1,
   };
@@ -1577,6 +1653,7 @@ function newImportWrite(
   observations: ScanningFinding[],
   alerts: ScanningFinding[],
   id: string,
+  gate: ClearanceGate,
 ): ImportGroupWrite {
   const { source, grouping, target: key } = provenance;
   const identity = scanningIdentity(provenance);
@@ -1605,7 +1682,7 @@ function newImportWrite(
     "",
     "Review these scanner findings and verify any fix before completing this todo.",
     "",
-    evidence(observations, snapshot),
+    evidence(observations, snapshot, gate),
     "",
     "## Acceptance Criteria",
     "",
@@ -1823,6 +1900,10 @@ type ScanningImportOptions = {
   revision?: string;
   analysisBranch?: string;
   analyzedAt?: string;
+  /** Verified full-project scan evidence for FOSSA; gates absence-based clearance. */
+  scan?: ScanEvidence;
+  /** True when any FOSSA category returned HTTP 202 (build in progress). */
+  incomplete?: boolean;
   onProgress?: (progress: { completed: number; total: number; label: string }) => void;
   onWriting?: () => void;
   isCancellationRequested?: () => boolean;
@@ -1934,6 +2015,8 @@ export async function importScanningFindings(
       analysisBranch: options.analysisBranch,
       analyzedAt: options.analyzedAt,
     },
+    scan: options.scan,
+    incomplete: options.incomplete,
     completedFolder: config.completedFolder,
   };
   for (const [index, [key, alerts]] of importGroups.entries()) {

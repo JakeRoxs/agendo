@@ -6,6 +6,7 @@ import {
   discoverFossaProjects,
   fetchFossaFindings,
   fetchFossaProjectMetadata,
+  fetchFossaScanEvidence,
   validateFossaUrl,
 } from "../todos/fossaApi";
 
@@ -583,6 +584,36 @@ suite("fossa api adapter", () => {
     });
     assert.strictEqual(result.findings.length, 1);
     assert.strictEqual(result.message, undefined);
+    // The 202 is tracked independently so the clearance gate can force closed.
+    assert.strictEqual(result.incomplete, true);
+  });
+
+  test("fetchFossaFindings sets incomplete when any category returns 202", async () => {
+    const { request } = recorder((url) =>
+      url.searchParams.get("category") === "quality"
+        ? { __fossaEmpty: true, message: "Quality build in progress." }
+        : { issues: [] },
+    );
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["vulnerability", "quality"],
+    });
+    assert.strictEqual(result.findings.length, 0);
+    assert.strictEqual(result.incomplete, true);
+  });
+
+  test("fetchFossaFindings does not set incomplete when all categories return results", async () => {
+    const { request } = recorder(() => ({ issues: [] }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+    });
+    assert.strictEqual(result.incomplete, undefined);
   });
 
   test("rejects malformed payloads", async () => {
@@ -975,5 +1006,187 @@ suite("fossa api adapter", () => {
       discoverFossaProjects(SERVER, { token: " " }),
       /token is missing/,
     );
+  });
+
+  // --- fetchFossaScanEvidence tests ---
+
+  test("fetchFossaScanEvidence returns the most recent completed project scan", async () => {
+    const { request, calls } = recorder(() => ({
+      results: [
+        { id: 111, scanType: "project", scanned_at: "2026-12-13T10:00:00Z", revisionId: `${LOCATOR}$${REVISION}` },
+        { id: 222, scanType: "project", scanned_at: "2026-12-14T10:00:00Z", revisionId: `${LOCATOR}$${REVISION}` },
+      ],
+    }));
+    const result = await fetchFossaScanEvidence(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "tok",
+      request,
+    });
+    assert.strictEqual(result.scanId, "222");
+    assert.strictEqual(result.scanType, "project");
+    assert.strictEqual(result.scannedAt, "2026-12-14T10:00:00Z");
+    assert.strictEqual(result.revision, REVISION);
+    // The scans endpoint is keyed by the revision locator (locator$sha).
+    assert.strictEqual(
+      calls[0].pathname,
+      `/api/revisions/${encodeURIComponent(`${LOCATOR}$${REVISION}`)}/scans`,
+    );
+  });
+
+  test("fetchFossaScanEvidence does not require undocumented resolved/status fields", async () => {
+    // Scan entries document only id, scanned_at, scanType, and revisionId. The
+    // exact revision path plus a successful project scan response is the proof.
+    const { request } = recorder(() => ({
+      results: [{ id: 1, scanType: "project", scanned_at: "2026-12-14T10:00:00Z", revisionId: `${LOCATOR}$${REVISION}` }],
+    }));
+    const result = await fetchFossaScanEvidence(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "tok",
+      request,
+    });
+    assert.strictEqual(result.scanId, "1");
+  });
+
+  test("fetchFossaScanEvidence accepts a raw SHA as revisionId", async () => {
+    const { request } = recorder(() => ({
+      results: [{ id: 1, scanType: "project", scanned_at: "2026-12-14T10:00:00Z", revisionId: REVISION }],
+    }));
+    const result = await fetchFossaScanEvidence(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "tok",
+      request,
+    });
+    assert.strictEqual(result.scanId, "1");
+  });
+
+  test("fetchFossaScanEvidence fails closed when revisionId is missing", async () => {
+    const { request } = recorder(() => ({
+      results: [{ id: 1, scanType: "project", scanned_at: "2026-12-14T10:00:00Z" }],
+    }));
+    await assert.rejects(
+      fetchFossaScanEvidence(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "tok",
+        request,
+      }),
+      /missing its revisionId/,
+    );
+  });
+
+  test("fetchFossaScanEvidence fails closed when revisionId does not match", async () => {
+    const { request } = recorder(() => ({
+      results: [{ id: 1, scanType: "project", scanned_at: "2026-12-14T10:00:00Z", revisionId: "wrong-sha" }],
+    }));
+    await assert.rejects(
+      fetchFossaScanEvidence(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "tok",
+        request,
+      }),
+      /does not match the requested revision/,
+    );
+  });
+
+  test("fetchFossaScanEvidence throws on HTTP 202 (incomplete build)", async () => {
+    // Simulate 202 by returning the __fossaEmpty shape from requestJson.
+    const request202: FossaRequest = async () => ({ __fossaEmpty: true, message: "Build in progress" });
+    await assert.rejects(
+      fetchFossaScanEvidence(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "tok",
+        request: request202,
+      }),
+      /incomplete|202/,
+    );
+  });
+
+  test("fetchFossaScanEvidence throws when no project scans exist", async () => {
+    const { request } = recorder(() => ({
+      results: [{ id: 1, scanType: "diff", scanned_at: "2026-12-14T10:00:00Z" }],
+    }));
+    await assert.rejects(
+      fetchFossaScanEvidence(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "tok",
+        request,
+      }),
+      /no completed full-project scan/,
+    );
+  });
+
+  test("fetchFossaScanEvidence throws on malformed response", async () => {
+    const { request } = recorder(() => ({ unexpected: true }));
+    await assert.rejects(
+      fetchFossaScanEvidence(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "tok",
+        request,
+      }),
+      /Unexpected FOSSA scans response/,
+    );
+  });
+
+  test("fetchFossaScanEvidence throws when scan id is missing", async () => {
+    const { request } = recorder(() => ({
+      results: [{ scanType: "project", scanned_at: "2026-12-14T10:00:00Z", revisionId: `${LOCATOR}$${REVISION}` }],
+    }));
+    await assert.rejects(
+      fetchFossaScanEvidence(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "tok",
+        request,
+      }),
+      /missing its id/,
+    );
+  });
+
+  test("fetchFossaScanEvidence throws on invalid scanned_at", async () => {
+    const { request } = recorder(() => ({
+      results: [{ id: 1, scanType: "project", scanned_at: "garbage", revisionId: `${LOCATOR}$${REVISION}` }],
+    }));
+    await assert.rejects(
+      fetchFossaScanEvidence(SERVER, {
+        locator: LOCATOR,
+        revision: REVISION,
+        token: "tok",
+        request,
+      }),
+      /invalid or missing scanned_at/,
+    );
+  });
+
+  // --- scanId pinning tests ---
+
+  test("fetchFossaFindings pins scope[revisionScanId] when scanId is provided", async () => {
+    const { request, calls } = recorder(() => ({ issues: [] }));
+    await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "tok",
+      scanId: "137456517",
+      request,
+    });
+    assert.ok(calls[0].searchParams.get("scope[revisionScanId]"), "expected revisionScanId pin");
+    assert.strictEqual(calls[0].searchParams.get("scope[revisionScanId]"), "137456517");
+  });
+
+  test("fetchFossaFindings does not pin scanId when not provided", async () => {
+    const { request, calls } = recorder(() => ({ issues: [] }));
+    await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "tok",
+      request,
+    });
+    assert.strictEqual(calls[0].searchParams.get("scope[revisionScanId]"), null);
   });
 });

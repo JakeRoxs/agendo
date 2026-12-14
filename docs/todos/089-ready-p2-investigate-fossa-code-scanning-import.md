@@ -224,3 +224,10 @@ req:fossa-branch-metadata-incident-2026-12-14
 Implemented branch-correct FOSSA revision resolution in src/todos/fossaApi.ts: explicit branch imports resolve matching references[].revision_id; only the default branch can fall back to project-wide last_analyzed_revision; missing non-default refs fail closed. Added adapter and import/refresh regressions. Verified with npm run compile and npm test (743 passing, 1 pending), npx biome lint on the three changed source/test files, and scoped git diff --check. No live authenticated FOSSA request, reimport, scan, or finding clearance. Live references schema confirmation is the next gate.
 
 req:fossa-branch-revision-fix-verified-2026-12-14
+
+
+### 2026-12-14T06:09:36.831Z
+
+After fixing branch-specific revision selection, attempted a read-only FOSSA import via Agendo MCP. It failed with editor_unavailable because no VS Code diagnostics bridge is listening for this workspace. No live FOSSA request or scanner refresh occurred; existing fossa-010..018 remain stale main-revision snapshots and no finding was cleared. Retry the import when the VS Code extension bridge is connected.
+
+req:fossa-live-import-blocked-2026-12-14

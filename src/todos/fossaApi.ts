@@ -34,6 +34,7 @@
  */
 
 import type { ScanningFinding } from "./codeScanningService";
+import type { ScanEvidence } from "./scanningSnapshot";
 
 /** Issue categories supported by the FOSSA issues API. */
 export type FossaCategory = "licensing" | "vulnerability" | "quality";
@@ -76,6 +77,8 @@ export interface FossaScanOptions {
   count?: number;
   /** Forwarded as `status`. Defaults to `"all"` (active + ignored). */
   statusFilter?: FossaIssueStatus;
+  /** Pins the issue query to a verified full-project scan via `scope[revisionScanId]`. */
+  scanId?: string;
   reportProgress?: (message: string) => void;
 }
 
@@ -89,6 +92,12 @@ export interface FossaScanResult {
   ignored: number;
   /** FOSSA 202 build-status message when a category returns no results. */
   message?: string;
+  /**
+   * True when any category returned HTTP 202 (build in progress / no results
+   * yet). Tracked independently of `message` so the clearance gate can force
+   * itself closed even when another category returned findings.
+   */
+  incomplete?: boolean;
 }
 
 export type FossaRequest = (url: URL) => Promise<unknown>;
@@ -749,6 +758,7 @@ interface FossaScanContext {
   token: string;
   count: number;
   statusFilter: FossaIssueStatus | undefined;
+  scanId: string | undefined;
   request: FossaRequest | undefined;
 }
 
@@ -783,6 +793,7 @@ async function fetchIssuesPage(
     count: context.count,
     // Default to active + ignored so ignored issues are never silently dropped.
     status: context.statusFilter ?? FOSSA_DEFAULT_STATUS,
+    ...(context.scanId ? { "scope[revisionScanId]": context.scanId } : {}),
   };
   const url = buildQuery(context.base, "api/v2/issues", params);
   const payload = await requestJson(url, context.token, context.request);
@@ -868,16 +879,21 @@ export async function fetchFossaFindings(
     revision,
     token,
     statusFilter: options.statusFilter,
+    scanId: options.scanId,
     request: options.request,
     count,
   };
   const accumulator: FossaFindingsAccumulator = { byId: new Map(), ignored: 0 };
   let message: string | undefined;
+  let incomplete = false;
 
   for (const category of categories) {
     options.reportProgress?.(`Fetching ${category} issues from FOSSA…`);
     const emptyMessage = await collectCategoryFindings(context, category, accumulator);
-    if (emptyMessage !== undefined) message = emptyMessage;
+    if (emptyMessage !== undefined) {
+      incomplete = true;
+      if (message === undefined) message = emptyMessage;
+    }
   }
 
   const findings = [...accumulator.byId.values()];
@@ -888,5 +904,96 @@ export async function fetchFossaFindings(
     findings,
     ignored: accumulator.ignored,
     ...(message && findings.length === 0 ? { message } : {}),
+    ...(incomplete ? { incomplete: true } : {}),
+  };
+}
+
+export interface FossaScanEvidenceOptions {
+  locator: string;
+  revision: string;
+  token: string;
+  request?: FossaRequest;
+}
+
+/**
+ * Fetches verified full-project scan evidence from
+ * `GET /api/revisions/{locator}/scans`. Throws on any failure so the caller
+ * can fail closed (no absence-based clearance) rather than guessing.
+ */
+export async function fetchFossaScanEvidence(
+  server: string,
+  options: FossaScanEvidenceOptions,
+): Promise<ScanEvidence> {
+  const base = validateFossaUrl(server);
+  const locator = requireLocator(options.locator);
+  const revision = requireRevision(options.revision);
+  const token = requireToken(options.token);
+
+  // The scans endpoint is keyed by the revision locator (`locator$sha`),
+  // not the bare project locator.
+  const revisionLocator = `${locator}$${revision}`;
+  const url = new URL(`api/revisions/${encodeLocatorPath(revisionLocator)}/scans`, base);
+  const payload = await requestJson(url, token, options.request);
+
+  if (isRecord(payload) && payload.__fossaEmpty === true) {
+    throw new Error(
+      "FOSSA reported the scan as incomplete (HTTP 202). No verified full-project scan is available.",
+    );
+  }
+  if (!isRecord(payload) || !Array.isArray(payload.results)) {
+    throw new Error(
+      "Unexpected FOSSA scans response: expected an object with a `results` array.",
+    );
+  }
+
+  const projectScans = payload.results.filter(
+    (entry): entry is Record<string, unknown> =>
+      isRecord(entry) && asString(entry.scanType)?.toLowerCase() === "project",
+  );
+  if (projectScans.length === 0) {
+    throw new Error(
+      "FOSSA returned no completed full-project scan for this revision.",
+    );
+  }
+
+  // Pick the most recent by scanned_at.
+  const mostRecent = projectScans.reduce((best, entry) => {
+    const bestTime = Date.parse(asString(best.scanned_at) ?? "");
+    const entryTime = Date.parse(asString(entry.scanned_at) ?? "");
+    return Number.isFinite(entryTime) && entryTime > bestTime ? entry : best;
+  });
+
+  const rawId = mostRecent.id;
+  const scanId = typeof rawId === "number" && Number.isFinite(rawId)
+    ? String(rawId)
+    : asString(rawId);
+  const scannedAt = asString(mostRecent.scanned_at);
+
+  // The documented schema includes `revisionId` as the locator-qualified
+  // revision. Verify it matches the requested revision locator; fail closed
+  // when missing or mismatched.
+  const expectedRevisionId = `${locator}$${revision}`;
+  const revisionId = asString(mostRecent.revisionId);
+  if (!revisionId) {
+    throw new Error("FOSSA scan entry is missing its revisionId.");
+  }
+  if (revisionId !== expectedRevisionId && revisionId !== revision) {
+    throw new Error(
+      `FOSSA scan revisionId "${revisionId}" does not match the requested revision "${revision}" for "${locator}".`,
+    );
+  }
+
+  if (!scanId) {
+    throw new Error("FOSSA scan entry is missing its id.");
+  }
+  if (!scannedAt || !Number.isFinite(Date.parse(scannedAt))) {
+    throw new Error("FOSSA scan entry has an invalid or missing scanned_at timestamp.");
+  }
+
+  return {
+    scanId,
+    scanType: "project",
+    scannedAt,
+    revision,
   };
 }

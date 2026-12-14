@@ -2702,7 +2702,7 @@ suite("native code scanning", () => {
         { ...finding1, returned: true, resolved: false },
         { ...finding2, returned: false, resolved: true },
       ],
-    });
+    }, "open");
     assert.ok(refreshed.includes("- [ ] [cql-100]"));
     assert.ok(refreshed.includes("- [x] [cql-101]"));
     assert.strictEqual(refreshed.match(/\[cql-101\]/g)?.length, 1);
@@ -3274,5 +3274,211 @@ suite("native code scanning", () => {
       /Invalid scanner revision/,
     );
     assert.strictEqual(repository.getTodos().length, 0);
+  });
+
+  // --- Scan clearance gate integration tests ---
+
+  const FOSSA_SCAN: {
+    scanId: string;
+    scanType: string;
+    scannedAt: string;
+    revision: string;
+  } = {
+    scanId: "137456517",
+    scanType: "project",
+    scannedAt: "2026-12-14T06:17:56.433Z",
+    revision: "abc123def456",
+  };
+
+  const TWO_FINDINGS = [
+    { ...fossaFinding, id: "vulnerability:101" },
+    {
+      ...fossaFinding,
+      id: "vulnerability:102",
+      rule: "npm:outdated-dependency",
+      message: "hono is outdated.",
+      path: "npm:hono@4.13.21",
+      url: "https://app.fossa.com/issues/vulnerability/102",
+    },
+  ];
+
+  test("FOSSA absence-based clearance requires a verified full-project scan", async () => {
+    // First import: both findings present with valid scan evidence.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+    assert.strictEqual(repository.getTodos().length, 2);
+
+    // Second import: finding 102 is missing; a strictly newer scan (different
+    // id, later scan time) establishes freshness, so absence clears it.
+    const newerScan = {
+      ...FOSSA_SCAN,
+      scanId: "137456518",
+      scannedAt: "2026-12-14T07:17:56.433Z",
+    };
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: newerScan },
+    );
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 1, "expected exactly one finding cleared by absence");
+    assert.strictEqual(second.outcomes.find(o => o.findingCounts.clearedByAbsence === 1)?.findingCounts.unknown, 0);
+  });
+
+  test("FOSSA stale scan does not clear findings by absence", async () => {
+    const staleScan = {
+      ...FOSSA_SCAN,
+      scanId: "137456516",
+      scannedAt: "2026-12-13T06:17:56.433Z",
+    };
+    // First import with valid scan.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Second import with stale scan (older scannedAt).
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: staleScan },
+    );
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 0, "stale scan must not clear by absence");
+  });
+
+  test("FOSSA import without scan evidence does not clear by absence", async () => {
+    // First import with valid scan.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Second import with no scan evidence at all.
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456" },
+    );
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 0, "no scan evidence must not clear by absence");
+  });
+
+  test("FOSSA repeat import of the same scan preserves established clearance state", async () => {
+    // First import: both findings present under a verified scan (gate open).
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Second import: finding 102 missing, newer scan (open gate) clears it.
+    const newerScan = {
+      ...FOSSA_SCAN,
+      scanId: "137456518",
+      scannedAt: "2026-12-14T07:17:56.433Z",
+    };
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: newerScan },
+    );
+    const clearedSecond = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(clearedSecond, 1, "newer scan clears the missing finding");
+
+    // Third import: same pinned scan (preserved gate). The clearance
+    // established by the newer scan is kept; nothing is newly cleared.
+    const third = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: newerScan },
+    );
+    const clearedThird = third.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(clearedThird, 1, "established clearance is preserved on same-scan repeat");
+  });
+
+  test("FOSSA legacy todo without snapshot does not clear by absence", async () => {
+    // First import creates the todo with a snapshot.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Simulate a legacy todo: strip the snapshot block (older imports had none).
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    const stripped = content.replace(/<!-- agendo:scan-snapshot\n[\s\S]*?\n-->/, "");
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(stripped, "utf8"));
+    await repository.refresh();
+
+    // Second import: finding 102 missing, valid scan evidence. The todo exists
+    // but has no prior snapshot, so the gate must stay closed.
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 0, "legacy todo without snapshot must not clear by absence");
+  });
+
+  test("FOSSA incomplete scan (202) forces gate closed even with valid scan evidence", async () => {
+    // First import: both findings present with valid scan (gate open).
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Second import: finding 102 missing, newer scan, but incomplete (202 from
+    // one category). The gate must force closed regardless of scan validity.
+    const newerScan = { ...FOSSA_SCAN, scanId: "137456518", scannedAt: "2026-12-14T07:17:56.433Z" };
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: newerScan, incomplete: true },
+    );
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 0, "incomplete scan must not clear by absence");
+  });
+
+  test("FOSSA different-revision scan opens gate as new baseline", async () => {
+    // First import at revision A with valid scan.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Second import at a different revision (simulating a new commit). The
+    // prior scan is not comparable across revisions; the current scan
+    // establishes a new baseline.
+    const newRevision = "def456abc123";
+    const newScan = { ...FOSSA_SCAN, revision: newRevision };
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: newRevision, scan: newScan },
+    );
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 1, "different revision establishes new baseline and clears");
+  });
+
+  test("FOSSA baseline scan is persisted even when gate is closed", async () => {
+    // First import without scan evidence (gate closed, no scanEvidence).
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+    });
+
+    // Second import with valid scan but same revision and no prior scan time.
+    // The gate stays closed (unknown prior time), but the scan is persisted
+    // as baseline for future comparison.
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 0, "unknown prior time must not clear by absence");
+
+    // Third import with a newer scan: now the baseline exists and can be
+    // compared, so the gate opens.
+    const newerScan = { ...FOSSA_SCAN, scanId: "137456518", scannedAt: "2026-12-14T07:17:56.433Z" };
+    const third = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: newerScan },
+    );
+    const clearedThird = third.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(clearedThird, 1, "baseline scan enables future comparison");
   });
 });

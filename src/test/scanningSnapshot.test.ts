@@ -1,8 +1,14 @@
 import * as assert from "node:assert";
 import {
+  isFindingCleared,
+  isScanEvidenceValid,
+  type PriorScanEvidence,
   readScanningProvenance,
   readScanningSnapshot,
   reconcileScanningSnapshot,
+  recoverPriorScanId,
+  scanClearanceGate,
+  type ScanEvidence,
   type ScanningFinding,
   type ScanningProvenance,
   type ScanningSnapshot,
@@ -638,5 +644,176 @@ ${JSON.stringify(tampered)}
       () => writeScanningProvenance("no frontmatter", snapshot, false),
       /frontmatter is missing/,
     );
+  });
+
+  // --- Scan clearance gate tests ---
+
+  const VALID_SCAN: ScanEvidence = {
+    scanId: "137456517",
+    scanType: "project",
+    scannedAt: "2026-12-14T06:17:56.433Z",
+    revision: "b7b8439fca758e01c8f730f92d67d4070f748626",
+  };
+
+  const FOSSA_PROVENANCE: ScanningProvenance = {
+    source: "fossa",
+    scope: "https://app.fossa.com#git+github.com/owner/repo",
+    grouping: "package",
+    target: "npm:lodash@4.17.21",
+    revision: "b7b8439fca758e01c8f730f92d67d4070f748626",
+  };
+
+  test("isScanEvidenceValid rejects missing or malformed evidence", () => {
+    assert.ok(isScanEvidenceValid(VALID_SCAN, VALID_SCAN.revision));
+    assert.ok(!isScanEvidenceValid(undefined, "abc"));
+    assert.ok(!isScanEvidenceValid({ ...VALID_SCAN, scanType: "diff" }, VALID_SCAN.revision));
+    assert.ok(!isScanEvidenceValid({ ...VALID_SCAN, revision: "wrong" }, VALID_SCAN.revision));
+    assert.ok(!isScanEvidenceValid({ ...VALID_SCAN, scanId: "" }, VALID_SCAN.revision));
+    assert.ok(!isScanEvidenceValid({ ...VALID_SCAN, scannedAt: "not-a-date" }, VALID_SCAN.revision));
+  });
+
+  test("recoverPriorScanId returns id when all finding URLs agree", () => {
+    const snapshot: ScanningSnapshot = {
+      ...makeSnapshot([BASE_FINDING], NOW, FOSSA_PROVENANCE),
+      findings: [
+        { ...BASE_FINDING, url: "https://app.fossa.com/issues/quality/1?revisionScanId=137456517", returned: true },
+        { ...BASE_FINDING, id: "quality:2", url: "https://app.fossa.com/issues/quality/2?revisionScanId=137456517", returned: true },
+      ],
+    };
+    assert.strictEqual(recoverPriorScanId(snapshot), "137456517");
+  });
+
+  test("recoverPriorScanId returns undefined on conflicting or missing ids", () => {
+    const conflicting: ScanningSnapshot = {
+      ...makeSnapshot([BASE_FINDING], NOW, FOSSA_PROVENANCE),
+      findings: [
+        { ...BASE_FINDING, url: "https://app.fossa.com/issues/quality/1?revisionScanId=111", returned: true },
+        { ...BASE_FINDING, id: "quality:2", url: "https://app.fossa.com/issues/quality/2?revisionScanId=222", returned: true },
+      ],
+    };
+    assert.strictEqual(recoverPriorScanId(conflicting), undefined);
+
+    const missing: ScanningSnapshot = {
+      ...makeSnapshot([BASE_FINDING], NOW, FOSSA_PROVENANCE),
+      findings: [{ ...BASE_FINDING, url: "https://app.fossa.com/issues/quality/1", returned: true }],
+    };
+    assert.strictEqual(recoverPriorScanId(missing), undefined);
+
+    assert.strictEqual(recoverPriorScanId(undefined), undefined);
+    assert.strictEqual(recoverPriorScanId({ ...makeSnapshot([], NOW, FOSSA_PROVENANCE) }), undefined);
+  });
+
+  test("scanClearanceGate returns preserved for same scan id (repeat import)", () => {
+    const prior: PriorScanEvidence = { scanId: "137456517", scannedAt: "2026-12-14T06:00:00.000Z" };
+    assert.strictEqual(scanClearanceGate(prior, VALID_SCAN, VALID_SCAN.revision), "preserved");
+  });
+
+  test("scanClearanceGate opens gate for strictly newer scan", () => {
+    const prior: PriorScanEvidence = { scanId: "137456517", scannedAt: "2026-12-14T06:00:00.000Z" };
+    const newer: ScanEvidence = { ...VALID_SCAN, scanId: "137456518", scannedAt: "2026-12-14T07:00:00.000Z" };
+    assert.strictEqual(scanClearanceGate(prior, newer, VALID_SCAN.revision), "open");
+  });
+
+  test("scanClearanceGate closes gate for stale scan", () => {
+    const prior: PriorScanEvidence = { scanId: "137456518", scannedAt: "2026-12-14T07:00:00.000Z" };
+    const stale: ScanEvidence = { ...VALID_SCAN, scanId: "137456517", scannedAt: "2026-12-14T06:00:00.000Z" };
+    assert.strictEqual(scanClearanceGate(prior, stale, VALID_SCAN.revision), "closed");
+  });
+
+  test("scanClearanceGate closes gate when no prior scan exists", () => {
+    assert.strictEqual(scanClearanceGate(undefined, VALID_SCAN, VALID_SCAN.revision), "closed");
+    assert.strictEqual(scanClearanceGate({ scanId: "" }, VALID_SCAN, VALID_SCAN.revision), "closed");
+  });
+
+  test("scanClearanceGate closes gate for invalid current evidence", () => {
+    const prior: PriorScanEvidence = { scanId: "137456517", scannedAt: "2026-12-14T06:00:00.000Z" };
+    assert.strictEqual(scanClearanceGate(prior, undefined, VALID_SCAN.revision), "closed");
+    assert.strictEqual(scanClearanceGate(prior, { ...VALID_SCAN, scanType: "diff" }, VALID_SCAN.revision), "closed");
+    assert.strictEqual(scanClearanceGate(prior, { ...VALID_SCAN, revision: "wrong" }, VALID_SCAN.revision), "closed");
+  });
+
+  test("scanClearanceGate fails closed when prior time is unknown, even for different ids", () => {
+    // Legacy snapshots recovered from finding URLs have no scan time; scan-id
+    // monotonicity is not documented, so freshness cannot be proven.
+    const prior: PriorScanEvidence = { scanId: "137456517" };
+    const current: ScanEvidence = { ...VALID_SCAN, scanId: "137456518" };
+    assert.strictEqual(scanClearanceGate(prior, current, VALID_SCAN.revision), "closed");
+
+    // Non-numeric ids are not compared numerically either.
+    const legacy: PriorScanEvidence = { scanId: "abc-123" };
+    const next: ScanEvidence = { ...VALID_SCAN, scanId: "def-456" };
+    assert.strictEqual(scanClearanceGate(legacy, next, VALID_SCAN.revision), "closed");
+  });
+
+  test("isFindingCleared respects the absence-clearance gate", () => {
+    const absentNonDup = { returned: false, resolved: undefined, rule: "npm:unpinned" };
+    const absentDup = { returned: false, resolved: undefined, rule: "sonarqube:duplicated_lines" };
+    const returnedResolved = { returned: true, resolved: true, rule: "npm:unpinned" };
+    const returnedOpen = { returned: true, resolved: false, rule: "npm:unpinned" };
+
+    // Gate open: absent non-dup cleared, absent dup never cleared.
+    assert.ok(isFindingCleared(absentNonDup, true));
+    assert.ok(!isFindingCleared(absentDup, true));
+    // Gate closed: nothing cleared by absence.
+    assert.ok(!isFindingCleared(absentNonDup, false));
+    assert.ok(!isFindingCleared(absentDup, false));
+    // Returned findings ignore the gate.
+    assert.ok(isFindingCleared(returnedResolved, false));
+    assert.ok(!isFindingCleared(returnedOpen, true));
+  });
+
+  test("readScanningSnapshot rejects malformed scanEvidence", () => {
+    const snapshot = makeSnapshot([BASE_FINDING], NOW, FOSSA_PROVENANCE);
+    const bad = { ...snapshot, scanEvidence: { scanId: "", scanType: "project", scannedAt: "bad", revision: "x" } };
+    assert.throws(
+      () => readScanningSnapshot(serializeScanningSnapshot(bad as unknown as ScanningSnapshot), FOSSA_PROVENANCE),
+      /Invalid/,
+    );
+  });
+
+  test("reconcileScanningSnapshot records scanEvidence only when valid", () => {
+    const valid = reconcileScanningSnapshot(
+      FOSSA_PROVENANCE, undefined, [BASE_FINDING], false, NOW,
+      { scan: VALID_SCAN },
+    );
+    assert.deepStrictEqual(valid.snapshot.scanEvidence, VALID_SCAN);
+
+    const invalid = reconcileScanningSnapshot(
+      FOSSA_PROVENANCE, undefined, [BASE_FINDING], false, NOW,
+      { scan: { ...VALID_SCAN, scanType: "diff" } },
+    );
+    assert.strictEqual(invalid.snapshot.scanEvidence, undefined);
+  });
+
+  test("reconcileScanningSnapshot preserves prior scanEvidence across unverified retrievals", () => {
+    // First import establishes verified scan evidence.
+    const first = reconcileScanningSnapshot(
+      FOSSA_PROVENANCE, undefined, [BASE_FINDING], false, NOW,
+      { scan: VALID_SCAN },
+    );
+    assert.deepStrictEqual(first.snapshot.scanEvidence, VALID_SCAN);
+
+    // Second import: scan lookup failed (no current scan evidence).
+    const second = reconcileScanningSnapshot(
+      FOSSA_PROVENANCE, first.snapshot, [BASE_FINDING], true, NOW,
+      {},
+    );
+    // Prior verified evidence survives; it is not treated as fresh.
+    assert.deepStrictEqual(second.snapshot.scanEvidence, VALID_SCAN);
+
+    // Third import: still no current scan evidence.
+    const third = reconcileScanningSnapshot(
+      FOSSA_PROVENANCE, second.snapshot, [BASE_FINDING], true, NOW,
+      {},
+    );
+    assert.deepStrictEqual(third.snapshot.scanEvidence, VALID_SCAN);
+
+    // Fourth import: a newer valid scan replaces the carried-over evidence.
+    const newer: ScanEvidence = { ...VALID_SCAN, scanId: "137456518", scannedAt: "2026-12-14T07:00:00.000Z" };
+    const fourth = reconcileScanningSnapshot(
+      FOSSA_PROVENANCE, third.snapshot, [BASE_FINDING], true, NOW,
+      { scan: newer },
+    );
+    assert.deepStrictEqual(fourth.snapshot.scanEvidence, newer);
   });
 });

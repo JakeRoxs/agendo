@@ -38,6 +38,7 @@ import {
   type FossaDiscoveredProject,
   fetchFossaFindings,
   fetchFossaProjectMetadata,
+  fetchFossaScanEvidence,
 } from "./todos/fossaApi";
 import {
   compareVersions,
@@ -56,6 +57,7 @@ import { LinkService } from "./todos/linkService";
 import {
   type FindingChanges,
   readScanningProvenance,
+  type ScanEvidence,
   type ScanningProvenance,
 } from "./todos/scanningSnapshot";
 import type { SkillManager, SkillStatus } from "./todos/skillManager";
@@ -959,6 +961,8 @@ async function executeScanningImport(
       revision: scan.revision,
       analyzedAt: scan.analyzedAt,
       analysisBranch: scan.analysisBranch,
+      ...(scan.scanEvidence ? { scan: scan.scanEvidence } : {}),
+      ...(scan.incomplete ? { incomplete: true } : {}),
       isCancellationRequested,
       onWriting: () => reportProgress?.("Writing todos…"),
       onProgress: ({ completed, total, label }) => {
@@ -1194,6 +1198,8 @@ async function loadScanningFindings(
   analyzedAt?: string;
   ignored?: number;
   message?: string;
+  incomplete?: boolean;
+  scanEvidence?: ScanEvidence;
   findings: Awaited<ReturnType<typeof fetchSonarQube>>["findings"];
 } | undefined> {
   const { reportProgress, target, grouping } = options;
@@ -1211,16 +1217,28 @@ async function loadScanningFindings(
     if (!revision) {
       throw new Error(`FOSSA has no analyzed revision for ${branch ?? metadata.defaultBranch}.`);
     }
+    let scanEvidence: ScanEvidence | undefined;
+    try {
+      scanEvidence = await fetchFossaScanEvidence("https://app.fossa.com", {
+        locator: fossa.project,
+        revision,
+        token: fossa.token,
+      });
+    } catch {
+      // Fail closed: no verified scan evidence, so no absence-based clearance.
+    }
     const scan = await fetchFossaFindings("https://app.fossa.com", {
       locator: fossa.project,
       revision,
       token: fossa.token,
       reportProgress,
+      ...(scanEvidence ? { scanId: scanEvidence.scanId } : {}),
     });
     return {
       ...scan,
       branch,
       analysisBranch: branch ?? metadata.defaultBranch,
+      ...(scanEvidence ? { scanEvidence } : {}),
     };
   }
   if (!sonar) return undefined;
@@ -1544,6 +1562,8 @@ async function importAndReportScanningFindings(
     analyzedAt?: string;
     ignored?: number;
     message?: string;
+    incomplete?: boolean;
+    scanEvidence?: ScanEvidence;
     findings: Awaited<ReturnType<typeof fetchSonarQube>>["findings"];
   },
   provenance: ScanningProvenance,
@@ -1563,6 +1583,8 @@ async function importAndReportScanningFindings(
       revision: scan.revision,
       analyzedAt: scan.analyzedAt,
       analysisBranch: scan.analysisBranch,
+      ...(scan.scanEvidence ? { scan: scan.scanEvidence } : {}),
+      ...(scan.incomplete ? { incomplete: true } : {}),
     },
   );
   showScanningImportResult(displayLabel, todo.id, result, {
@@ -1604,10 +1626,21 @@ async function refreshFossaTodo(
       if (!metadata.lastAnalyzedRevision) {
         throw new Error(`FOSSA has no analyzed revision for ${provenance.branch ?? metadata.defaultBranch}.`);
       }
+      let scanEvidence: ScanEvidence | undefined;
+      try {
+        scanEvidence = await fetchFossaScanEvidence("https://app.fossa.com", {
+          locator: project,
+          revision: metadata.lastAnalyzedRevision,
+          token: token.trim(),
+        });
+      } catch {
+        // Fail closed: no verified scan evidence.
+      }
       const scan = await fetchFossaFindings("https://app.fossa.com", {
         locator: project,
         revision: metadata.lastAnalyzedRevision,
         token: token.trim(),
+        ...(scanEvidence ? { scanId: scanEvidence.scanId } : {}),
       });
       if (scan.scope !== provenance.scope) {
         throw new Error(`FOSSA project ${scan.scope} does not match todo ${todo.id} (${provenance.scope}).`);
@@ -1619,6 +1652,7 @@ async function refreshFossaTodo(
           ...scan,
           branch: provenance.branch,
           analysisBranch: provenance.branch,
+          ...(scanEvidence ? { scanEvidence } : {}),
         },
         provenance,
         "fossa",
