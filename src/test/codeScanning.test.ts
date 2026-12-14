@@ -1343,12 +1343,12 @@ suite("native code scanning", () => {
     const content = await readText(todo.uri);
     const checked = content
       .replace(
-        "- [ ] Review each finding and address or document its disposition",
-        "- [x] Review each finding and address or document its disposition",
+        "- [ ] Scan findings are resolved and cleared by the latest scanner results",
+        "- [x] Scan findings are resolved and cleared by the latest scanner results",
       )
       .replace(
-        "- [ ] Verify changes with tests and a new scan",
-        "- [x] Verify changes with tests and a new scan",
+        "- [ ] Verify changes with local tests",
+        "- [x] Verify changes with local tests",
       );
     assert.notStrictEqual(checked, content);
     await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(checked));
@@ -1379,6 +1379,195 @@ suite("native code scanning", () => {
     assert.strictEqual(reopened.outcomes[0].lifecycle.before, "completed");
     assert.strictEqual(reopened.outcomes[0].lifecycle.after, "in-progress");
     assert.strictEqual(reopened.outcomes[0].completionEligible, false);
+  });
+
+  test("resolved findings with an unchecked local-test gate stay active and name the test gate as the next step", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    const todo = repository.getTodos()[0];
+    const refreshed = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+    );
+    assert.strictEqual(refreshed.outcomes[0].completionEligible, false);
+    assert.strictEqual(refreshed.outcomes[0].lifecycle.action, "updated");
+
+    const content = await readText(todo.uri);
+    // The scan gate is auto-satisfied by the scanner; the test gate is the user's job.
+    assert.match(
+      content,
+      /- \[x\] Scan findings are resolved and cleared by the latest scanner results/,
+    );
+    assert.match(content, /- \[ \] Verify changes with local tests/);
+    assert.match(
+      content,
+      /\*\*Next step:\*\* Check the local-test verification criterion to complete this todo\./,
+    );
+
+    // Once the user attests to local tests, the next refresh auto-completes.
+    const checked = content.replace(
+      "- [ ] Verify changes with local tests",
+      "- [x] Verify changes with local tests",
+    );
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(checked));
+    await repository.refresh();
+
+    const completed = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+    );
+    assert.strictEqual(completed.outcomes[0].completionEligible, true);
+    assert.strictEqual(completed.outcomes[0].lifecycle.action, "auto_completed");
+  });
+
+  test("unknown findings keep the scan gate pending even when the test gate is checked", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    const unknownFinding = { ...finding, id: "43", resolved: undefined };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      resolvedFinding,
+      unknownFinding,
+    ]);
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    const checked = content
+      .replace(
+        "- [ ] Scan findings are resolved and cleared by the latest scanner results",
+        "- [x] Scan findings are resolved and cleared by the latest scanner results",
+      )
+      .replace(
+        "- [ ] Verify changes with local tests",
+        "- [x] Verify changes with local tests",
+      );
+    assert.notStrictEqual(checked, content);
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(checked));
+    await repository.refresh();
+
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding, unknownFinding],
+    );
+    assert.strictEqual(result.outcomes[0].completionEligible, false);
+    assert.strictEqual(result.outcomes[0].findingCounts.unknown, 1);
+    assert.strictEqual(result.outcomes[0].lifecycle.action, "updated");
+  });
+
+  test("restores a missing local-test gate without auto-completing", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [resolvedFinding]);
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    const missingTestGate = content.replace("- [ ] Verify changes with local tests\n", "");
+    assert.notStrictEqual(missingTestGate, content);
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(missingTestGate));
+    await repository.refresh();
+
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+    );
+    assert.strictEqual(result.outcomes[0].completionEligible, false);
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "pending");
+    const restored = await readText(repository.getTodos()[0].uri);
+    assert.match(restored, /- \[ \] Verify changes with local tests/);
+  });
+
+  test("unchecked user criteria remain blocking and are named in the next step", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [resolvedFinding]);
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    const withCustomGate = content.replace(
+      "- [ ] Verify changes with local tests",
+      "- [x] Verify changes with local tests\n- [ ] Update dependent documentation",
+    );
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(withCustomGate));
+    await repository.refresh();
+
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+    );
+    assert.strictEqual(result.outcomes[0].completionEligible, false);
+    const updated = await readText(repository.getTodos()[0].uri);
+    assert.match(
+      updated,
+      /\*\*Next step:\*\* Complete the remaining acceptance criteria, including local-test verification\./,
+    );
+    assert.match(updated, /- \[ \] Update dependent documentation/);
+  });
+
+  test("completed no-op refresh ignores a newer scanner analysis timestamp", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "finding", {
+      analyzedAt: "2026-12-01T00:00:00.000Z",
+    });
+    await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+      "finding",
+      { analyzedAt: "2026-12-02T00:00:00.000Z" },
+    );
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    await vscode.workspace.fs.writeFile(
+      todo.uri,
+      Buffer.from(
+        content.replace(
+          "- [ ] Verify changes with local tests",
+          "- [x] Verify changes with local tests",
+        ),
+      ),
+    );
+    await repository.refresh();
+
+    const completed = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+      "finding",
+      { analyzedAt: "2026-12-03T00:00:00.000Z" },
+    );
+    assert.strictEqual(completed.outcomes[0].lifecycle.action, "auto_completed");
+    await repository.refresh();
+    const completedTodo = repository.getTodos().find((candidate) => candidate.status === "completed");
+    assert.ok(completedTodo);
+    const before = await readText(completedTodo.uri);
+    const refreshedAt = /scan_refreshed_at: "([^"]+)"/.exec(before)?.[1];
+    assert.ok(refreshedAt);
+    const refreshed = await importScanningFindings(
+      config,
+      repository,
+      "codeql",
+      "owner/repo",
+      [resolvedFinding],
+      "finding",
+      { analyzedAt: "2026-12-04T00:00:00.000Z" },
+    );
+    assert.strictEqual(refreshed.outcomes[0].lifecycle.action, "refreshed");
+    assert.strictEqual(await readText(completedTodo.uri), before);
+    assert.strictEqual(/scan_refreshed_at: "([^"]+)"/.exec(before)?.[1], refreshedAt);
   });
 
   test("cancelled scanner todos are reported without transition", async () => {
@@ -1821,7 +2010,7 @@ suite("native code scanning", () => {
     assert.strictEqual(refreshed.changes.changed, 1);
     const content = await readText(repository.getTodos()[0].uri);
     assert.match(content, /- \[x\] \[tracked\]/);
-    assert.match(content, /- \[ \] Verify changes with tests and a new scan/);
+    assert.match(content, /- \[ \] Verify changes with local tests/);
   });
 
   test("SonarQube branch discovery includes the main branch and encoded project key", async () => {
@@ -2450,7 +2639,7 @@ suite("native code scanning", () => {
     const updated = updateFindingsChecklist(content, snapshot);
     assert.ok(updated.includes("[cql-100]"));
     assert.ok(updated.includes("(not returned)"));
-    assert.ok(updated.includes("Verify changes with tests and a new scan"));
+    assert.ok(updated.includes("Verify changes with local tests"));
 
     const checkedContent = updated.replace("- [ ] [cql-100]", "- [x] [cql-100]");
     const refreshed = updateFindingsChecklist(checkedContent, {

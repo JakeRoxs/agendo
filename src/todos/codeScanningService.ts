@@ -325,8 +325,26 @@ const FINDINGS_SECTION = "### Findings";
 const FINDINGS_END = "### End Findings";
 const FINDING_ENTRY_RE = /^-\s*\[([ xX])\]\s*\[([^\]]+)\]\s(.*)$/;
 const FINDINGS_BLOCK = /^### Findings[ \t]*\r?\n[\s\S]*?^### End Findings[ \t]*$/m;
-const REVIEW_CRITERION = "Review each finding and address or document its disposition";
-const VERIFICATION_CRITERION = "Verify changes with tests and a new scan";
+/** Legacy criterion texts from older imports, before the gates were split. */
+const LEGACY_SCAN_CRITERION = "Review each finding and address or document its disposition";
+const LEGACY_TEST_CRITERION = "Verify changes with tests and a new scan";
+const SCAN_CRITERION = "Scan findings are resolved and cleared by the latest scanner results";
+const TEST_CRITERION = "Verify changes with local tests";
+
+interface ReconciledCriteria {
+  content: string;
+  legacyCleared: number;
+  legacyUnknown: number;
+  /** True when the scanner cannot prove every tracked finding is resolved. */
+  scanPending: boolean;
+  /** True when an acceptance criterion the user must attest to is unchecked. */
+  testPending: boolean;
+  /** True when a non-generated user criterion is still unchecked. */
+  otherCriteriaPending: boolean;
+  /** True when scanner criteria were migrated, restored, or changed by the user. */
+  criteriaChanged: boolean;
+  findingsChanged: boolean;
+}
 
 export function buildFindingsChecklist(findings: ScanningFinding[]): string {
   return [
@@ -343,7 +361,7 @@ function reconcileCriteria(
   criteria: string,
   snapshot: ScanningSnapshot,
   resetVerification: boolean,
-) {
+): ReconciledCriteria {
   const knownIds = new Set(snapshot.findings.map((finding) => finding.id));
   const block = FINDINGS_BLOCK.exec(criteria);
   // Older imports may have a checklist but no snapshot. Keep unobserved IDs visible.
@@ -369,25 +387,69 @@ function reconcileCriteria(
     FINDINGS_END,
   ].join(eol);
   const otherCriteria = block ? criteria.replace(FINDINGS_BLOCK, "") : criteria;
-  let verificationPending = false;
+
+  let testPending = false;
+  let testGateChecked = false;
+  let scanGateSeen = false;
+  let testGateSeen = false;
+  let otherCriteriaPending = false;
+  const scanPending = snapshot.findings.some((finding) => !isFindingCleared(finding)) ||
+    legacyMissing.some((finding) => !finding.cleared);
+
   let fence: string | undefined;
-  const humanCriteria = otherCriteria.split(/\r?\n/).map((line) => {
+  let humanCriteria = otherCriteria.split(/\r?\n/).map((line) => {
     const inFence = Boolean(fence);
     fence = updatedFence(line.trim(), fence);
     if (inFence || fence) return line;
     const checkbox = /^(\s*-\s*\[)([ xX])(\]\s+)(.+)/.exec(line);
     if (!checkbox) return line;
-    const generated = [REVIEW_CRITERION, VERIFICATION_CRITERION].includes(checkbox[4].trim());
-    if (checkbox[2] === " " || (resetVerification && generated)) verificationPending = true;
-    return resetVerification && generated
-      ? `${checkbox[1]} ${checkbox[3]}${checkbox[4]}`
-      : line;
+    const text = checkbox[4].trim();
+
+    // Scan gate: derived from scanner findings, never from a manual check.
+    if (text === SCAN_CRITERION || text === LEGACY_SCAN_CRITERION) {
+      scanGateSeen = true;
+      return `${checkbox[1]}${scanPending ? " " : "x"}${checkbox[3]}${SCAN_CRITERION}`;
+    }
+    // Test gate: the user's attestation; the scanner never checks it.
+    if (text === TEST_CRITERION || text === LEGACY_TEST_CRITERION) {
+      const duplicateGate = testGateSeen;
+      testGateSeen = true;
+      if (resetVerification) {
+        testGateChecked = false;
+        return `${checkbox[1]} ${checkbox[3]}${TEST_CRITERION}`;
+      }
+      testGateChecked = duplicateGate
+        ? testGateChecked && checkbox[2] !== " "
+        : checkbox[2] !== " ";
+      return `${checkbox[1]}${checkbox[2]}${checkbox[3]}${TEST_CRITERION}`;
+    }
+    // Any other unchecked checkbox is a user-authored gate and stays unchecked.
+    if (checkbox[2] === " ") {
+      testPending = true;
+      otherCriteriaPending = true;
+    }
+    return line;
   }).join(eol).trim();
+
+  // Restore generated gates if a user or older template removed either one.
+  const missingGates = [
+    ...(!scanGateSeen ? [`- [${scanPending ? " " : "x"}] ${SCAN_CRITERION}`] : []),
+    ...(!testGateSeen ? [`- [ ] ${TEST_CRITERION}`] : []),
+  ];
+  if (missingGates.length) {
+    humanCriteria = [humanCriteria, ...missingGates].filter(Boolean).join(eol);
+  }
+
+  if (!testGateChecked || resetVerification) testPending = true;
+
   return {
     content: [findingsBlock, humanCriteria].filter(Boolean).join(eol + eol),
     legacyCleared: legacyMissing.filter((finding) => finding.cleared).length,
     legacyUnknown: legacyMissing.filter((finding) => !finding.cleared).length,
-    verificationPending,
+    scanPending,
+    testPending,
+    otherCriteriaPending,
+    criteriaChanged: otherCriteria.trim() !== humanCriteria,
     findingsChanged: !block || !isDeepStrictEqual(
       block[0].split(/\r?\n/).filter((line) => FINDING_ENTRY_RE.test(line)),
       findingRows,
@@ -1220,15 +1282,28 @@ function transitionedImportUri(
   );
 }
 
+function scannerNextStep(content: string): string | undefined {
+  const start = content.indexOf(RESUME_START);
+  const end = start < 0 ? -1 : content.indexOf(RESUME_END, start);
+  if (end < 0) return undefined;
+  const line = content.slice(start, end).split(/\r?\n/).find((entry) =>
+    entry.startsWith("**Next step:** "),
+  );
+  return line?.slice("**Next step:** ".length);
+}
+
 /** A todo is rewritten only when scanner state actually changed. */
 function materialImportChange(
   changed: boolean,
   transition: ReturnType<typeof planTransition> | undefined,
   groupChanged: boolean,
+  nextStepChanged: boolean,
+  criteriaChanged: boolean,
   findingsChecklistChanged: boolean,
   reviewRequiredChanged: boolean,
 ): boolean {
-  return changed || Boolean(transition) || groupChanged || findingsChecklistChanged || reviewRequiredChanged;
+  return changed || Boolean(transition) || groupChanged || nextStepChanged || criteriaChanged ||
+    findingsChecklistChanged || reviewRequiredChanged;
 }
 
 /** Lifecycle action label reported for a refreshed existing todo. */
@@ -1259,23 +1334,31 @@ function processExistingImportGroup(
   const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot);
   let cleared = clearedByAbsence;
   let remainingUnknown = unknown;
-  let verificationPending = false;
+  let scanPending = false;
+  let testPending = false;
+  let otherCriteriaPending = false;
+  let criteriaChanged = false;
   let findingsChecklistChanged = false;
   const resetVerification = newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
   const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
     const reconciled = reconcileCriteria(criteria, snapshot, resetVerification);
     cleared += reconciled.legacyCleared;
     remainingUnknown += reconciled.legacyUnknown;
-    verificationPending = reconciled.verificationPending;
+    scanPending = reconciled.scanPending;
+    testPending = reconciled.testPending;
+    otherCriteriaPending = reconciled.otherCriteriaPending;
+    criteriaChanged = reconciled.criteriaChanged;
     findingsChecklistChanged = reconciled.findingsChanged;
     return reconciled.content;
   });
   const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
-  const canComplete = allResolved && !verificationPending;
+  // Two gates: scan gate from findings, test gate from user checkbox.
+  const canComplete = allResolved && !scanPending && !testPending;
   const status = importStatusFor(todo.status, canComplete);
   const review = !canComplete;
   const summary = importGroupSummary(resolved, open, remainingUnknown, cleared);
-  const nextStep = importNextStep(todo, allResolved, verificationPending);
+  const nextStep = importNextStep(todo.status, allResolved, testPending, otherCriteriaPending);
+  const nextStepChanged = scannerNextStep(before) !== nextStep;
   const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
   const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
   const groupChanged = scannerGroup(before) !== scannerGroup(updated);
@@ -1302,6 +1385,8 @@ function processExistingImportGroup(
     changed,
     transition,
     groupChanged,
+    nextStepChanged,
+    criteriaChanged,
     findingsChecklistChanged,
     todo.frontmatter.scan_review_required !== review,
   );
@@ -1371,10 +1456,18 @@ async function readImportBaseline(context: ImportContext, provenance: ScanningPr
   return { todo, before, previous };
 }
 
-function importNextStep(todo: Todo, allResolved: boolean, verificationPending: boolean): string {
-  if (todo.status === "cancelled") return "This todo is cancelled.";
+function importNextStep(
+  todoStatus: Todo["status"] | undefined,
+  allResolved: boolean,
+  testPending: boolean,
+  otherCriteriaPending: boolean,
+): string {
+  if (todoStatus === "cancelled") return "This todo is cancelled.";
   if (!allResolved) return "Verify the remaining findings against the scanner before completing this todo.";
-  if (verificationPending) return "Complete the remaining review and verification criteria.";
+  if (otherCriteriaPending) {
+    return "Complete the remaining acceptance criteria, including local-test verification.";
+  }
+  if (testPending) return "Check the local-test verification criterion to complete this todo.";
   return "All findings and recorded acceptance criteria are satisfied.";
 }
 
@@ -1397,10 +1490,16 @@ async function processImportGroup(
   );
   const changed =
     !previous ||
-    // Compare the persisted JSON shape, ignoring both key order and the fetch time.
+    // Compare the persisted JSON shape, ignoring key order and scanner timestamps.
     !isDeepStrictEqual(
       previous,
-      JSON.parse(JSON.stringify({ ...snapshot, retrievedAt: previous.retrievedAt })),
+      JSON.parse(
+        JSON.stringify({
+          ...snapshot,
+          retrievedAt: previous.retrievedAt,
+          analyzedAt: previous.analyzedAt,
+        }),
+      ),
     );
   const rules = new Map(snapshot.rules.map((rule) => [rule.id, rule]));
   const observations = snapshot.findings.map(({ returned: _returned, ...finding }) => ({
@@ -1476,8 +1575,8 @@ function newImportWrite(
     "",
     buildFindingsChecklist(observations),
     "",
-    `- [ ] ${REVIEW_CRITERION}`,
-    `- [ ] ${VERIFICATION_CRITERION}`,
+    `- [ ] ${SCAN_CRITERION}`,
+    `- [ ] ${TEST_CRITERION}`,
     "",
     "## Work Log",
     "",
@@ -1485,12 +1584,13 @@ function newImportWrite(
   const resolved = snapshot.findings.filter((finding) => finding.resolved === true).length;
   const open = snapshot.findings.filter((finding) => finding.resolved === false).length;
   const unknown = snapshot.findings.length - resolved - open;
+  const allResolved = resolved > 0 && open === 0 && unknown === 0;
   const after = writeScanningProvenance(
     updateImportNotes(
       content,
       snapshot.retrievedAt,
       `Scanner findings: ${resolved} resolved, ${open} open, ${unknown} unknown.`,
-      "Review the imported findings and verify any changes.",
+      importNextStep(undefined, allResolved, true, false),
       "",
     ),
     snapshot,
