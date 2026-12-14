@@ -1322,16 +1322,33 @@ function importLifecycleAction(
   return "refreshed";
 }
 
-function processExistingImportGroup(
-  context: ImportContext,
-  key: string,
-  alerts: ScanningFinding[],
-  { todo, before, previous }: { todo: Todo; before: string; previous?: ScanningSnapshot },
-  snapshot: ScanningSnapshot,
-  observations: ScanningFinding[],
-  changed: boolean,
-  outcomeSnapshot: ScanningSnapshot = snapshot,
-): ImportGroupWrite {
+/** Grouped inputs for an existing import group; `snapshot` is the persisted
+ * snapshot and `outcomeSnapshot` the freshly reconciled one. */
+interface ExistingImportGroupParams {
+  context: ImportContext;
+  key: string;
+  alerts: ScanningFinding[];
+  todo: Todo;
+  before: string;
+  previous?: ScanningSnapshot;
+  snapshot: ScanningSnapshot;
+  observations: ScanningFinding[];
+  changed: boolean;
+  outcomeSnapshot: ScanningSnapshot;
+}
+
+function processExistingImportGroup({
+  context,
+  key,
+  alerts,
+  todo,
+  before,
+  previous,
+  snapshot,
+  observations,
+  changed,
+  outcomeSnapshot,
+}: ExistingImportGroupParams): ImportGroupWrite {
   const { source, grouping } = context.provenance;
   const { resolved, open, unknown, clearedByAbsence } = importFindingCounts(snapshot);
   const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot);
@@ -1520,16 +1537,18 @@ async function processImportGroup(
 
   if (todo && before !== undefined) {
     return {
-      write: processExistingImportGroup(
+      write: processExistingImportGroup({
         context,
         key,
         alerts,
-        { todo, before, previous },
-        persistedSnapshot,
+        todo,
+        before,
+        previous,
+        snapshot: persistedSnapshot,
         observations,
         changed,
-        snapshot,
-      ),
+        outcomeSnapshot: snapshot,
+      }),
       changes,
       nextId,
     };

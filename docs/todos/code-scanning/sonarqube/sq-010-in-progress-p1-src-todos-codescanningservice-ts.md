@@ -1426,6 +1426,13 @@ Confirmed the remaining acceptance gate requires a fresh full-project SonarQube 
 
 req:scan-blocked-20261214-sq010
 
+
+### 2026-12-14T05:10:40.303Z
+
+Refactored processExistingImportGroup from 8 positional parameters to a module-private ExistingImportGroupParams options object; updated the single processImportGroup call site with one-to-one field mapping and preserved the persisted `snapshot` vs fresh `outcomeSnapshot` distinction. Lead review: diff confirms no body logic changed. Validation: npm test passed (733 passing, 1 pending; compile/lint included in pretest), npx biome lint src/todos/codeScanningService.ts passed, and git diff --check passed. No fresh full-project SonarQube scan is available; finding 59695389 and scan-clearance gates remain unchecked pending scanner confirmation.
+
+req:s107-options-20261214-sq010
+
 ## Resume Context
 
 ### Previous context

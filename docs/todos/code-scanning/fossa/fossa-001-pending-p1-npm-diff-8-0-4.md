@@ -67,6 +67,13 @@ Review these scanner findings and verify any fix before completing this todo.
 Scanner findings: 0 resolved, 0 open, 1 unknown.
 
 
+
+### 2026-12-14T05:08:26.414Z
+
+Preliminary read-only investigation: lockfile resolves diff 9.0.0 transitively through dev-only Mocha; repository code does not invoke applyPatches(), and no fixed npm release was identified. User deferred this item to focus on the remaining SonarQube todo. No dependency or source changes made; keep finding unresolved pending a later disposition decision.
+
+req:investigate-defer-20261214-fossa001
+
 ## Resume Context
 
 <!-- agendo:scan-resume:start -->
