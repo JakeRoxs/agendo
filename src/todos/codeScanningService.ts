@@ -874,19 +874,31 @@ interface SonarDisposition {
 }
 
 function sonarIssueDisposition(issue: SonarIssue): SonarDisposition {
-  // Prefer the current issue status over legacy status, resolution or dates.
-  const status = issue.issueStatus ?? issue.status;
-  if (status !== undefined) {
-    if (SONAR_INACTIVE_STATUSES.has(status)) return { resolved: true };
-    if (SONAR_IGNORED_STATUSES.has(status)) return { ignored: true };
-    if (SONAR_ACTIVE_STATUSES.has(status)) return { resolved: false };
+  // The modern `issueStatus` field is authoritative when present. Legacy
+  // payloads never carry it, so they fall through to the legacy fields below.
+  if (issue.issueStatus !== undefined) {
+    const modern = issue.issueStatus;
+    if (SONAR_INACTIVE_STATUSES.has(modern)) return { resolved: true };
+    if (SONAR_IGNORED_STATUSES.has(modern)) return { ignored: true };
+    if (SONAR_ACTIVE_STATUSES.has(modern)) return { resolved: false };
     return {};
   }
-  if (issue.resolved === true || issue.resolved === "true") return { resolved: true };
-  if (issue.resolved === false || issue.resolved === "false") return { resolved: false };
   const resolution = issue.resolution ?? "";
   if (SONAR_IGNORED_RESOLUTIONS.has(resolution)) return { ignored: true };
+  if (issue.resolved === true || issue.resolved === "true") return { resolved: true };
+  if (issue.resolved === false || issue.resolved === "false") return { resolved: false };
+  // Legacy payloads encode an explicit ignore as a terminal status
+  // (`RESOLVED`/`CLOSED`) plus a `WONTFIX`/`FALSE_POSITIVE` resolution. The
+  // resolution is the scanner's authoritative disposition, so it must be
+  // checked before the terminal status; otherwise an ignored issue is
+  // misread as fixed and the todo auto-completes instead of backlogging.
   if (SONAR_RESOLVED_RESOLUTIONS.has(resolution)) return { resolved: true };
+  const legacyStatus = issue.status;
+  if (legacyStatus !== undefined) {
+    if (SONAR_INACTIVE_STATUSES.has(legacyStatus)) return { resolved: true };
+    if (SONAR_IGNORED_STATUSES.has(legacyStatus)) return { ignored: true };
+    if (SONAR_ACTIVE_STATUSES.has(legacyStatus)) return { resolved: false };
+  }
   return {};
 }
 
@@ -1544,7 +1556,12 @@ function resolveClearanceGate(input: ClearanceGateInput): ClearanceGate {
     return input.todo || !isScanEvidenceValid(input.scan, input.revision ?? "") ? "closed" : "open";
   }
   if (input.previous.revision !== undefined && input.previous.revision !== input.revision) {
-    return "open";
+    // A revision change is not itself proof of freshness. Both FOSSA callers
+    // deliberately continue without scan evidence when the scan lookup fails,
+    // so requiring only a different revision would open the absence-clearance
+    // gate on an unverified refresh. Require valid evidence for the new
+    // revision before clearing anything by absence.
+    return isScanEvidenceValid(input.scan, input.revision ?? "") ? "open" : "closed";
   }
   return scanClearanceGate(input.priorScan, input.scan, input.revision ?? "");
 }

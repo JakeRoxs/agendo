@@ -2468,6 +2468,165 @@ suite("native code scanning", () => {
     assert.strictEqual(canvas.loadTodo("cql-001", workspace).status, "ready");
   });
 
+  // --- Canvas read-side scanner summaries and legacy provenance ---
+
+  const loadCanvasTodos = async () => {
+    const load = new Function("url", "return import(url)") as (url: string) => Promise<any>;
+    return load(
+      pathToFileURL(path.resolve(__dirname, "../../resources/canvas/agendo-work-session/todos.mjs"))
+        .href,
+    );
+  };
+
+  const writeCanvasTodo = async (workspace: string, id: string, status: string, body: string) => {
+    const dir = path.join(workspace, "docs", "todos");
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, `${id}-${status}-p2-test.md`);
+    await fs.writeFile(file, `---\nstatus: ${status}\n---\n\n${body}`, "utf8");
+    return file;
+  };
+
+  const scanSnapshot = (snapshot: Record<string, unknown>) =>
+    `<!-- agendo:scan-snapshot\n${JSON.stringify(snapshot)}\n-->`;
+
+  const baseSnapshot = {
+    version: 1,
+    source: "sonarqube",
+    scope: "owner/repo",
+    grouping: "finding",
+    target: "src/a.ts",
+    retrievedAt: "2026-12-14T06:17:56.433Z",
+    rules: [],
+  };
+
+  test("canvas infers the scanner source from the ID namespace when frontmatter omits it", async () => {
+    const canvas = await loadCanvasTodos();
+    const workspace = path.join(root.fsPath, "legacy-source");
+    await writeCanvasTodo(workspace, "sq-001", "pending", "# Legacy SonarQube todo\n");
+    await writeCanvasTodo(workspace, "cql-002", "pending", "# Legacy CodeQL todo\n");
+    await writeCanvasTodo(workspace, "003", "pending", "# Regular todo\n");
+
+    const records = canvas.listTodoRecords(workspace);
+    assert.strictEqual(records.get("sq-001").scanSource, "sonarqube");
+    assert.strictEqual(records.get("cql-002").scanSource, "codeql");
+    assert.strictEqual(records.get("003").scanSource, undefined);
+
+    // Source-filtered listings must include the legacy todo, not silently drop it.
+    const filtered = canvas.queryTodos(workspace, "workspace", { filters: { source: "sonarqube" } });
+    assert.deepStrictEqual(filtered.items.map((record: any) => record.id), ["sq-001"]);
+
+    // A declared but unrecognized source is not silently reinterpreted from the
+    // ID prefix; it stays unknown so the todo fails closed. An ID with no
+    // scanner namespace is unknown too.
+    const unknownDir = path.join(workspace, "docs", "todos");
+    await fs.writeFile(
+      path.join(unknownDir, "sq-004-pending-p2-test.md"),
+      "---\nstatus: pending\nscan_source: bogus-scanner\n---\n\n# Unknown source\n",
+      "utf8",
+    );
+    const afterUnknown = canvas.listTodoRecords(workspace);
+    assert.strictEqual(afterUnknown.get("sq-004").scanSource, undefined);
+    assert.strictEqual(afterUnknown.get("003").scanSource, undefined);
+    const sourceFilter = canvas.queryTodos(workspace, "workspace", { filters: { source: "sonarqube" } });
+    assert.deepStrictEqual(sourceFilter.items.map((record: any) => record.id), ["sq-001"]);
+  });
+
+  test("canvas scanner summary honors the persisted clearance decision, not absence", async () => {
+    const canvas = await loadCanvasTodos();
+    const workspace = path.join(root.fsPath, "closed-gate");
+    const findings = [
+      { id: "sq-001", rule: "ts:S1", resolved: false, returned: true },
+      { id: "sq-002", rule: "ts:S2", returned: false },
+    ];
+
+    // Closed gate: the importer persisted no clearance, so absence proves
+    // nothing and the absent finding stays unknown.
+    await writeCanvasTodo(
+      workspace,
+      "sq-001",
+      "pending",
+      `# Closed gate\n\n${scanSnapshot({ ...baseSnapshot, clearedIds: [], findings })}`,
+    );
+    let summary = canvas.listTodoRecords(workspace).get("sq-001").scanner;
+    assert.strictEqual(summary.findings.clearedByAbsence, 0);
+    assert.strictEqual(summary.findings.unknown, 1);
+    assert.strictEqual(summary.findings.open, 1);
+
+    // Open gate: the importer established clearance for the absent finding and
+    // persisted it, so the canvas may report it as cleared.
+    await writeCanvasTodo(
+      workspace,
+      "sq-001",
+      "pending",
+      `# Open gate\n\n${scanSnapshot({ ...baseSnapshot, clearedIds: ["sq-002"], findings })}`,
+    );
+    summary = canvas.listTodoRecords(workspace).get("sq-001").scanner;
+    assert.strictEqual(summary.findings.clearedByAbsence, 1);
+    assert.strictEqual(summary.findings.unknown, 0);
+  });
+
+  test("canvas scanner summary reports ignored findings separately", async () => {
+    const canvas = await loadCanvasTodos();
+    const workspace = path.join(root.fsPath, "ignored-summary");
+    const findings = [
+      { id: "sq-001", rule: "ts:S1", resolved: true, returned: true },
+      { id: "sq-002", rule: "ts:S2", ignored: true, returned: true },
+      { id: "sq-003", rule: "ts:S3", resolved: false, returned: true },
+      { id: "sq-004", rule: "ts:S4", returned: false },
+    ];
+    await writeCanvasTodo(
+      workspace,
+      "sq-001",
+      "pending",
+      `# Ignored\n\n${scanSnapshot({ ...baseSnapshot, clearedIds: [], findings })}`,
+    );
+    const summary = canvas.listTodoRecords(workspace).get("sq-001").scanner;
+    assert.deepStrictEqual(summary.findings, {
+      total: 4,
+      returned: 3,
+      resolved: 1,
+      ignored: 1,
+      open: 1,
+      unknown: 1,
+      clearedByAbsence: 0,
+    });
+  });
+
+  test("canvas resume-context update preserves the importer-owned scan-resume block", async () => {
+    const canvas = await loadCanvasTodos();
+    const workspace = path.join(root.fsPath, "resume");
+    const file = await writeCanvasTodo(
+      workspace,
+      "001",
+      "pending",
+      [
+        "# Resume",
+        "",
+        "## Resume Context",
+        "",
+        "User note that the importer must not delete.",
+        "",
+        "<!-- agendo:scan-resume:start -->",
+        "**Current state:** Scanner results retrieved at 2026-12-14T06:17:56.433Z.",
+        "**Next step:** Verify the remaining findings.",
+        "<!-- agendo:scan-resume:end -->",
+        "",
+      ].join("\n"),
+    );
+    const revision = canvas.getTodoRevision("001", workspace);
+    canvas.updateTodo(
+      "001",
+      { resumeContext: "Replaced by the user-owned context." },
+      workspace,
+      revision,
+    );
+    const updated = await fs.readFile(file, "utf8");
+    assert.match(updated, /Replaced by the user-owned context\./);
+    assert.doesNotMatch(updated, /User note that the importer must not delete\./);
+    assert.match(updated, /<!-- agendo:scan-resume:start -->/);
+    assert.match(updated, /\*\*Next step:\*\* Verify the remaining findings\./);
+  });
+
   test("canvas shows explicit source badges in the header and dependencies with directional history", async () => {
     const load = new Function("url", "return import(url)") as (url: string) => Promise<any>;
     const { renderCanvas } = await load(
@@ -3483,6 +3642,37 @@ suite("native code scanning", () => {
     assert.strictEqual(totalCleared, 1, "different revision establishes new baseline and clears");
   });
 
+  test("FOSSA revision change without valid scan evidence does not clear by absence", async () => {
+    // First import at revision A with valid scan evidence.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Second import at a different revision but with NO scan evidence: the scan
+    // lookup failed and both FOSSA callers continue anyway. The revision change
+    // alone must not open the absence-clearance gate.
+    const newRevision = "def456abc123";
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: newRevision },
+    );
+    const secondCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(secondCleared, 0, "revision change without scan evidence must not clear by absence");
+
+    // With valid evidence for the new revision the gate opens and clearance is
+    // established normally.
+    const third = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      {
+        revision: newRevision,
+        scan: { ...FOSSA_SCAN, revision: newRevision, scanId: "137456518", scannedAt: "2026-12-14T07:17:56.433Z" },
+      },
+    );
+    const thirdCleared = third.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(thirdCleared, 1, "valid evidence for the new revision opens the gate");
+  });
+
   test("FOSSA baseline scan is persisted even when gate is closed", async () => {
     // First import without scan evidence (gate closed, no scanEvidence).
     await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
@@ -3600,6 +3790,48 @@ suite("native code scanning", () => {
       assert.match(content, /All outstanding findings have scanner-reported ignored disposition\./);
       assert.match(content, /- \[ \] \[\w+\].*\(ignored\)/);
     }
+  });
+
+  test("legacy Sonar payload with a terminal status and an ignored resolution maps to ignored", async () => {
+    const makeIssue = (key: string, status: Record<string, unknown>) => ({
+      key,
+      rule: "ts:S1",
+      severity: "MAJOR",
+      message: "Issue",
+      component: `project:src/${key}.ts`,
+      ...status,
+    });
+    const issues = [
+      // Legacy payloads encode an explicit ignore as a terminal status plus a
+      // WONTFIX/FALSE_POSITIVE resolution. The resolution is authoritative.
+      makeIssue("legacy-wontfix", { status: "RESOLVED", resolution: "WONTFIX" }),
+      makeIssue("legacy-false-positive", { status: "CLOSED", resolution: "FALSE_POSITIVE" }),
+      makeIssue("legacy-accepted", { status: "RESOLVED", resolution: "ACCEPTED" }),
+      makeIssue("legacy-resolved-boolean", { resolved: true, resolution: "WONTFIX" }),
+      makeIssue("legacy-open-boolean", { resolved: false, resolution: "FALSE_POSITIVE" }),
+      // A genuine fix stays resolved.
+      makeIssue("legacy-fixed", { status: "RESOLVED", resolution: "FIXED" }),
+      // The modern issueStatus field wins over conflicting legacy fields.
+      makeIssue("modern-override", { issueStatus: "OPEN", status: "RESOLVED", resolution: "WONTFIX" }),
+    ];
+    const request = async (url: URL) => {
+      if (url.pathname.endsWith("/issues/search")) return { issues, paging: { total: issues.length } };
+      if (url.pathname.endsWith("/rules/show")) return { rule: { key: "ts:S1", name: "Rule" } };
+      return {};
+    };
+    const scan = await fetchSonarQube("https://sonar.example", "project", "", request);
+    assert.deepStrictEqual(
+      scan.findings.map(({ resolved, ignored }) => [resolved, ignored]),
+      [
+        [undefined, true],
+        [undefined, true],
+        [undefined, true],
+        [undefined, true],
+        [undefined, true],
+        [true, undefined],
+        [false, undefined],
+      ],
+    );
   });
 
   test("all-ignored group auto-backlogs with a durable reason recorded once", async () => {

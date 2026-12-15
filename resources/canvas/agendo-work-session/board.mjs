@@ -37,7 +37,11 @@ export function renderBoardCanvas(scope, nav, nonce, csp) {
         if (force || serialized !== lastSnapshot) emit({ type: 'snapshot', snapshot });
         lastSnapshot = serialized;
       };
-      return {
+      // The host object is assigned, not returned, so the listener wiring
+      // below still runs. Returning early left search, commands, and the
+      // history menus inert because every statement after the return was
+      // unreachable.
+      const host = {
         getState: () => { try { return JSON.parse(sessionStorage.getItem('agendo-board-' + scope) || '{}'); } catch { return {}; } },
         setState: state => { try { sessionStorage.setItem('agendo-board-' + scope, JSON.stringify(state)); } catch { /* Storage is optional. */ } },
         onMessage: listener => listeners.add(listener),
@@ -291,6 +295,7 @@ export function renderBoardCanvas(scope, nav, nonce, csp) {
           : { kind: 'todo', todoId: option.value };
         open('/open', { view });
       });
+      return host;
     })();
   `;
   const navigation = renderNavigation(nav);

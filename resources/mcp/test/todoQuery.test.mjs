@@ -219,6 +219,57 @@ test('a cursor is bound to its pagination domain and is rejected across tools', 
   }
 });
 
+test('scanner summaries honor persisted absence clearance and count ignored findings separately', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agendo-mcp-query-'));
+  const { call, close } = await makeClient([root]);
+  try {
+    const snapshotTodo = (id, snapshot) => writeTodo(
+      root,
+      'docs/todos/code-scanning/sonarqube',
+      `${id}-ready-p1-scan.md`,
+      {
+        status: 'ready',
+        priority: 'p1',
+        frontmatter: 'scan_source: sonarqube\n',
+        body: `# Scan ${id}\n\n<!-- agendo:scan-snapshot\n${JSON.stringify(snapshot)}\n-->\n`,
+      },
+    );
+    const snapshot = (findings, extra = {}) => ({
+      version: 1,
+      source: 'sonarqube',
+      retrievedAt: '2026-12-15T00:00:00.000Z',
+      findings,
+      ...extra,
+    });
+    await snapshotTodo('sq-001', snapshot([{ id: 'closed-gate', returned: false }]));
+    await snapshotTodo('sq-002', snapshot(
+      [{ id: 'previously-cleared', returned: false }],
+      { clearedIds: ['previously-cleared'] },
+    ));
+    await snapshotTodo('sq-003', snapshot([
+      { id: 'ignored', returned: true, resolved: false, ignored: true },
+    ]));
+
+    const list = await call('list_todos', { source: 'sonarqube' });
+    const queue = await call('get_work_queue', { source: 'sonarqube' });
+    for (const items of [list.items, queue.items]) {
+      const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+      assert.deepEqual(byId['sq-001'].scanner.findings, {
+        total: 1, returned: 0, resolved: 0, ignored: 0, open: 0, unknown: 1, clearedByAbsence: 0,
+      });
+      assert.deepEqual(byId['sq-002'].scanner.findings, {
+        total: 1, returned: 0, resolved: 0, ignored: 0, open: 0, unknown: 0, clearedByAbsence: 1,
+      });
+      assert.deepEqual(byId['sq-003'].scanner.findings, {
+        total: 1, returned: 1, resolved: 0, ignored: 1, open: 0, unknown: 0, clearedByAbsence: 0,
+      });
+    }
+  } finally {
+    await close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('get_work_queue summarizes active todos with blockers and scoped status counts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agendo-mcp-query-'));
   const { raw, call, close } = await makeClient([root]);
@@ -312,6 +363,7 @@ test('list_todos derives scanner summaries from persisted snapshots and omits th
       source: 'sonarqube', scope: 'org/repo', grouping: 'rule', target: 'src/a.ts', version: 1,
       retrievedAt: '2026-12-09T16:19:07.138Z',
       revision: 'scan-123',
+      clearedIds: ['4'],
       findings: [
         { id: '1', rule: 'r1', severity: 'high', message: 'm', path: 'src/a.ts', url: 'https://example.com/1', resolved: false, returned: true },
         { id: '2', rule: 'r2', severity: 'low', message: 'm', path: 'src/a.ts', url: 'https://example.com/2', resolved: true, returned: true },
@@ -342,6 +394,7 @@ test('list_todos derives scanner summaries from persisted snapshots and omits th
         total: 5,
         returned: 3,
         resolved: 1,
+        ignored: 0,
         open: 1,
         unknown: 2,
         clearedByAbsence: 1,

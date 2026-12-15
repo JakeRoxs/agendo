@@ -147,6 +147,23 @@ export function isListening(endpoint) {
 }
 
 /**
+ * Registrations for an explicitly selected todo root, restricted to the
+ * originating VS Code window when a host PID is known.
+ *
+ * `import_scanning` uses this to fail closed instead of falling back to the
+ * caller's own bridge. A silent fallback would import into the wrong
+ * workspace and surface a confusing `invalid_workspace` from the bridge rather
+ * than an explainable error. With no host PID (generic client), any registration
+ * for the root qualifies.
+ */
+export function registrationsForRoot(registrations, workspaceRoot, hostPid) {
+  const identity = workspaceIdentity(resolve(workspaceRoot));
+  return registrations.filter(
+    (record) => record.identity === identity && (hostPid === undefined || record.hostPid === hostPid),
+  );
+}
+
+/**
  * Resolve the diagnostics endpoint for an MCP client.
  *
  * `directory` is the registration root: either the `--workspace-discovery`

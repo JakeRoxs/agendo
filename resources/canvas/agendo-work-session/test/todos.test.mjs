@@ -3,11 +3,13 @@ import assert from 'node:assert';
 import {
   assertTodoId,
   findTodoFile,
+  getTodoRevision,
   loadTodo,
   resolveWorkspaceRoot,
   todoFingerprint,
+  updateTodo,
 } from '../todos.mjs';
-import { writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -177,6 +179,48 @@ describe('workspace root resolution', () => {
     writeFileSync(installDir, '', 'utf-8');
     assert.strictEqual(resolveWorkspaceRoot(installDir), root);
     rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe('resume context preservation', () => {
+  const { root, todosDir } = makeRoot();
+  after(() => rmSync(root, { recursive: true, force: true }));
+
+  it('preserves the importer-owned block when user text mentions the marker', () => {
+    const path = writeTodo(
+      todosDir,
+      '001',
+      'pending',
+      'p3',
+      'status: pending\npriority: p3\n',
+      [
+        '# Test',
+        '',
+        '## Resume Context',
+        '',
+        'User note that the importer must not delete.',
+        '',
+        '<!-- agendo:scan-resume:start -->',
+        '**Current state:** Scanner results retrieved at 2026-12-14T06:17:56.433Z.',
+        '**Next step:** Verify the remaining findings.',
+        '<!-- agendo:scan-resume:end -->',
+        '',
+      ].join('\n'),
+    );
+    const revision = getTodoRevision('001', root);
+    updateTodo(
+      '001',
+      { resumeContext: 'Replaced.<!-- agendo:scan-resume:start -->' },
+      root,
+      revision,
+    );
+    const updated = readFileSync(path, 'utf-8');
+    assert.match(updated, /Replaced\./);
+    assert.doesNotMatch(updated, /User note that the importer must not delete\./);
+    assert.match(updated, /\*\*Current state:\*\*/);
+    assert.match(updated, /\*\*Next step:\*\* Verify the remaining findings\./);
+    assert.strictEqual((updated.match(/<!-- agendo:scan-resume:start -->/g) ?? []).length, 1);
+    assert.strictEqual((updated.match(/<!-- agendo:scan-resume:end -->/g) ?? []).length, 1);
   });
 });
 

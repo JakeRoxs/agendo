@@ -930,7 +930,29 @@ export { PRIORITIES, STATUSES };
 
 const SNAPSHOT_RE = /<!-- agendo:scan-snapshot\n([\s\S]*?)\n-->/;
 const SCANNER_SOURCES = ['codeql', 'sonarqube', 'fossa'];
-const DUPLICATION_RULE = 'sonarqube:duplicated_lines';
+
+/**
+ * Legacy todos imported before `scan_source` existed in frontmatter carry no
+ * provenance field. Their ID namespace is the only reliable signal, so a shared
+ * resolver infers the source from the `cql-`, `sq-`, or `fossa-` prefix. Every
+ * scanner-aware path (completion verification, source filters, summaries) goes
+ * through it so a legacy todo is never silently exempt.
+ */
+const SCAN_SOURCE_BY_ID_PREFIX = [
+  ['cql-', 'codeql'],
+  ['sq-', 'sonarqube'],
+  ['fossa-', 'fossa'],
+];
+
+function resolveScanSource(todoId, frontmatter) {
+  const declared = typeof frontmatter?.scan_source === 'string' ? frontmatter.scan_source.trim() : '';
+  // A declared but unrecognized value is not silently reinterpreted; it stays
+  // unknown so the todo fails closed rather than being attributed to a scanner
+  // it was never imported from.
+  if (declared) return SCANNER_SOURCES.includes(declared) ? declared : undefined;
+  const prefix = SCAN_SOURCE_BY_ID_PREFIX.find(([token]) => todoId.startsWith(token));
+  return prefix ? prefix[1] : undefined;
+}
 
 /**
  * Validate and return the raw embedded `agendo:scan-snapshot` JSON, or
@@ -954,15 +976,23 @@ function parseScannerSnapshot(content) {
  * Compact scanner summary from the embedded snapshot. Returns undefined when
  * the block is missing or invalid, so callers omit scanner fields rather than
  * inventing them.
+ *
+ * Cleared-by-absence counts come only from the importer's persisted
+ * `clearedIds` decision. Absence alone is never sufficient: a closed or
+ * preserved freshness gate must not be reported as clearance, including on
+ * refreshes where the gate stayed closed. Ignored findings are a distinct
+ * disposition and are excluded from open and unknown.
  */
 function summarizeScannerSnapshot(content) {
   const snapshot = parseScannerSnapshot(content);
   if (!snapshot) return undefined;
   const findings = snapshot.findings.filter((f) => f && typeof f.id === 'string');
   const returned = findings.filter((f) => f.returned === true);
-  const clearedByAbsence = findings.filter((f) => f.returned !== true && f.rule !== DUPLICATION_RULE);
-  const resolved = returned.filter((f) => f.resolved === true);
-  const open = returned.filter((f) => f.resolved === false);
+  const ignored = returned.filter((f) => f.ignored === true);
+  const resolved = returned.filter((f) => f.resolved === true && f.ignored !== true);
+  const open = returned.filter((f) => f.resolved === false && f.ignored !== true);
+  const cleared = establishedClearance(snapshot);
+  const clearedByAbsence = absentFindings(snapshot).filter((f) => cleared.has(f.id)).length;
   return {
     source: typeof snapshot.source === 'string' ? snapshot.source : undefined,
     retrievedAt: snapshot.retrievedAt,
@@ -972,11 +1002,26 @@ function summarizeScannerSnapshot(content) {
       total: findings.length,
       returned: returned.length,
       resolved: resolved.length,
+      ignored: ignored.length,
       open: open.length,
-      unknown: findings.length - resolved.length - open.length - clearedByAbsence.length,
-      clearedByAbsence: clearedByAbsence.length,
+      unknown: findings.length - resolved.length - open.length - ignored.length - clearedByAbsence,
+      clearedByAbsence,
     },
   };
+}
+
+/** Findings the latest retrieval did not report. */
+function absentFindings(snapshot) {
+  return snapshot.findings.filter((f) => f && f.returned !== true);
+}
+
+/**
+ * The importer's authoritative clearance decision for this snapshot. Absent
+ * findings not listed here are unknown, not cleared: a closed or preserved
+ * freshness gate establishes nothing new.
+ */
+function establishedClearance(snapshot) {
+  return new Set(Array.isArray(snapshot.clearedIds) ? snapshot.clearedIds : []);
 }
 
 /**
@@ -1007,7 +1052,7 @@ export function listTodoRecords(workspaceRoot, rootMode = "workspace") {
     const scannerBlock = body.match(/<!-- agendo:scan-evidence:start -->([\s\S]*?)<!-- agendo:scan-evidence:end -->/);
     const userBody = scannerBlock ? body.replace(scannerBlock[0], '') : body;
     const criteria = parseHumanCriteria(userBody.split(/\r?\n/));
-    const scanSource = typeof frontmatter.scan_source === 'string' && frontmatter.scan_source ? frontmatter.scan_source : undefined;
+    const scanSource = resolveScanSource(nameMatch[1], frontmatter);
     byId.set(nameMatch[1], {
       id: nameMatch[1],
       filePath,
@@ -1082,14 +1127,18 @@ export function queryTodos(workspaceRoot, rootMode = "workspace", { filters = {}
 const MAX_CRITERIA_CHANGES = 100;
 
 /**
- * Findings that are still open, mirroring the canonical `isFindingCleared`
- * semantics: a finding is cleared when returned and resolved, or when it is
- * not returned at all (unless it is the duplicate-lines rule).
+ * Findings that still block completion, mirroring the canonical importer
+ * semantics: a finding is cleared when it is returned and resolved, or when it
+ * is explicitly ignored, or when it is absent and listed in the importer's
+ * persisted `clearedIds`. Everything else — including absent findings under a
+ * closed or preserved freshness gate — blocks.
  */
 function blockingFindings(snapshot) {
-  return snapshot.findings.filter((f) =>
-    f.returned ? f.resolved !== true : f.rule === DUPLICATION_RULE
-  );
+  const cleared = establishedClearance(snapshot);
+  return snapshot.findings.filter((f) => {
+    if (f.returned) return f.ignored !== true && f.resolved !== true;
+    return !cleared.has(f.id);
+  });
 }
 
 /**
@@ -1240,6 +1289,40 @@ function replaceSection(lines, heading, text) {
   }
 }
 
+const SCAN_RESUME_START = '<!-- agendo:scan-resume:start -->';
+const SCAN_RESUME_END = '<!-- agendo:scan-resume:end -->';
+
+/**
+ * Replace the user-owned Resume Context while retaining the importer-owned
+ * `agendo:scan-resume` block. That block carries scanner status and next-step
+ * evidence; dropping it would silently erase provenance the importer wrote and
+ * that `update_todos` promises to preserve alongside user content.
+ *
+ * The block is preserved even when the replacement text mentions the marker:
+ * user text is never trusted ownership of the block. Marker-like text inside
+ * user text is stripped so the section keeps exactly one well-formed block.
+ */
+function replaceResumeContext(lines, text, eol) {
+  const range = findSection(lines, 'Resume Context');
+  const current = range ? lines.slice(range.start + 1, range.end).join('\n') : '';
+  const start = current.indexOf(SCAN_RESUME_START);
+  const end = start < 0 ? -1 : current.indexOf(SCAN_RESUME_END, start);
+  const preserved = start >= 0 && end >= 0 ? current.slice(start, end + SCAN_RESUME_END.length) : undefined;
+  const sanitized = stripResumeMarkers(text);
+  replaceSection(lines, 'Resume Context', preserved ? `${sanitized}${eol}${eol}${preserved}` : sanitized);
+}
+
+/**
+ * User text is not trusted ownership of the importer's scan-resume block;
+ * strip marker-like tokens so it cannot duplicate or malform the block that
+ * `replaceResumeContext` preserves.
+ */
+function stripResumeMarkers(text) {
+  return text
+    .split(SCAN_RESUME_START).join('')
+    .split(SCAN_RESUME_END).join('');
+}
+
 /**
  * Apply one todo's desired-state updates atomically:
  * - criteria: explicit desired met/unmet state (not toggles), last-write-wins
@@ -1298,11 +1381,11 @@ export function updateTodo(todoId, updates, workspaceRoot, expectedRevision, roo
     workLogSkipped = true;
   }
 
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   if (updates.resumeContext !== undefined) {
-    replaceSection(lines, 'Resume Context', updates.resumeContext);
+    replaceResumeContext(lines, updates.resumeContext, eol);
   }
 
-  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const editedContent = lines.join(eol);
   const complete = updates.complete === true;
   const { location, folders } = resolveTodoLocation(filePath, workspaceRoot, rootMode);
@@ -1311,7 +1394,7 @@ export function updateTodo(todoId, updates, workspaceRoot, expectedRevision, roo
   if (complete) {
     blockers = completionBlockers(todoId, {
       status,
-      scanSource: frontmatter.scan_source,
+      scanSource: resolveScanSource(todoId, frontmatter),
       scanner: parseScannerSnapshot(raw),
     }, criteriaAfter);
     if (blockers.length === 0) {

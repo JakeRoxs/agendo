@@ -23,6 +23,7 @@ import {
   listLiveBridges,
   isListening,
   workspaceIdentity,
+  registrationsForRoot,
 } from './discovery.mjs';
 import { STATUSES, ACTIVE_STATUSES, TERMINAL_STATUSES } from '../canvas/agendo-work-session/statusLifecycle.js';
 import { CanvasError } from '../canvas/agendo-work-session/errors.mjs';
@@ -114,7 +115,8 @@ function resolveCallHostPid() {
 }
 
 /**
- * Resolve the diagnostics endpoint for a `get_problems` call.
+ * Resolve the diagnostics endpoint for a `get_problems` or `import_scanning`
+ * call.
  *
  * Precedence:
  * 1. `--endpoint` (process-level CLI override) wins outright; `bridgeId` is
@@ -123,10 +125,14 @@ function resolveCallHostPid() {
  *    PID (KILO_PARENT_PID). Stale or unknown IDs fail safely with
  *    `invalid_input`; a registration that is no longer listening fails with
  *    `editor_unavailable`. Raw socket paths and PIDs are never exposed.
- * 3. Automatic routing via `discoverEndpoint` (unchanged): sole-endpoint
- *    fallback, CWD identity match, Kilo host-PID filter, otherwise ambiguous.
+ * 3. Automatic routing via `discoverEndpoint`: sole-endpoint fallback, selected
+ *    root identity match (falling back to the process CWD when no root was
+ *    resolved), Kilo host-PID filter, otherwise ambiguous.
+ *
+ * `directory` is the registration root; it defaults to the bundle's `workspaces/`
+ * sibling and is overridable so tests can inject a fixture registry.
  */
-async function resolveProblemsEndpoint(args) {
+async function resolveProblemsEndpoint(args, workspaceRoot, directory = registryRoot) {
   // --endpoint takes precedence; bridgeId is rejected when both are present.
   if (endpoint !== undefined) {
     if (args.bridgeId !== undefined) {
@@ -141,7 +147,7 @@ async function resolveProblemsEndpoint(args) {
 
   // Explicit bridge selection: validate ID against registrations and host PID.
   if (args.bridgeId !== undefined) {
-    const records = await collectRegistrations(registryRoot);
+    const records = await collectRegistrations(directory);
     const candidates = callHostPid === undefined ? records : records.filter((record) => record.hostPid === callHostPid);
     const record = candidates.find((record) => record.id === args.bridgeId);
     if (!record) {
@@ -153,8 +159,42 @@ async function resolveProblemsEndpoint(args) {
     return record.endpoint;
   }
 
-  // Automatic routing (unchanged).
-  return discoverEndpoint(registryRoot, { hostPid: callHostPid, cwd: process.cwd() });
+  // Automatic routing, scoped to the todo root selected for this call. The
+  // MCP process CWD is the launching client's workspace, which is not
+  // necessarily the root being operated on; routing by CWD could send the
+  // request to another window's bridge and yield `invalid_workspace`.
+  return discoverEndpoint(directory, { hostPid: callHostPid, cwd: workspaceRoot ?? process.cwd() });
+}
+
+/**
+ * Route `import_scanning` to the bridge that owns the selected workspace root.
+ *
+ * The host-PID restriction stays absolute: when the requested root is not
+ * registered with the originating VS Code window, this fails closed with a
+ * deterministic `editor_unavailable` instead of falling back to the caller's own
+ * bridge. A silent fallback would import into the wrong workspace and surface a
+ * confusing `invalid_workspace` from the bridge rather than an explainable
+ * error. Within the caller's host, routing is scoped to the selected root, so a
+ * multi-root window still reaches the correct bridge rather than the process
+ * CWD's bridge.
+ */
+async function resolveImportEndpoint(args, workspaceRoot, directory = registryRoot) {
+  // Preserve the documented process-level override precedence: an explicit
+  // endpoint is authoritative, and root/host discovery must not reject it.
+  if (endpoint !== undefined) {
+    return resolveProblemsEndpoint(args, workspaceRoot, directory);
+  }
+  const callHostPid = resolveCallHostPid();
+  if (workspaceRoot !== undefined && callHostPid !== undefined) {
+    const registrations = await collectRegistrations(directory);
+    const owned = registrationsForRoot(registrations, workspaceRoot, callHostPid);
+    if (owned.length === 0) {
+      throw new Error(
+        'editor_unavailable: the selected workspace root is not registered with the originating VS Code window.',
+      );
+    }
+  }
+  return resolveProblemsEndpoint(args, workspaceRoot, directory);
 }
 
 function option(name) {
@@ -570,6 +610,10 @@ registerRootTool(server, 'get_work_queue',
 
 const MAX_UPDATE_ITEMS = 50;
 
+/** Stable per-item code for an operational write failure (filesystem,
+ * permissions, malformed content). Not a scanner or lifecycle code. */
+const UPDATE_FAILURE_CODE = 'update_failed';
+
 const criterionChangeSchema = z.object({
   criterionIndex: z.number().int().min(0).describe('Zero-based criterion index'),
   met: z.boolean().describe('Desired met state (explicit, not a toggle)'),
@@ -619,9 +663,19 @@ async function updateTodosHandler(args, workspaceRoot, rootMode) {
     } catch (error) {
       if (error instanceof CanvasError) {
         items.push({ todoId: item.todoId, outcome: 'failed', code: error.code, message: error.message });
-      } else {
-        throw error;
+        continue;
       }
+      // Operational failures (EACCES, ENOSPC, unreadable content) are not
+      // domain errors. They must not abort the batch or discard the writes
+      // already applied; report a sanitized per-item failure and continue.
+      // Only the strict node error code is echoed, never the message or path.
+      const code = typeof error?.code === 'string' && /^E[A-Z]{2,}$/.test(error.code) ? ` (${error.code})` : '';
+      items.push({
+        todoId: item.todoId,
+        outcome: 'failed',
+        code: UPDATE_FAILURE_CODE,
+        message: `Operational failure while writing the todo; retry the batch.${code}`,
+      });
     }
   }
   return { dryRun, items };
@@ -629,7 +683,7 @@ async function updateTodosHandler(args, workspaceRoot, rootMode) {
 
 registerRootTool(server, 'update_todos',
   {
-    description: 'Guarded structured batch update of explicit todo IDs. Per item: desired-state criterion changes, optional work-log append (idempotent via key), optional Resume Context replacement, and optional guarded ready→completed transition. `dryRun: true` validates and returns proposed changes and revisions without writing. Apply rechecks each expected revision (SHA-256 content hash + path from get_todo_context) before writing and never overwrites concurrent edits. Writes land atomically at the final path (single rename), preserving the source file mode. Importer-generated per-finding rows are scanner state: they are excluded from completion criteria and rejected as `invalid_index` if targeted directly. Completion is blocked by unmet human criteria and open or unknown scanner findings. Stable per-item codes: todo_not_found, stale_revision, invalid_index, invalid_input, not_ready, unmet_criterion, unverified_scanner_findings. One failed item does not hide or roll back successes.',
+    description: 'Guarded structured batch update of explicit todo IDs. Per item: desired-state criterion changes, optional work-log append (idempotent via key), optional Resume Context replacement, and optional guarded ready→completed transition. `dryRun: true` validates and returns proposed changes and revisions without writing. Apply rechecks each expected revision (SHA-256 content hash + path from get_todo_context) before writing and never overwrites concurrent edits. Writes land atomically at the final path (single rename), preserving the source file mode. Importer-generated per-finding rows are scanner state: they are excluded from completion criteria and rejected as `invalid_index` if targeted directly. Completion is blocked by unmet human criteria and open or unknown scanner findings. Stable per-item codes: todo_not_found, stale_revision, invalid_index, invalid_input, not_ready, unmet_criterion, unverified_scanner_findings, update_failed. Every requested ID returns an outcome; an operational write failure is reported as `update_failed` for that item and does not abort or roll back the rest.',
     inputSchema: updateTodosSchema,
   },
   withStableCodes(updateTodosHandler)
@@ -815,13 +869,16 @@ server.registerTool(
 
 registerRootTool(server, 'import_scanning',
   {
-    description: 'Request a headless code-scanning import in the VS Code extension. The MCP server never calls a scanner; it forwards a fixed, source-only request over the extension IPC bridge and returns the safe aggregate outcome (created, updated, refreshed, auto-completed, reopened counts, plus review-required and todo totals). Only the scanner source may be named — there are no URL, token, project-key, branch, or grouping inputs. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path; manually added roots are refused with `manual_root_not_supported`. Stable codes: invalid_source, invalid_workspace, untrusted_workspace, manual_root_not_supported, root_not_found, config_missing, auth_required, scanner_failed, editor_unavailable.',
+    description: 'Request a headless code-scanning import in the VS Code extension. The MCP server never calls a scanner; it forwards a fixed, source-only request over the extension IPC bridge and returns the safe aggregate outcome (created, updated, refreshed, auto-completed, reopened counts, plus review-required and todo totals). Only the scanner source may be named — there are no URL, token, project-key, branch, or grouping inputs. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path; the request is routed to the bridge that owns that root, not the MCP process working directory. Manually added roots are refused with `manual_root_not_supported`. When the selected root is registered with a different VS Code window than the one that launched this server, the request fails closed with `editor_unavailable` rather than silently importing into the caller\'s own workspace. Stable codes: invalid_source, invalid_workspace, untrusted_workspace, manual_root_not_supported, root_not_found, config_missing, auth_required, scanner_failed, editor_unavailable.',
     inputSchema: importScanningInputSchema(),
   },
   async (args, workspaceRoot, rootMode) => {
     // Shared endpoint router: it only reads `args.bridgeId`, which this tool
-    // does not expose, so it falls through to automatic routing.
-    const endpoint = await resolveProblemsEndpoint(args);
+    // does not expose, so it falls through to automatic routing — scoped to
+    // the resolved root rather than the MCP process CWD, and gated so a root
+    // owned by another window fails closed instead of reaching the caller's
+    // unrelated bridge.
+    const endpoint = await resolveImportEndpoint(args, workspaceRoot);
     return importScanningHandler(endpoint, {
       source: args.source,
       workspaceRoot,
@@ -829,6 +886,15 @@ registerRootTool(server, 'import_scanning',
     });
   }
 );
+
+// Exported for the MCP regression suites. The registration closures above call
+// the same functions; the transport path is unchanged. `updateTodosHandler` is
+// exported because the batch's per-item error mapping is the only place the
+// sanitized `update_failed` code is produced, and no registration-level seam
+// exposes it: `registryRoot` and `hostPid` are module constants baked in at
+// import time, so the captured `registerTool` wrapper cannot be driven with a
+// fixture registry.
+export { resolveImportEndpoint, resolveProblemsEndpoint, updateTodosHandler };
 
 // Only serve over stdio when run directly; tests import the handlers without
 // opening a transport.
