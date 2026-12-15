@@ -2157,9 +2157,19 @@ suite("mcpProblems", () => {
       assert.strictEqual(response.ok, true);
       // Only the three contract fields reach the callback.
       assert.deepStrictEqual(received, [{ source: "fossa", workspaceRoot: "/ws", rootMode: "workspace" }]);
-      const wire = JSON.stringify(response.result);
-      assert.ok(!wire.includes("super-secret"));
-      assert.ok(!wire.includes("fossa.example.com"));
+      assert.deepStrictEqual(response.result, {
+        source: "fossa",
+        created: 0,
+        updated: 0,
+        refreshed: 0,
+        autoCompleted: 0,
+        autoBacklogged: 0,
+        reopened: 0,
+        reviewRequiredCount: 0,
+        todoCount: 0,
+        outcomes: [],
+        outcomesTruncated: false,
+      });
     } finally {
       bridge?.dispose();
       for (const r of restore) r();
