@@ -873,20 +873,29 @@ interface SonarDisposition {
   ignored?: boolean;
 }
 
-function sonarIssueDisposition(issue: SonarIssue): SonarDisposition {
-  // The modern `issueStatus` field is authoritative when present. Legacy
-  // payloads never carry it, so they fall through to the legacy fields below.
-  if (issue.issueStatus !== undefined) {
-    const modern = issue.issueStatus;
-    if (SONAR_INACTIVE_STATUSES.has(modern)) return { resolved: true };
-    if (SONAR_IGNORED_STATUSES.has(modern)) return { ignored: true };
-    if (SONAR_ACTIVE_STATUSES.has(modern)) return { resolved: false };
-    return {};
-  }
+/** Maps a SonarQube status token to its disposition. Shared by the modern
+ * `issueStatus` field and the legacy `status` field. `undefined` means the
+ * token is not a recognized disposition. */
+function sonarStatusDisposition(status: string): SonarDisposition | undefined {
+  if (SONAR_INACTIVE_STATUSES.has(status)) return { resolved: true };
+  if (SONAR_IGNORED_STATUSES.has(status)) return { ignored: true };
+  if (SONAR_ACTIVE_STATUSES.has(status)) return { resolved: false };
+  return undefined;
+}
+
+/** Legacy payloads carry the explicit `resolved` flag as either a boolean or
+ * its string form. `undefined` means the payload did not state one. */
+function sonarResolvedFlagDisposition(resolved: unknown): SonarDisposition | undefined {
+  if (resolved === true || resolved === "true") return { resolved: true };
+  if (resolved === false || resolved === "false") return { resolved: false };
+  return undefined;
+}
+
+function sonarLegacyDisposition(issue: SonarIssue): SonarDisposition {
   const resolution = issue.resolution ?? "";
   if (SONAR_IGNORED_RESOLUTIONS.has(resolution)) return { ignored: true };
-  if (issue.resolved === true || issue.resolved === "true") return { resolved: true };
-  if (issue.resolved === false || issue.resolved === "false") return { resolved: false };
+  const flagDisposition = sonarResolvedFlagDisposition(issue.resolved);
+  if (flagDisposition !== undefined) return flagDisposition;
   // Legacy payloads encode an explicit ignore as a terminal status
   // (`RESOLVED`/`CLOSED`) plus a `WONTFIX`/`FALSE_POSITIVE` resolution. The
   // resolution is the scanner's authoritative disposition, so it must be
@@ -894,12 +903,20 @@ function sonarIssueDisposition(issue: SonarIssue): SonarDisposition {
   // misread as fixed and the todo auto-completes instead of backlogging.
   if (SONAR_RESOLVED_RESOLUTIONS.has(resolution)) return { resolved: true };
   const legacyStatus = issue.status;
-  if (legacyStatus !== undefined) {
-    if (SONAR_INACTIVE_STATUSES.has(legacyStatus)) return { resolved: true };
-    if (SONAR_IGNORED_STATUSES.has(legacyStatus)) return { ignored: true };
-    if (SONAR_ACTIVE_STATUSES.has(legacyStatus)) return { resolved: false };
-  }
-  return {};
+  if (legacyStatus === undefined) return {};
+  const statusDisposition = sonarStatusDisposition(legacyStatus);
+  if (statusDisposition === undefined) return {};
+  return statusDisposition;
+}
+
+function sonarIssueDisposition(issue: SonarIssue): SonarDisposition {
+  // The modern `issueStatus` field is authoritative when present. Legacy
+  // payloads never carry it, so they fall through to the legacy fields below.
+  const modern = issue.issueStatus;
+  if (modern === undefined) return sonarLegacyDisposition(issue);
+  const modernDisposition = sonarStatusDisposition(modern);
+  if (modernDisposition === undefined) return {};
+  return modernDisposition;
 }
 
 function sonarIssueFinding(

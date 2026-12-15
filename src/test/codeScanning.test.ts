@@ -3834,6 +3834,43 @@ suite("native code scanning", () => {
     );
   });
 
+  test("modern issueStatus never falls back to legacy fields, and the legacy resolved flag outranks resolved resolutions", async () => {
+    const makeIssue = (key: string, status: Record<string, unknown>) => ({
+      key,
+      rule: "ts:S1",
+      severity: "MAJOR",
+      message: "Issue",
+      component: `project:src/${key}.ts`,
+      ...status,
+    });
+    const issues = [
+      // An unrecognized modern status yields no disposition; it does not fall
+      // through to the conflicting legacy fields.
+      makeIssue("modern-unknown", { issueStatus: "UNKNOWN_STATE", status: "RESOLVED", resolution: "FIXED" }),
+      // The explicit legacy `resolved` flag outranks a resolved resolution
+      // such as FIXED, in either boolean or string form.
+      makeIssue("legacy-flag-true", { resolution: "FIXED", resolved: "true" }),
+      makeIssue("legacy-flag-false", { resolution: "FIXED", resolved: "false" }),
+      // A legacy status token outside the known sets yields no disposition.
+      makeIssue("legacy-status-unknown", { status: "MYSTERY" }),
+    ];
+    const request = async (url: URL) => {
+      if (url.pathname.endsWith("/issues/search")) return { issues, paging: { total: issues.length } };
+      if (url.pathname.endsWith("/rules/show")) return { rule: { key: "ts:S1", name: "Rule" } };
+      return {};
+    };
+    const scan = await fetchSonarQube("https://sonar.example", "project", "", request);
+    assert.deepStrictEqual(
+      scan.findings.map(({ resolved, ignored }) => [resolved, ignored]),
+      [
+        [undefined, undefined],
+        [true, undefined],
+        [false, undefined],
+        [undefined, undefined],
+      ],
+    );
+  });
+
   test("all-ignored group auto-backlogs with a durable reason recorded once", async () => {
     const first = await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
     assert.strictEqual(first.created, 1);
