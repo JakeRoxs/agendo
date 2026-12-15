@@ -118,7 +118,7 @@ suite("MCP scanner import headless path", () => {
         reviewRequired: ["cql-001"],
         outcomes: [{
           todoId: "cql-001",
-          findingCounts: { resolved: 0, open: 1, unknown: 0, clearedByAbsence: 0 },
+          findingCounts: { resolved: 0, ignored: 0, open: 1, unknown: 0, clearedByAbsence: 0 },
           retrievedAt: "2026-12-13T12:00:00.000Z",
           completionEligible: false,
           lifecycle: { after: "pending", action: "created" },

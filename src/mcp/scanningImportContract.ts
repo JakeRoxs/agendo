@@ -13,6 +13,7 @@ export interface ScanningTodoImportOutcome {
   todoId: string;
   findingCounts: {
     resolved: number;
+    ignored: number;
     open: number;
     unknown: number;
     clearedByAbsence: number;
@@ -30,6 +31,7 @@ export interface ScanningTodoImportOutcome {
       | "updated"
       | "unchanged"
       | "auto_completed"
+      | "auto_backlogged"
       | "reopened"
       | "cancelled_unchanged";
   };
@@ -46,6 +48,8 @@ export interface ScanningImportMcpResult {
   updated: number;
   refreshed: number;
   autoCompleted: number;
+  /** Todos moved to backlogged because every finding is explicitly ignored. */
+  autoBacklogged: number;
   reopened: number;
   reviewRequiredCount: number;
   todoCount: number;

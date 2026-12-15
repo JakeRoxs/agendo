@@ -1020,6 +1020,7 @@ async function runScanningImport(
         `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings.` +
           (scan.ignored ? ` ${scan.ignored} ignored in FOSSA are included for review, not marked fixed.` : "") +
           (scan.message ? ` ${scan.message}` : "") +
+          (result.autoBacklogged ? ` ${result.autoBacklogged} auto-backlogged,` : "") +
           ` ${result.autoCompleted} completed, ${result.reopened} reopened, ${result.reviewRequired.length} need review.`,
       );
       await context.workspaceState.update(
@@ -1174,6 +1175,7 @@ export async function runScanningImportForMcp(
     updated: result.updated,
     refreshed: result.refreshed,
     autoCompleted: result.autoCompleted,
+    autoBacklogged: result.autoBacklogged,
     reopened: result.reopened,
     reviewRequiredCount: result.reviewRequired.length,
     todoCount: result.outcomes.length,
@@ -1712,6 +1714,7 @@ function showScanningImportResult(
     updated: number;
     refreshed: number;
     autoCompleted: number;
+    autoBacklogged: number;
     reopened: number;
     changes: FindingChanges;
     reviewRequired: string[];
@@ -1720,7 +1723,7 @@ function showScanningImportResult(
 ): void {
   const parts = [
     `${source} refresh for ${todoId}:`,
-    `${result.created} created, ${result.updated} updated, ${result.refreshed} existing checked, ${result.autoCompleted} completed, ${result.reopened} reopened`,
+    `${result.created} created, ${result.updated} updated, ${result.refreshed} existing checked, ${result.autoBacklogged ? `${result.autoBacklogged} auto-backlogged, ` : ""}${result.autoCompleted} completed, ${result.reopened} reopened`,
     `findings: ${result.changes.added} added, ${result.changes.changed} changed, ${result.changes.unchanged} unchanged, ${result.changes.notReturned} no longer returned, ${result.changes.uncompared} uncompared`,
   ];
   if (result.reviewRequired.length) {

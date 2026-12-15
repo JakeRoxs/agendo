@@ -402,13 +402,33 @@ suite("fossa api adapter", () => {
     );
     assert.strictEqual(first.url, "https://app.fossa.com/issues/licensing/101");
 
-    // Ignored is preserved, never reported as fixed or resolved.
+    // Ignored is preserved, never reported as fixed or resolved; the explicit
+    // ignored disposition is the machine-readable signal the import layer uses.
     const ignored = result.findings[1];
     assert.strictEqual(ignored.severity, "info");
     assert.match(ignored.message, /^Ignored in FOSSA: /);
     assert.strictEqual(ignored.resolved, undefined);
+    assert.strictEqual(ignored.ignored, true);
+    assert.strictEqual(first.ignored, undefined);
 
     assert.strictEqual(result.findings[2].url, "https://app.fossa.com/issues/npm/103");
+  });
+
+  test("active FOSSA issues map to resolved:false, not unknown", async () => {
+    const { request } = recorder(() => ({
+      issues: [issue(301)],
+    }));
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["licensing"],
+    });
+    assert.strictEqual(result.findings.length, 1);
+    // Active means explicitly open, never unknown.
+    assert.strictEqual(result.findings[0].resolved, false);
+    assert.strictEqual(result.findings[0].ignored, undefined);
   });
 
   test("reads status from the matching project entry, not the top level", async () => {
@@ -603,6 +623,27 @@ suite("fossa api adapter", () => {
     });
     assert.strictEqual(result.findings.length, 0);
     assert.strictEqual(result.incomplete, true);
+  });
+
+  test("fetchFossaFindings surfaces the first incomplete category's message", async () => {
+    // When multiple categories return 202, only the first build-status message
+    // is surfaced; a later category must not overwrite it. This pins the
+    // nullish-assignment semantics in fetchFossaFindings.
+    const { request } = recorder((url) => {
+      const category = url.searchParams.get("category");
+      return { __fossaEmpty: true, message: `${category} build in progress.` };
+    });
+    const result = await fetchFossaFindings(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "token",
+      request,
+      categories: ["licensing", "vulnerability", "quality"],
+    });
+    assert.strictEqual(result.findings.length, 0);
+    assert.strictEqual(result.incomplete, true);
+    // Licensing is the first category in FOSSA_CATEGORIES order.
+    assert.strictEqual(result.message, "licensing build in progress.");
   });
 
   test("fetchFossaFindings does not set incomplete when all categories return results", async () => {
@@ -1032,6 +1073,24 @@ suite("fossa api adapter", () => {
       calls[0].pathname,
       `/api/revisions/${encodeURIComponent(`${LOCATOR}$${REVISION}`)}/scans`,
     );
+  });
+
+  test("fetchFossaScanEvidence picks the first scan when timestamps tie", async () => {
+    // Two project scans share the same scanned_at; the first must win, not the
+    // later one. This pins the reduce tie-break preserved by the explicit seed.
+    const { request } = recorder(() => ({
+      results: [
+        { id: 111, scanType: "project", scanned_at: "2026-12-14T10:00:00Z", revisionId: `${LOCATOR}$${REVISION}` },
+        { id: 222, scanType: "project", scanned_at: "2026-12-14T10:00:00Z", revisionId: `${LOCATOR}$${REVISION}` },
+      ],
+    }));
+    const result = await fetchFossaScanEvidence(SERVER, {
+      locator: LOCATOR,
+      revision: REVISION,
+      token: "tok",
+      request,
+    });
+    assert.strictEqual(result.scanId, "111");
   });
 
   test("fetchFossaScanEvidence does not require undocumented resolved/status fields", async () => {

@@ -107,6 +107,44 @@ suite("scanningSnapshot", () => {
     assert.ok(validFinding(finding));
   });
 
+  test("validFinding rejects ignored combined with a resolved flag", () => {
+    // Ignored is a distinct disposition; it must not also carry resolved.
+    assert.ok(!validFinding({ ...BASE_FINDING, ignored: true, resolved: true }));
+    assert.ok(!validFinding({ ...BASE_FINDING, ignored: true, resolved: false }));
+  });
+
+  test("validFinding accepts mutually exclusive ignored and resolved values", () => {
+    assert.ok(validFinding({ ...BASE_FINDING, ignored: true }));
+    assert.ok(validFinding({ ...BASE_FINDING, ignored: true, resolved: undefined }));
+    assert.ok(validFinding({ ...BASE_FINDING, ignored: false, resolved: true }));
+    assert.ok(validFinding({ ...BASE_FINDING, ignored: false, resolved: false }));
+    assert.ok(validFinding({ ...BASE_FINDING, resolved: true }));
+    assert.ok(validFinding({ ...BASE_FINDING, resolved: false }));
+  });
+
+  test("readScanningSnapshot fails closed on contradictory ignored+resolved finding", () => {
+    // A malformed persisted snapshot with both dispositions must throw rather
+    // than yield ambiguous or negative finding counts.
+    const snapshot = {
+      ...makeSnapshot([BASE_FINDING]),
+      findings: [{ ...BASE_FINDING, ignored: true, resolved: true, returned: true }],
+    };
+    const serialized = serializeScanningSnapshot(snapshot);
+    const content = `---
+scan_source: codeql
+scan_scope: "owner/repo"
+scan_grouping: file
+scan_target: "src/example.ts"
+scan_identity: ${scanningIdentity(PROVENANCE)}
+---
+
+${serialized}`;
+    assert.throws(
+      () => readScanningSnapshot(content, PROVENANCE),
+      /Invalid or mismatched scanner snapshot/,
+    );
+  });
+
   test("readScanningProvenance reads valid frontmatter", () => {
     const identity = scanningIdentity(PROVENANCE);
     const content = `---

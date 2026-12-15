@@ -1,5 +1,5 @@
 ---
-status: pending
+status: ready
 priority: p1
 issue_id: "fossa-012"
 tags: [code-scanning, fossa]
@@ -10,8 +10,8 @@ scan_scope: "https://app.fossa.com/#git+github.com/JakeRoxs/agendo"
 scan_grouping: package
 scan_target: "npm:hono@4.13.21"
 scan_branch: "dev"
-scan_revision: "1db719a60be10779b6256fc170b58a7b6fafd17b"
-scan_refreshed_at: "2026-12-14T09:44:38.254Z"
+scan_revision: "1f58896acaa728416d9b93b6c20afc34186f6c00"
+scan_refreshed_at: "2026-12-14T09:58:29.991Z"
 scan_analysis_branch: "dev"
 scan_review_required: true
 ---
@@ -23,13 +23,13 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-12-14T09:44:38.254Z
+**Retrieved:** 2026-12-14T09:58:29.991Z
 
 **Branch:** dev
 
-**Revision:** 1db719a60be10779b6256fc170b58a7b6fafd17b
+**Revision:** 1f58896acaa728416d9b93b6c20afc34186f6c00
 
-**Scan verification:** Full-project scan 137452668 completed at 2026-12-14T05:23:12.436Z for revision 1db719a60be10779b6256fc170b58a7b6fafd17b.
+**Scan verification:** Full-project scan 137548899 completed at 2026-12-14T09:55:55.679Z for revision 1f58896acaa728416d9b93b6c20afc34186f6c00.
 
 0 reported; 2 not returned. This retrieves existing scanner results, not a new analysis.
 
@@ -60,7 +60,7 @@ Review these scanner findings and verify any fix before completing this todo.
 [View finding vulnerability:24188936](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188936?revisionScanId=137410164>)
 
 <!-- agendo:scan-snapshot
-{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"1db719a60be10779b6256fc170b58a7b6fafd17b","target":"npm:hono@4.13.21","version":1,"retrievedAt":"2026-12-14T09:44:38.254Z","analysisBranch":"dev","scanEvidence":{"scanId":"137452668","scanType":"project","scannedAt":"2026-12-14T05:23:12.436Z","revision":"1db719a60be10779b6256fc170b58a7b6fafd17b"},"findings":[{"id":"vulnerability:24188926","rule":"vulnerability","severity":"high","message":"Improperly Controlled Modification of Object Prototype Attributes ('Prototype Pollution')\n\nHono 3.11.7 before 4.1.2, 4.8.0 before 4.13.23, and 5.0.0-rc.0 through 5.0.0-rc.1 contain a prototype pollution vulnerability in TrieRouter, which looks up route handlers by HTTP method name on a plain object, allowing a __proto__ method to add an enumerable property to Object.prototype. Unauthenticated attackers can send a single request with __proto__ as the method over HTTP/2 on Node.js or through the Method Override Middleware to make later responses, including JSON responses, fail until the process restarts.","path":"npm:hono@4.13.21","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188926?revisionScanId=137410164","returned":false},{"id":"vulnerability:24188936","rule":"vulnerability","severity":"medium","message":"Incorrect Authorization\n\nHono 4.5.0 before 4.13.23 and 5.0.0-rc.0 through 5.0.0-rc.1 has a TrieRouter flaw that anchors constrained path parameter regular expressions without grouping alternations, so paths that only start or end with one alternative match. Unauthenticated attackers can request such paths to skip middleware passed to except() in hono/combine and reach protected routes.","path":"npm:hono@4.13.21","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188936?revisionScanId=137410164","returned":false}],"rules":[],"clearedIds":["vulnerability:24188926","vulnerability:24188936"]}
+{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"1f58896acaa728416d9b93b6c20afc34186f6c00","target":"npm:hono@4.13.21","version":1,"retrievedAt":"2026-12-14T09:58:29.991Z","analysisBranch":"dev","scanEvidence":{"scanId":"137548899","scanType":"project","scannedAt":"2026-12-14T09:55:55.679Z","revision":"1f58896acaa728416d9b93b6c20afc34186f6c00"},"findings":[{"id":"vulnerability:24188926","rule":"vulnerability","severity":"high","message":"Improperly Controlled Modification of Object Prototype Attributes ('Prototype Pollution')\n\nHono 3.11.7 before 4.1.2, 4.8.0 before 4.13.23, and 5.0.0-rc.0 through 5.0.0-rc.1 contain a prototype pollution vulnerability in TrieRouter, which looks up route handlers by HTTP method name on a plain object, allowing a __proto__ method to add an enumerable property to Object.prototype. Unauthenticated attackers can send a single request with __proto__ as the method over HTTP/2 on Node.js or through the Method Override Middleware to make later responses, including JSON responses, fail until the process restarts.","path":"npm:hono@4.13.21","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188926?revisionScanId=137410164","returned":false},{"id":"vulnerability:24188936","rule":"vulnerability","severity":"medium","message":"Incorrect Authorization\n\nHono 4.5.0 before 4.13.23 and 5.0.0-rc.0 through 5.0.0-rc.1 has a TrieRouter flaw that anchors constrained path parameter regular expressions without grouping alternations, so paths that only start or end with one alternative match. Unauthenticated attackers can request such paths to skip middleware passed to except() in hono/combine and reach protected routes.","path":"npm:hono@4.13.21","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188936?revisionScanId=137410164","returned":false}],"rules":[],"clearedIds":["vulnerability:24188926","vulnerability:24188936"]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -79,6 +79,10 @@ Review these scanner findings and verify any fix before completing this todo.
 
 ## Work Log
 
+### 2026-12-14T09:58:29.991Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 0 unknown, 2 cleared (not returned).
+
 ### 2026-12-14T09:44:38.254Z - Scanner import
 
 Scanner findings: 0 resolved, 0 open, 0 unknown, 2 cleared (not returned).
@@ -92,10 +96,17 @@ Scanner findings: 0 resolved, 0 open, 0 unknown, 2 cleared (not returned).
 Scanner findings: 0 resolved, 0 open, 2 unknown.
 
 
+
+### 2026-12-14T10:01:12.511Z
+
+Moved to ready after verified full-project dev scan 137548899 for revision 1f58896 recorded the tracked findings as absent. Local-test verification remains unchecked.
+
+req:fossa012-ready-after-current-dev-scan-2026-12-14
+
 ## Resume Context
 
 <!-- agendo:scan-resume:start -->
-**Current state:** Scanner results retrieved at 2026-12-14T09:44:38.254Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 2 cleared (not returned).
+**Current state:** Scanner results retrieved at 2026-12-14T09:58:29.991Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 2 cleared (not returned).
 **Next step:** Check the local-test verification criterion to complete this todo.
 <!-- agendo:scan-resume:end -->
 

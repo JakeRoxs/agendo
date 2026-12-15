@@ -64,6 +64,11 @@ export interface ScanningFinding {
   ruleDescription?: string;
   /** True when the scanner reports this finding as resolved/fixed/closed. */
   resolved?: boolean;
+  /** True when the scanner reports this finding as explicitly ignored.
+   * Ignored is a distinct disposition, never resolved/fixed; it keeps the todo
+   * active but eligible for auto-backlog when every finding in the group is
+   * explicitly ignored. */
+  ignored?: boolean;
 }
 
 const START = "<!-- agendo:scan-evidence:start -->";
@@ -291,6 +296,7 @@ function updateImportNotes(
   nextStep: string,
   statusChange: string,
   recordScannerImport: boolean,
+  backlogReason?: string,
 ): string {
   const eol = content.includes("\r\n") ? "\r\n" : "\n";
   const withResume = updateTodoSection(content, "Resume Context", (previous) => {
@@ -311,7 +317,13 @@ function updateImportNotes(
   });
   if (!recordScannerImport) return withResume;
   return updateTodoSection(withResume, "Work Log", (previous) =>
-    [`### ${retrievedAt} - Scanner import`, "", summary + statusChange, "", previous].join(eol),
+    [
+      `### ${retrievedAt} - Scanner import`,
+      "",
+      summary + statusChange + (backlogReason ? ` ${backlogReason}` : ""),
+      "",
+      previous,
+    ].join(eol),
   );
 }
 
@@ -325,7 +337,8 @@ function findingCriterionLine(finding: ScanningFinding, met: boolean, returned: 
     location = finding.path;
   }
   const status = returned ? "" : " (not returned)";
-  return `- [${met ? "x" : " "}] [${finding.id}] \`${finding.rule}\` — ${text(finding.message)} (${location})${status}`;
+  const ignored = finding.ignored === true ? " (ignored)" : "";
+  return `- [${met ? "x" : " "}] [${finding.id}] \`${finding.rule}\` — ${text(finding.message)} (${location})${ignored}${status}`;
 }
 
 const FINDINGS_SECTION = "### Findings";
@@ -337,6 +350,12 @@ const LEGACY_SCAN_CRITERION = "Review each finding and address or document its d
 const LEGACY_TEST_CRITERION = "Verify changes with tests and a new scan";
 const SCAN_CRITERION = "Scan findings are resolved and cleared by the latest scanner results";
 const TEST_CRITERION = "Verify changes with local tests";
+
+/** Durable work-log reason recorded once when a scanner group auto-backlogs.
+ * The scanner APIs do not expose issue-level rationale, so the reason never
+ * asserts a legal or security risk acceptance or infers a missing attack
+ * vector; it only records the scanner-reported disposition. */
+const AUTO_BACKLOG_REASON = "All outstanding findings have scanner-reported ignored disposition.";
 
 interface ReconciledCriteria {
   content: string;
@@ -444,10 +463,12 @@ function reconcileCriteria(
   }).join(eol).trim();
 
   // Restore generated gates if a user or older template removed either one.
-  const missingGates = [
-    ...(!scanGateSeen ? [`- [${scanPending ? " " : "x"}] ${SCAN_CRITERION}`] : []),
-    ...(!testGateSeen ? [`- [ ] ${TEST_CRITERION}`] : []),
-  ];
+  const missingGates: string[] = [];
+  if (!scanGateSeen) {
+    const scanCheckbox = scanPending ? " " : "x";
+    missingGates.push(`- [${scanCheckbox}] ${SCAN_CRITERION}`);
+  }
+  if (!testGateSeen) missingGates.push(`- [ ] ${TEST_CRITERION}`);
   if (missingGates.length) {
     humanCriteria = [humanCriteria, ...missingGates].filter(Boolean).join(eol);
   }
@@ -506,15 +527,19 @@ function evidence(
       (finding) => {
         let observation = "";
         if (missing.has(finding.id)) {
-          observation = finding.rule === DUPLICATION_RULE
-            ? "**Observation:** Duplication status is unknown.\n\n"
-            : gate === "open" || (gate === "preserved" && priorCleared.has(finding.id))
-              ? "**Observation:** Cleared because it was absent from the latest successful result.\n\n"
-              : "**Observation:** Not returned by the latest results; clearance unverified (no newer full-project scan).\n\n";
+          if (finding.rule === DUPLICATION_RULE) {
+            observation = "**Observation:** Duplication status is unknown.\n\n";
+          } else if (gate === "open" || (gate === "preserved" && priorCleared.has(finding.id))) {
+            observation = "**Observation:** Cleared because it was absent from the latest successful result.\n\n";
+          } else {
+            observation =
+              "**Observation:** Not returned by the latest results; clearance unverified (no newer full-project scan).\n\n";
+          }
         }
+        const targetDescription = `#### ${targetLabel}: ${text(finding.path || "Project-level finding")}`;
         const target = snapshot?.source === "fossa"
-          ? `#### ${targetLabel}: ${text(finding.path || "Project-level finding")}`
-          : `#### ${targetLabel}: ${text(finding.path || "Project-level finding")} | Line: ${finding.line || "not reported"}`;
+          ? targetDescription
+          : `${targetDescription} | Line: ${finding.line || "not reported"}`;
         return `${target}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${observation}[View finding ${text(finding.id)}](<${finding.url.replace(/[<>\r\n]/g, "")}>)`;
       },
     );
@@ -668,12 +693,12 @@ export async function fetchCodeQL(
       const url = new URL(`https://github.com/${scope}/security/code-scanning/${alert.number}`);
       if (branch) url.searchParams.set("ref", `refs/heads/${branch}`);
       let resolved: boolean | undefined;
-      if (
-        alert.state === "closed" ||
-        alert.state === "dismissed" ||
-        alert.state === "fixed"
-      ) {
+      let ignored: boolean | undefined;
+      if (alert.state === "closed" || alert.state === "fixed") {
         resolved = true;
+      } else if (alert.state === "dismissed") {
+        // A dismissed alert is an explicit ignore disposition, not a fix.
+        ignored = true;
       } else if (alert.state === "open") {
         resolved = false;
       }
@@ -685,8 +710,8 @@ export async function fetchCodeQL(
         path: alert.most_recent_instance.location.path,
         line: alert.most_recent_instance.location.start_line,
         url: url.toString(),
-        /** Every non-open CodeQL state means the alert is no longer active. */
         resolved,
+        ignored,
       };
     });
   };
@@ -835,22 +860,34 @@ interface SonarIssue {
   resolved?: boolean | string;
 }
 
-const SONAR_INACTIVE_STATUSES = new Set(["CLOSED", "RESOLVED", "FIXED", "FALSE_POSITIVE", "ACCEPTED"]);
+const SONAR_INACTIVE_STATUSES = new Set(["CLOSED", "RESOLVED", "FIXED"]);
+const SONAR_IGNORED_STATUSES = new Set(["FALSE_POSITIVE", "ACCEPTED"]);
 const SONAR_ACTIVE_STATUSES = new Set(["OPEN", "CONFIRMED", "REOPENED", "IN_SANDBOX"]);
+const SONAR_IGNORED_RESOLUTIONS = new Set(["WONTFIX", "FALSE_POSITIVE", "ACCEPTED"]);
+const SONAR_RESOLVED_RESOLUTIONS = new Set(["FIXED", "CLOSED", "RESOLVED", "REMOVED"]);
 
-function isSonarIssueResolved(issue: SonarIssue): boolean | undefined {
+/** Scanner-reported disposition for one SonarQube issue. Ignored and resolved
+ * are mutually exclusive; neither is inferred from the other. */
+interface SonarDisposition {
+  resolved?: boolean;
+  ignored?: boolean;
+}
+
+function sonarIssueDisposition(issue: SonarIssue): SonarDisposition {
   // Prefer the current issue status over legacy status, resolution or dates.
   const status = issue.issueStatus ?? issue.status;
   if (status !== undefined) {
-    if (SONAR_INACTIVE_STATUSES.has(status)) return true;
-    if (SONAR_ACTIVE_STATUSES.has(status)) return false;
-    return undefined;
+    if (SONAR_INACTIVE_STATUSES.has(status)) return { resolved: true };
+    if (SONAR_IGNORED_STATUSES.has(status)) return { ignored: true };
+    if (SONAR_ACTIVE_STATUSES.has(status)) return { resolved: false };
+    return {};
   }
-  if (issue.resolved === true || issue.resolved === "true") return true;
-  if (issue.resolved === false || issue.resolved === "false") return false;
-  if (SONAR_INACTIVE_STATUSES.has(issue.resolution ?? "") || issue.resolution === "WONTFIX" ||
-      issue.resolution === "REMOVED") return true;
-  return undefined;
+  if (issue.resolved === true || issue.resolved === "true") return { resolved: true };
+  if (issue.resolved === false || issue.resolved === "false") return { resolved: false };
+  const resolution = issue.resolution ?? "";
+  if (SONAR_IGNORED_RESOLUTIONS.has(resolution)) return { ignored: true };
+  if (SONAR_RESOLVED_RESOLUTIONS.has(resolution)) return { resolved: true };
+  return {};
 }
 
 function sonarIssueFinding(
@@ -863,6 +900,7 @@ function sonarIssueFinding(
   const params = new URLSearchParams({ id: project, issues: issue.key });
   if (branch) params.set("branch", branch);
   link.search = params.toString();
+  const disposition = sonarIssueDisposition(issue);
   return {
     id: issue.key,
     rule: issue.rule,
@@ -873,7 +911,8 @@ function sonarIssueFinding(
       : issue.component,
     line: issue.line,
     url: link.toString(),
-    resolved: isSonarIssueResolved(issue),
+    resolved: disposition.resolved,
+    ignored: disposition.ignored,
   };
 }
 
@@ -1236,6 +1275,8 @@ export interface ScanningImportResult {
   refreshed: number;
   autoCompleted: number;
   reopened: number;
+  /** Todos moved to backlogged because every finding is explicitly ignored. */
+  autoBacklogged: number;
   changes: FindingChanges;
   reviewRequired: string[];
   /** Total todos touched by this import, including unchanged refreshes. */
@@ -1256,24 +1297,31 @@ interface ImportGroupWrite {
   /** True when this write auto-completed the todo to completed status. */
   autoCompleted?: boolean;
   reopened?: boolean;
+  /** True when this write moved the todo to backlogged because every
+   * remaining finding is explicitly ignored. */
+  autoBacklogged?: boolean;
   /** Sanitized per-todo outcome for the shared MCP import contract. */
   outcome?: ScanningTodoImportOutcome;
 }
 
 /** Finding state counts derived from a reconciled snapshot, sanitized for the wire contract. */
 function importFindingCounts(snapshot: ScanningSnapshot, gate: ClearanceGate, priorCleared: Set<string>) {
-  const resolved = snapshot.findings.filter((finding) => finding.returned && finding.resolved === true).length;
-  const open = snapshot.findings.filter((finding) => finding.returned && finding.resolved === false).length;
+  const returned = snapshot.findings.filter((finding) => finding.returned);
+  const resolved = returned.filter((finding) => finding.resolved === true).length;
+  const ignored = returned.filter((finding) => finding.ignored === true).length;
+  const open = returned.filter((finding) => finding.resolved === false && finding.ignored !== true).length;
   const clearedByAbsence = snapshot.findings.filter(
     (finding) =>
       !finding.returned &&
       isFindingCleared(finding, gate === "open" || (gate === "preserved" && priorCleared.has(finding.id))),
   ).length;
-  const unknown = snapshot.findings.length - resolved - open - clearedByAbsence;
-  return { resolved, open, unknown, clearedByAbsence };
+  const unknown = snapshot.findings.length - resolved - ignored - open - clearedByAbsence;
+  return { resolved, ignored, open, unknown, clearedByAbsence };
 }
 
-/** True when a previously-cleared finding reappears unresolved in the latest snapshot. */
+/** True when a previously-cleared finding reappears unresolved in the latest
+ * snapshot. Explicitly ignored findings are not treated as regressions; they
+ * are a deliberate scanner disposition, not a fix that was undone. */
 function hasNewlyUnresolvedFindings(
   previous: ScanningSnapshot | undefined,
   snapshot: ScanningSnapshot,
@@ -1285,21 +1333,41 @@ function hasNewlyUnresolvedFindings(
   return snapshot.findings.some((finding) => {
     const prior = previousById.get(finding.id);
     const clears = (id: string): boolean => gate === "open" || (gate === "preserved" && priorCleared.has(id));
-    return finding.returned && !isFindingCleared(finding, clears(finding.id)) && (!prior || isFindingCleared(prior, clears(prior.id)));
+    return (
+      finding.returned &&
+      finding.ignored !== true &&
+      !isFindingCleared(finding, clears(finding.id)) &&
+      (!prior || isFindingCleared(prior, clears(prior.id)))
+    );
   });
 }
 
-/** Status the todo takes after reconciliation, given completion eligibility. */
-function importStatusFor(todoStatus: Todo["status"], canComplete: boolean): Todo["status"] {
+/** Status the todo takes after reconciliation, given completion eligibility and
+ * the count of explicitly open findings. A backlogged todo reopens to pending
+ * only when the scanner reports at least one explicitly open finding; unknown,
+ * incomplete, or stale findings do not by themselves un-backlog. */
+function importStatusFor(
+  todoStatus: Todo["status"],
+  canComplete: boolean,
+  openCount: number,
+): Todo["status"] {
   if (todoStatus === "completed" && !canComplete) return "in-progress";
+  if (todoStatus === "backlogged" && openCount > 0) return "pending";
   if (todoStatus !== "cancelled" && canComplete) return "completed";
   return todoStatus;
 }
 
 /** The "Scanner findings:" summary line rendered under the evidence block. */
-function importGroupSummary(resolved: number, open: number, remainingUnknown: number, cleared: number): string {
+function importGroupSummary(
+  resolved: number,
+  ignored: number,
+  open: number,
+  remainingUnknown: number,
+  cleared: number,
+): string {
+  const ignoredSummary = ignored ? `, ${ignored} ignored` : "";
   const clearedSummary = cleared ? `, ${cleared} cleared (not returned)` : "";
-  return `Scanner findings: ${resolved} resolved, ${open} open, ${remainingUnknown} unknown${clearedSummary}.`;
+  return `Scanner findings: ${resolved} resolved${ignoredSummary}, ${open} open, ${remainingUnknown} unknown${clearedSummary}.`;
 }
 
 /** Destination URI for a planned status-folder transition, or the todo's current URI. */
@@ -1346,9 +1414,11 @@ function importLifecycleAction(
   todoStatus: Todo["status"],
   autoCompleted: boolean,
   reopened: boolean,
+  autoBacklogged: boolean,
   materialChange: boolean,
 ): ScanningTodoImportOutcome["lifecycle"]["action"] {
   if (todoStatus === "cancelled") return "cancelled_unchanged";
+  if (autoBacklogged) return "auto_backlogged";
   if (autoCompleted) return "auto_completed";
   if (reopened) return "reopened";
   if (materialChange) return "updated";
@@ -1370,6 +1440,15 @@ interface ExistingImportGroupParams {
   outcomeSnapshot: ScanningSnapshot;
   gate: ClearanceGate;
   priorCleared: Set<string>;
+  /** True when every tracked finding is explicitly ignored with none open or
+   * unknown; the group auto-backlogs. */
+  allIgnored: boolean;
+  /** Hint from the caller: the only snapshot change is scan evidence (no
+   * finding-level or clearance changes). Refined inside against the computed
+   * lifecycle signals before skipping Work Log and Resume-context rewrites. */
+  evidenceOnlyHint: boolean;
+  /** True when the established clearedIds set differs from the prior import. */
+  clearedIdsChanged: boolean;
 }
 
 function processExistingImportGroup({
@@ -1385,9 +1464,12 @@ function processExistingImportGroup({
   outcomeSnapshot,
   gate,
   priorCleared,
+  allIgnored,
+  evidenceOnlyHint,
+  clearedIdsChanged,
 }: ExistingImportGroupParams): ImportGroupWrite {
   const { source, grouping } = context.provenance;
-  const { resolved, open, unknown, clearedByAbsence } = importFindingCounts(snapshot, gate, priorCleared);
+  const { resolved, ignored, open, unknown, clearedByAbsence } = importFindingCounts(snapshot, gate, priorCleared);
   const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot, gate, priorCleared);
   let cleared = clearedByAbsence;
   let remainingUnknown = unknown;
@@ -1411,22 +1493,63 @@ function processExistingImportGroup({
   const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
   // Two gates: scan gate from findings, test gate from user checkbox.
   const canComplete = allResolved && !scanPending && !testPending;
-  const status = importStatusFor(todo.status, canComplete);
+  // Auto-backlog wins over completion: a group whose only remaining findings
+  // are explicitly ignored has no actionable work, even for a completed todo.
+  // A cancelled todo stays cancelled regardless of scanner disposition.
+  let status: Todo["status"];
+  if (todo.status === "cancelled") {
+    status = "cancelled";
+  } else if (allIgnored) {
+    status = "backlogged";
+  } else {
+    status = importStatusFor(todo.status, canComplete, open);
+  }
   const review = !canComplete;
-  const summary = importGroupSummary(resolved, open, remainingUnknown, cleared);
-  const nextStep = importNextStep(todo.status, allResolved, testPending, otherCriteriaPending);
+  const summary = importGroupSummary(resolved, ignored, open, remainingUnknown, cleared);
+  const nextStep = importNextStep(status, allResolved, testPending, otherCriteriaPending, allIgnored);
   const nextStepChanged = scannerNextStep(before) !== nextStep;
   const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
   const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
   const groupChanged = scannerGroup(before) !== scannerGroup(updated);
-  const annotated = updateImportNotes(
-    updateScanningEvidence(updated, observations, snapshot, gate, priorCleared),
-    snapshot.retrievedAt,
-    summary,
-    nextStep,
-    statusChange,
-    changed,
-  );
+  const reviewRequiredChanged = todo.frontmatter.scan_review_required !== review;
+  // Record the backlog reason once per todo file; later refreshes of an
+  // already-backlogged todo must not duplicate it.
+  let backlogReason: string | undefined;
+  if (
+    allIgnored &&
+    status === "backlogged" &&
+    todo.status !== "backlogged" &&
+    !before.includes(AUTO_BACKLOG_REASON)
+  ) {
+    backlogReason = AUTO_BACKLOG_REASON;
+  }
+  // Evidence-only suppression is a hint from the caller; confirm nothing beyond
+  // scan evidence changed before skipping Work Log and Resume-context rewrites.
+  // A gate flip that establishes or changes clearance changes the derived
+  // checklist, status, or next step, so it must not be suppressed.
+  const evidenceOnly =
+    evidenceOnlyHint &&
+    !clearedIdsChanged &&
+    status === todo.status &&
+    !nextStepChanged &&
+    !reviewRequiredChanged &&
+    !groupChanged &&
+    !criteriaChanged &&
+    !findingsChecklistChanged;
+  // When only scan evidence changed, skip Work Log and Resume-context rewrites
+  // to avoid retrieval-timestamp-only churn. The rendered evidence block still
+  // updates to show the new scan evidence.
+  const annotated = evidenceOnly
+    ? updateScanningEvidence(updated, observations, snapshot, gate, priorCleared)
+    : updateImportNotes(
+        updateScanningEvidence(updated, observations, snapshot, gate, priorCleared),
+        snapshot.retrievedAt,
+        summary,
+        nextStep,
+        statusChange,
+        changed,
+        backlogReason,
+      );
   const content = writeScanningProvenance(annotated, snapshot, review);
   const transition = planTransition({
     content,
@@ -1435,7 +1558,7 @@ function processExistingImportGroup({
     priority: todo.priority,
     description: todo.description,
     newStatus: status,
-    folders: { completed: context.completedFolder },
+    folders: { backlogged: context.backloggedFolder, completed: context.completedFolder },
   });
   // Do not rewrite a todo when neither the snapshot nor reconciled scanner
   // state changed. A new fetch timestamp alone is not a material change.
@@ -1449,23 +1572,27 @@ function processExistingImportGroup({
         nextStepChanged,
         criteriaChanged,
         findingsChecklistChanged,
-        todo.frontmatter.scan_review_required !== review,
+        reviewRequiredChanged,
       );
   const autoCompleted = status === "completed" && todo.status !== status;
-  const reopened = status === "in-progress" && todo.status === "completed";
-  const action = importLifecycleAction(todo.status, autoCompleted, reopened, materialChange);
+  const reopened =
+    status === "in-progress" && (todo.status === "completed" || todo.status === "backlogged");
+  const autoBacklogged = status === "backlogged" && todo.status !== status;
+  const action = importLifecycleAction(todo.status, autoCompleted, reopened, autoBacklogged, materialChange);
+  const transitionContent = transition?.newContent ?? content;
   return {
     uri: transitionedImportUri(context, todo, transition),
     sourceUri: todo.uri,
     before,
-    after: materialChange ? transition?.newContent ?? content : before,
+    after: materialChange ? transitionContent : before,
     changed: materialChange,
     reviewRequired: review ? [todo.id] : [],
     autoCompleted,
     reopened,
+    autoBacklogged,
     outcome: {
       todoId: todo.id,
-      findingCounts: { resolved, open, unknown: remainingUnknown, clearedByAbsence: cleared },
+      findingCounts: { resolved, ignored, open, unknown: remainingUnknown, clearedByAbsence: cleared },
       ...importOutcomeMetadata(outcomeSnapshot),
       completionEligible: canComplete && todo.status !== "cancelled",
       lifecycle: {
@@ -1498,6 +1625,8 @@ interface ImportContext {
   incomplete?: boolean;
   /** Completed folder name (e.g. "completed") for moving auto-completed todos. */
   completedFolder: string;
+  /** Backlogged folder name (e.g. "later") for auto-backlogged todos. */
+  backloggedFolder: string;
 }
 
 async function readImportBaseline(context: ImportContext, provenance: ScanningProvenance) {
@@ -1526,8 +1655,11 @@ function importNextStep(
   allResolved: boolean,
   testPending: boolean,
   otherCriteriaPending: boolean,
+  allIgnored: boolean,
 ): string {
   if (todoStatus === "cancelled") return "This todo is cancelled.";
+  if (todoStatus === "backlogged" && allIgnored)
+    return "All scanner findings are explicitly ignored; review the backlog before completing.";
   if (!allResolved) return "Verify the remaining findings against the scanner before completing this todo.";
   if (otherCriteriaPending) {
     return "Complete the remaining acceptance criteria, including local-test verification.";
@@ -1549,24 +1681,30 @@ async function processImportGroup(
   // existing results rather than triggering a new analysis. CodeQL and
   // SonarQube preserve their established absence-clearance behavior.
   const recoveredId = recoverPriorScanId(previous);
-  const priorScan = previous?.scanEvidence
-    ? { scanId: previous.scanEvidence.scanId, scannedAt: previous.scanEvidence.scannedAt }
-    : recoveredId
-      ? { scanId: recoveredId }
-      : undefined;
-  const gate: ClearanceGate = provenance.source !== "fossa"
-    ? "open"
-    : context.incomplete
+  let priorScan: { scanId: string; scannedAt?: string } | undefined;
+  if (previous?.scanEvidence) {
+    priorScan = {
+      scanId: previous.scanEvidence.scanId,
+      scannedAt: previous.scanEvidence.scannedAt,
+    };
+  } else if (recoveredId) {
+    priorScan = { scanId: recoveredId };
+  }
+
+  let gate: ClearanceGate;
+  if (provenance.source !== "fossa") {
+    gate = "open";
+  } else if (context.incomplete) {
+    gate = "closed";
+  } else if (!previous) {
+    gate = todo || !isScanEvidenceValid(context.scan, provenance.revision ?? "")
       ? "closed"
-      : previous === undefined
-        ? todo
-          ? "closed"
-          : isScanEvidenceValid(context.scan, provenance.revision ?? "")
-            ? "open"
-            : "closed"
-        : previous.revision !== undefined && previous.revision !== provenance.revision
-          ? "open"
-          : scanClearanceGate(priorScan, context.scan, provenance.revision ?? "");
+      : "open";
+  } else if (previous.revision !== undefined && previous.revision !== provenance.revision) {
+    gate = "open";
+  } else {
+    gate = scanClearanceGate(priorScan, context.scan, provenance.revision ?? "");
+  }
   // Established clearance is tracked explicitly in the snapshot so a repeat
   // of the same scan preserves it without re-deriving from absence alone.
   // Always persist the scan as baseline (even when the gate is closed) so a
@@ -1599,7 +1737,22 @@ async function processImportGroup(
         }),
       ),
     );
-  const persistedSnapshot = previous && !changed
+  // A gate flip (closed -> open) can change established clearance without any
+  // finding-level change; that is material and must not be treated as
+  // evidence-only. Compare the persisted clearedIds set explicitly.
+  const clearedIdsChanged = !isDeepStrictEqual(clearedIds, previous?.clearedIds ?? []);
+  // When only scan evidence changed (no finding-level or clearance changes),
+  // preserve the previous retrieval timestamp to avoid retrieval-timestamp-only
+  // churn in the Resume context and Work Log. The scan evidence itself still
+  // advances.
+  const evidenceOnlyChange =
+    changed &&
+    changes.added === 0 &&
+    changes.changed === 0 &&
+    changes.notReturned === 0 &&
+    changes.uncompared === 0 &&
+    !clearedIdsChanged;
+  const persistedSnapshot = previous && (!changed || evidenceOnlyChange)
     ? { ...snapshot, retrievedAt: previous.retrievedAt, analyzedAt: previous.analyzedAt }
     : snapshot;
   const rules = new Map(snapshot.rules.map((rule) => [rule.id, rule]));
@@ -1608,6 +1761,12 @@ async function processImportGroup(
     ruleTitle: rules.get(finding.rule)?.title,
     ruleDescription: rules.get(finding.rule)?.description,
   }));
+  // Auto-backlog requires every tracked finding to be explicitly ignored with
+  // none open or unknown. Cleared-by-absence and unknown dispositions never
+  // count as ignored.
+  const counts = importFindingCounts(snapshot, gate, priorCleared);
+  const allIgnored =
+    !context.incomplete && counts.ignored > 0 && counts.open + counts.unknown === 0;
 
   if (todo && before !== undefined) {
     return {
@@ -1624,6 +1783,9 @@ async function processImportGroup(
         outcomeSnapshot: snapshot,
         gate,
         priorCleared,
+        allIgnored,
+        evidenceOnlyHint: evidenceOnlyChange,
+        clearedIdsChanged,
       }),
       changes,
       nextId,
@@ -1631,7 +1793,7 @@ async function processImportGroup(
   }
   const id = `${SCANNING_ID_PREFIX[provenance.source]}-${String(nextId).padStart(3, "0")}`;
   return {
-    write: newImportWrite(context, provenance, snapshot, observations, alerts, id, gate),
+    write: newImportWrite(context, provenance, snapshot, observations, alerts, id, gate, allIgnored),
     changes,
     nextId: nextId + 1,
   };
@@ -1654,6 +1816,7 @@ function newImportWrite(
   alerts: ScanningFinding[],
   id: string,
   gate: ClearanceGate,
+  allIgnored: boolean,
 ): ImportGroupWrite {
   const { source, grouping, target: key } = provenance;
   const identity = scanningIdentity(provenance);
@@ -1662,11 +1825,19 @@ function newImportWrite(
     .map((alert) => scanningPriority(alert.severity))
     .sort((a, b) => a.localeCompare(b))[0];
   const group = grouping === "finding" ? alerts[0].path || "Project-level findings" : undefined;
-  const folder = vscode.Uri.joinPath(context.root, "code-scanning", source);
-  const uri = vscode.Uri.joinPath(folder, buildFileName(id, "pending", priority, title));
+  // A group whose only findings are explicitly ignored is created directly in
+  // the backlogged folder; it has no actionable work to review.
+  const status: Todo["status"] = allIgnored ? "backlogged" : "pending";
+  const folder = vscode.Uri.joinPath(
+    context.root,
+    "code-scanning",
+    source,
+    ...(allIgnored ? [context.backloggedFolder] : []),
+  );
+  const uri = vscode.Uri.joinPath(folder, buildFileName(id, status, priority, title));
   const content = [
     "---",
-    "status: pending",
+    `status: ${status}`,
     `priority: ${priority}`,
     `issue_id: "${id}"`,
     `tags: [code-scanning, ${source}]`,
@@ -1694,18 +1865,17 @@ function newImportWrite(
     "## Work Log",
     "",
   ].join("\n");
-  const resolved = snapshot.findings.filter((finding) => finding.resolved === true).length;
-  const open = snapshot.findings.filter((finding) => finding.resolved === false).length;
-  const unknown = snapshot.findings.length - resolved - open;
-  const allResolved = resolved > 0 && open === 0 && unknown === 0;
+  const counts = importFindingCounts(snapshot, gate, new Set());
+  const allResolved = counts.resolved > 0 && counts.open === 0 && counts.unknown === 0;
   const after = writeScanningProvenance(
     updateImportNotes(
       content,
       snapshot.retrievedAt,
-      `Scanner findings: ${resolved} resolved, ${open} open, ${unknown} unknown.`,
-      importNextStep(undefined, allResolved, true, false),
+      importGroupSummary(counts.resolved, counts.ignored, counts.open, counts.unknown, 0),
+      importNextStep(status, allResolved, true, false, allIgnored),
       "",
       true,
+      allIgnored ? AUTO_BACKLOG_REASON : undefined,
     ),
     snapshot,
     true,
@@ -1717,11 +1887,17 @@ function newImportWrite(
     reviewRequired: [id],
     outcome: {
       todoId: id,
-      findingCounts: { resolved, open, unknown, clearedByAbsence: 0 },
+      findingCounts: {
+        resolved: counts.resolved,
+        ignored: counts.ignored,
+        open: counts.open,
+        unknown: counts.unknown,
+        clearedByAbsence: 0,
+      },
       ...importOutcomeMetadata(snapshot),
       completionEligible: false,
       lifecycle: {
-        after: "pending",
+        after: status,
         action: "created",
       },
     },
@@ -1878,6 +2054,7 @@ function accumulateImportResult(
   result.reviewRequired.push(...write.reviewRequired);
   if (write.autoCompleted) result.autoCompleted++;
   if (write.reopened) result.reopened++;
+  if (write.autoBacklogged) result.autoBacklogged++;
   if (write.outcome) result.outcomes.push(write.outcome);
 }
 
@@ -1999,6 +2176,7 @@ export async function importScanningFindings(
     refreshed: 0,
     autoCompleted: 0,
     reopened: 0,
+    autoBacklogged: 0,
     changes: { added: 0, changed: 0, unchanged: 0, notReturned: 0, uncompared: 0 },
     reviewRequired: [],
     todoCount: 0,
@@ -2018,6 +2196,7 @@ export async function importScanningFindings(
     scan: options.scan,
     incomplete: options.incomplete,
     completedFolder: config.completedFolder,
+    backloggedFolder: config.backloggedFolder,
   };
   for (const [index, [key, alerts]] of importGroups.entries()) {
     const {

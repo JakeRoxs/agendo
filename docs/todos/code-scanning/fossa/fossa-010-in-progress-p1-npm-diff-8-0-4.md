@@ -10,8 +10,8 @@ scan_scope: "https://app.fossa.com/#git+github.com/JakeRoxs/agendo"
 scan_grouping: package
 scan_target: "npm:diff@8.0.4"
 scan_branch: "dev"
-scan_revision: "1db719a60be10779b6256fc170b58a7b6fafd17b"
-scan_refreshed_at: "2026-12-14T09:44:38.254Z"
+scan_revision: "1f58896acaa728416d9b93b6c20afc34186f6c00"
+scan_refreshed_at: "2026-12-14T09:58:29.991Z"
 scan_analysis_branch: "dev"
 scan_review_required: true
 ---
@@ -23,13 +23,13 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-12-14T09:44:38.254Z
+**Retrieved:** 2026-12-14T09:58:29.991Z
 
 **Branch:** dev
 
-**Revision:** 1db719a60be10779b6256fc170b58a7b6fafd17b
+**Revision:** 1f58896acaa728416d9b93b6c20afc34186f6c00
 
-**Scan verification:** Full-project scan 137452668 completed at 2026-12-14T05:23:12.436Z for revision 1db719a60be10779b6256fc170b58a7b6fafd17b.
+**Scan verification:** Full-project scan 137548899 completed at 2026-12-14T09:55:55.679Z for revision 1f58896acaa728416d9b93b6c20afc34186f6c00.
 
 0 reported; 1 not returned. This retrieves existing scanner results, not a new analysis.
 
@@ -48,7 +48,7 @@ Review these scanner findings and verify any fix before completing this todo.
 [View finding vulnerability:24188934](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188934?revisionScanId=137410164>)
 
 <!-- agendo:scan-snapshot
-{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"1db719a60be10779b6256fc170b58a7b6fafd17b","target":"npm:diff@8.0.4","version":1,"retrievedAt":"2026-12-14T09:44:38.254Z","analysisBranch":"dev","scanEvidence":{"scanId":"137452668","scanType":"project","scannedAt":"2026-12-14T05:23:12.436Z","revision":"1db719a60be10779b6256fc170b58a7b6fafd17b"},"findings":[{"id":"vulnerability:24188934","rule":"vulnerability","severity":"high","message":"Uncontrolled Recursion\n\njsdiff through 9.0.0 contains an uncontrolled recursion vulnerability in applyPatches() that allows attackers to exhaust the call stack via multi-file patches. Attackers can supply a patch with thousands of file sections, triggering a RangeError when callbacks complete synchronously and crashing the application.","path":"npm:diff@8.0.4","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188934?revisionScanId=137410164","returned":false}],"rules":[],"clearedIds":["vulnerability:24188934"]}
+{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"1f58896acaa728416d9b93b6c20afc34186f6c00","target":"npm:diff@8.0.4","version":1,"retrievedAt":"2026-12-14T09:58:29.991Z","analysisBranch":"dev","scanEvidence":{"scanId":"137548899","scanType":"project","scannedAt":"2026-12-14T09:55:55.679Z","revision":"1f58896acaa728416d9b93b6c20afc34186f6c00"},"findings":[{"id":"vulnerability:24188934","rule":"vulnerability","severity":"high","message":"Uncontrolled Recursion\n\njsdiff through 9.0.0 contains an uncontrolled recursion vulnerability in applyPatches() that allows attackers to exhaust the call stack via multi-file patches. Attackers can supply a patch with thousands of file sections, triggering a RangeError when callbacks complete synchronously and crashing the application.","path":"npm:diff@8.0.4","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188934?revisionScanId=137410164","returned":false}],"rules":[],"clearedIds":["vulnerability:24188934"]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -65,6 +65,10 @@ Review these scanner findings and verify any fix before completing this todo.
 
 
 ## Work Log
+
+### 2026-12-14T09:58:29.991Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 
 ### 2026-12-14T09:44:38.254Z - Scanner import
 
@@ -103,7 +107,7 @@ req:fossa-010-upstream-fix-triage-2026-12-14
 **Next step:** Keep the finding open pending a valid FOSSA refresh and upstream npm release; do not add a git override or claim scanner clearance based on local non-use.
 
 <!-- agendo:scan-resume:start -->
-**Current state:** Scanner results retrieved at 2026-12-14T09:44:38.254Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
+**Current state:** Scanner results retrieved at 2026-12-14T09:58:29.991Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 **Next step:** Check the local-test verification criterion to complete this todo.
 <!-- agendo:scan-resume:end -->
 

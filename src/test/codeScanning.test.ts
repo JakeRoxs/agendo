@@ -1230,6 +1230,7 @@ suite("native code scanning", () => {
     assert.strictEqual(outcome.todoId, "cql-001");
     assert.deepStrictEqual(outcome.findingCounts, {
       resolved: 0,
+      ignored: 0,
       open: 0,
       unknown: 1,
       clearedByAbsence: 0,
@@ -1283,6 +1284,7 @@ suite("native code scanning", () => {
     assert.strictEqual(changed.outcomes[0].lifecycle.action, "updated");
     assert.deepStrictEqual(changed.outcomes[0].findingCounts, {
       resolved: 0,
+      ignored: 0,
       open: 0,
       unknown: 1,
       clearedByAbsence: 0,
@@ -1307,6 +1309,7 @@ suite("native code scanning", () => {
     ]);
     assert.deepStrictEqual(result.outcomes[0].findingCounts, {
       resolved: 0,
+      ignored: 0,
       open: 0,
       unknown: 1,
       clearedByAbsence: 0,
@@ -1318,6 +1321,7 @@ suite("native code scanning", () => {
     const result = await importScanningFindings(config, repository, "codeql", "owner/repo", []);
     assert.deepStrictEqual(result.outcomes[0].findingCounts, {
       resolved: 0,
+      ignored: 0,
       open: 0,
       unknown: 0,
       clearedByAbsence: 1,
@@ -1849,7 +1853,12 @@ suite("native code scanning", () => {
     assert.deepStrictEqual(requestedStates.sort(), [...states].sort());
     assert.deepStrictEqual(
       scan.findings.map(({ resolved }) => resolved),
-      [false, true, true, true],
+      [false, true, undefined, true],
+    );
+    // A dismissed alert is an explicit ignore disposition, not a fix.
+    assert.deepStrictEqual(
+      scan.findings.map(({ ignored }) => ignored),
+      [undefined, undefined, true, undefined],
     );
   });
 
@@ -3435,6 +3444,25 @@ suite("native code scanning", () => {
     assert.strictEqual(totalCleared, 0, "incomplete scan must not clear by absence");
   });
 
+  test("incomplete FOSSA scan does not auto-backlog returned ignored findings", async () => {
+    const ignored: ScanningFinding = {
+      ...finding,
+      id: "fossa-ignored",
+      ignored: true,
+    };
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "fossa",
+      FOSSA_SCOPE,
+      [ignored],
+      "finding",
+      { revision: "abc123def456", incomplete: true },
+    );
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "pending");
+    assert.strictEqual(result.autoBacklogged, 0);
+  });
+
   test("FOSSA different-revision scan opens gate as new baseline", async () => {
     // First import at revision A with valid scan.
     await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
@@ -3480,5 +3508,387 @@ suite("native code scanning", () => {
     );
     const clearedThird = third.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
     assert.strictEqual(clearedThird, 1, "baseline scan enables future comparison");
+  });
+
+  test("newer scan establishing absence clearance updates Work Log despite no finding changes", async () => {
+    // First import: both findings present under a verified scan (gate open).
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+
+    // Second import: finding 102 missing, same scan (preserved gate). 102 is
+    // not cleared because no prior clearance exists. The finding-level
+    // notReturned change already forces a Work Log update here.
+    await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+
+    // Third import: finding 102 still missing, but a strictly newer scan now
+    // opens the gate and clears 102 by absence. No finding-level counters
+    // change (102 was already not returned); only the clearedIds set changes.
+    // The Work Log must still update — this is a material lifecycle change,
+    // not an evidence-only refresh.
+    const newerScan = { ...FOSSA_SCAN, scanId: "137456518", scannedAt: "2026-12-14T07:17:56.433Z" };
+    const third = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding",
+      { revision: "abc123def456", scan: newerScan },
+    );
+    const clearedThird = third.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(clearedThird, 1, "newer scan clears the missing finding by absence");
+
+    // Count Work Log entries across all FOSSA todos. Without the clearance
+    // guard the third refresh would be suppressed as evidence-only, leaving
+    // only the entries from the first two imports.
+    const todos = repository.getTodos();
+    let entries = 0;
+    for (const todo of todos) {
+      const content = await readText(todo.uri);
+      entries += content.match(/### .* - Scanner import/g)?.length ?? 0;
+    }
+    assert.strictEqual(
+      entries,
+      4,
+      "clearance-establishing refresh must append a Work Log entry, not be suppressed as evidence-only",
+    );
+  });
+
+  // --- Explicit ignored disposition and auto-backlog ---
+
+  const ignoredCodeqlFinding: ScanningFinding = { ...finding, id: "99", rule: "js/ignored-rule", ignored: true };
+
+  test("SonarQube FALSE_POSITIVE, ACCEPTED, and WONTFIX map to ignored, not resolved", async () => {
+    const makeIssue = (key: string, status: Record<string, unknown>) => ({
+      key,
+      rule: "ts:S1",
+      severity: "MAJOR",
+      message: "Issue",
+      component: `project:src/${key}.ts`,
+      ...status,
+    });
+    const issues = [
+      makeIssue("fp", { issueStatus: "FALSE_POSITIVE" }),
+      makeIssue("acc", { issueStatus: "ACCEPTED" }),
+      makeIssue("wont", { resolution: "WONTFIX" }),
+    ];
+    const request = async (url: URL) => {
+      if (url.pathname.endsWith("/issues/search")) return { issues, paging: { total: issues.length } };
+      if (url.pathname.endsWith("/rules/show")) return { rule: { key: "ts:S1", name: "Rule" } };
+      return {};
+    };
+    const scan = await fetchSonarQube("https://sonar.example", "project", "", request);
+    assert.deepStrictEqual(
+      scan.findings.map(({ resolved, ignored }) => [resolved, ignored]),
+      [
+        [undefined, true],
+        [undefined, true],
+        [undefined, true],
+      ],
+    );
+    // An all-ignored Sonar group backlogs on creation; it never auto-completes.
+    const imported = await importScanningFindings(config, repository, "sonarqube", scan.scope, scan.findings);
+    assert.strictEqual(imported.created, 3);
+    assert.strictEqual(imported.autoCompleted, 0);
+    assert.strictEqual(repository.getTodos().length, 3);
+    for (const todo of repository.getTodos()) {
+      assert.strictEqual(todo.status, "backlogged");
+      assert.ok(todo.folder.endsWith("/later"));
+      assert.ok(todo.fileName.includes("-backlogged-"));
+      const content = await readText(todo.uri);
+      assert.match(content, /^status: backlogged$/m);
+      assert.match(content, /All outstanding findings have scanner-reported ignored disposition\./);
+      assert.match(content, /- \[ \] \[\w+\].*\(ignored\)/);
+    }
+  });
+
+  test("all-ignored group auto-backlogs with a durable reason recorded once", async () => {
+    const first = await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    assert.strictEqual(first.created, 1);
+    assert.strictEqual(first.autoBacklogged, 0, "creation is not a backlog transition");
+    const outcome = first.outcomes[0];
+    assert.strictEqual(outcome.lifecycle.after, "backlogged");
+    assert.deepStrictEqual(outcome.findingCounts, {
+      resolved: 0,
+      ignored: 1,
+      open: 0,
+      unknown: 0,
+      clearedByAbsence: 0,
+    });
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "backlogged");
+    assert.strictEqual(todo.folder, "code-scanning/codeql/later");
+    assert.ok(todo.fileName.includes("-backlogged-"));
+    let content = await readText(todo.uri);
+    assert.match(content, /^status: backlogged$/m);
+    assert.match(content, /All outstanding findings have scanner-reported ignored disposition\./);
+    assert.match(content, /- \[ \] \[99\].*\(ignored\)/);
+
+    // Repeat of the same ignored import is a true no-op: no rewrite, no
+    // duplicated backlog reason.
+    const second = await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    assert.strictEqual(second.outcomes[0].lifecycle.action, "refreshed");
+    assert.strictEqual(second.outcomes[0].lifecycle.before, "backlogged");
+    assert.strictEqual(second.outcomes[0].lifecycle.after, "backlogged");
+    assert.strictEqual(second.autoBacklogged, 0);
+    content = await readText(todo.uri);
+    assert.strictEqual(
+      content.match(/All outstanding findings have scanner-reported ignored disposition\./g)?.length,
+      1,
+      "backlog reason must be recorded exactly once",
+    );
+  });
+
+  test("ignored findings alongside an open or unknown finding keep the todo active", async () => {
+    // An open finding blocks the backlog; the todo stays in its source folder.
+    const withOpen = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      ignoredCodeqlFinding,
+      { ...finding, id: "100", rule: "js/other", resolved: false },
+    ]);
+    assert.strictEqual(withOpen.autoBacklogged, 0);
+    assert.strictEqual(withOpen.outcomes[0].findingCounts.ignored, 1);
+    assert.strictEqual(withOpen.outcomes[0].findingCounts.open, 1);
+    let todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending");
+    assert.ok(todo.folder === "code-scanning/codeql");
+
+    // An unknown finding blocks the backlog too.
+    const withUnknown = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      ignoredCodeqlFinding,
+      { ...finding, id: "101", rule: "js/unknown", resolved: undefined },
+    ]);
+    assert.strictEqual(withUnknown.autoBacklogged, 0);
+    assert.strictEqual(withUnknown.outcomes[0].findingCounts.unknown, 1);
+    todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending");
+    assert.ok(todo.folder === "code-scanning/codeql");
+  });
+
+  test("backlogged todo reopens to pending when an explicitly open finding appears", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    let todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "backlogged");
+
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, resolved: false },
+    ]);
+    assert.strictEqual(result.outcomes[0].lifecycle.before, "backlogged");
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "pending");
+    assert.strictEqual(result.outcomes[0].lifecycle.action, "updated");
+    await repository.refresh();
+    todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending");
+    assert.strictEqual(todo.folder, "code-scanning/codeql");
+    const content = await readText(todo.uri);
+    assert.match(content, /Verify the remaining findings against the scanner/);
+  });
+
+  test("backlogged todo stays backlogged when only unknown findings appear", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    let todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "backlogged");
+
+    // An unknown finding (resolved: undefined) does not un-backlog.
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, id: "98", rule: "js/unknown-rule", resolved: undefined },
+    ]);
+    assert.strictEqual(result.outcomes[0].lifecycle.before, "backlogged");
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "backlogged");
+    assert.strictEqual(result.outcomes[0].findingCounts.unknown, 1);
+    assert.strictEqual(result.outcomes[0].findingCounts.open, 0);
+    await repository.refresh();
+    todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "backlogged");
+    assert.strictEqual(todo.folder, "code-scanning/codeql/later");
+  });
+
+  test("completed todo is not falsely preserved when a finding changes from resolved to ignored", async () => {
+    // Mirror the established auto-complete flow: create pending, attest, then
+    // the scanner reports the finding resolved.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "finding");
+    const todo = repository.getTodos()[0];
+    const content = (await readText(todo.uri))
+      .replace("- [ ] Scan findings are resolved and cleared by the latest scanner results", "- [x] Scan findings are resolved and cleared by the latest scanner results")
+      .replace("- [ ] Verify changes with local tests", "- [x] Verify changes with local tests");
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(content));
+    await repository.refresh();
+    const completed = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, resolved: true },
+    ], "finding");
+    assert.strictEqual(completed.autoCompleted, 1);
+    assert.strictEqual(repository.getTodos()[0].status, "completed");
+
+    // The scanner now reports the finding as ignored instead of resolved.
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, ignored: true },
+    ], "finding");
+    assert.strictEqual(result.outcomes[0].lifecycle.before, "completed");
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "backlogged");
+    assert.strictEqual(result.outcomes[0].lifecycle.action, "auto_backlogged");
+    await repository.refresh();
+    const backlog = repository.getTodos()[0];
+    assert.strictEqual(backlog.status, "backlogged");
+    assert.strictEqual(backlog.folder, "code-scanning/codeql/later");
+    const updated = await readText(backlog.uri);
+    assert.match(updated, /^status: backlogged$/m);
+    assert.match(updated, /All outstanding findings have scanner-reported ignored disposition\./);
+  });
+
+  test("ignored disposition is not inferred from message text alone", async () => {
+    const messageOnly = {
+      ...fossaFinding,
+      id: "licensing:9",
+      message: "Ignored in FOSSA: accepted by policy.",
+    };
+    const result = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [messageOnly], "finding",
+      { revision: "abc123def456" },
+    );
+    assert.strictEqual(result.outcomes[0].findingCounts.ignored, 0);
+    assert.strictEqual(result.outcomes[0].findingCounts.unknown, 1);
+    assert.strictEqual(result.autoBacklogged, 0);
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending");
+  });
+
+  test("cancelled scanner todo stays cancelled when every finding is ignored", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    const status = new StatusService(config, repository);
+    const cancelled = await status.setStatus(repository.getTodos()[0], "cancelled");
+    assert.ok(cancelled);
+    await repository.refresh();
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    assert.strictEqual(result.outcomes[0].lifecycle.before, "cancelled");
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "cancelled");
+    assert.strictEqual(result.outcomes[0].lifecycle.action, "cancelled_unchanged");
+    assert.strictEqual(result.autoBacklogged, 0);
+    await repository.refresh();
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "cancelled");
+    assert.strictEqual(todo.folder, "code-scanning/codeql/dropped");
+  });
+
+  test("cleared-by-absence findings are not counted as ignored", async () => {
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+    const newerScan = { ...FOSSA_SCAN, scanId: "137456518", scannedAt: "2026-12-14T07:17:56.433Z" };
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [{ ...TWO_FINDINGS[0], ignored: true }], "finding",
+      { revision: "abc123def456", scan: newerScan },
+    );
+    const ignoredTodo = second.outcomes.find((o) => o.todoId === "fossa-001");
+    assert.ok(ignoredTodo);
+    assert.strictEqual(ignoredTodo.findingCounts.ignored, 1);
+    assert.strictEqual(ignoredTodo.findingCounts.clearedByAbsence, 0);
+    // The missing finding is cleared by absence on its own todo, not the
+    // ignored one.
+    const totalCleared = second.outcomes.reduce((sum, o) => sum + o.findingCounts.clearedByAbsence, 0);
+    assert.strictEqual(totalCleared, 1);
+    // The group still has no open or unknown findings, so it backlogs.
+    assert.strictEqual(second.autoBacklogged, 1);
+    const todo = repository.getTodos().find((t) => t.id === "fossa-001");
+    assert.ok(todo);
+    const content = await readText(todo.uri);
+    assert.match(content, /- \[ \] \[vulnerability:101\].*\(ignored\)/);
+  });
+
+  test("ignored FOSSA findings persist the explicit disposition without churn", async () => {
+    const ignored = { ...fossaFinding, id: "licensing:7", ignored: true };
+    const first = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [ignored], "finding",
+      { revision: "abc123def456" },
+    );
+    assert.strictEqual(first.outcomes[0].findingCounts.ignored, 1);
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "backlogged");
+    let content = await readText(todo.uri);
+    assert.match(content, /"ignored":true/);
+    assert.strictEqual(
+      content.match(/All outstanding findings have scanner-reported ignored disposition\./g)?.length,
+      1,
+    );
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [ignored], "finding",
+      { revision: "abc123def456" },
+    );
+    assert.strictEqual(second.outcomes[0].lifecycle.action, "refreshed");
+    content = await readText(todo.uri);
+    assert.strictEqual(
+      content.match(/All outstanding findings have scanner-reported ignored disposition\./g)?.length,
+      1,
+      "repeat ignored import must not duplicate the reason",
+    );
+  });
+
+  test("backlog reason is not duplicated when a todo re-backlogs after reactivation", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    // Reactivate via an open finding.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, resolved: false },
+    ]);
+    assert.strictEqual(repository.getTodos()[0].status, "pending");
+    // Back to all-ignored.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [ignoredCodeqlFinding]);
+    assert.strictEqual(repository.getTodos()[0].status, "backlogged");
+    const current = repository.getTodos()[0];
+    const content = await readText(current.uri);
+    assert.strictEqual(
+      content.match(/All outstanding findings have scanner-reported ignored disposition\./g)?.length,
+      1,
+      "reason is recorded once per todo file, not per transition",
+    );
+  });
+
+  test("FOSSA active findings are counted as open, not unknown", async () => {
+    // A FOSSA finding with resolved: false (mapped from status "active") must
+    // be counted as open, never unknown.
+    const activeFinding = { ...fossaFinding, id: "licensing:8", resolved: false };
+    const result = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [activeFinding], "finding",
+      { revision: "abc123def456" },
+    );
+    assert.strictEqual(result.outcomes[0].findingCounts.open, 1);
+    assert.strictEqual(result.outcomes[0].findingCounts.unknown, 0);
+    assert.strictEqual(result.outcomes[0].findingCounts.ignored, 0);
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending");
+  });
+
+  test("evidence-only scan change advances scan evidence without Work Log or retrieval churn", async () => {
+    const firstScan = { ...FOSSA_SCAN, scanId: "111", scannedAt: "2026-12-14T07:00:00.000Z" };
+    const secondScan = { ...FOSSA_SCAN, scanId: "222", scannedAt: "2026-12-14T08:00:00.000Z" };
+
+    // First import establishes the baseline.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: firstScan,
+    });
+    const todo = repository.getTodos()[0];
+    const initialContent = await readText(todo.uri);
+    const initialRefreshedAt = /scan_refreshed_at: "([^"]+)"/.exec(initialContent)?.[1];
+    assert.ok(initialRefreshedAt, "initial import must set scan_refreshed_at");
+    const initialWorkLogEntries = initialContent.match(/### .* - Scanner import/g)?.length ?? 0;
+    assert.strictEqual(initialWorkLogEntries, 1, "first import records one Work Log entry");
+
+    // Second import: identical findings, new scan evidence.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, TWO_FINDINGS, "finding", {
+      revision: "abc123def456",
+      scan: secondScan,
+    });
+    const updatedContent = await readText(todo.uri);
+    const updatedRefreshedAt = /scan_refreshed_at: "([^"]+)"/.exec(updatedContent)?.[1];
+
+    // Scan evidence advances (freshness indicator).
+    assert.ok(updatedContent.includes("Scan verification:"), "rendered evidence must show scan verification");
+    assert.ok(updatedContent.includes("222"), "new scanId must appear in rendered evidence");
+
+    // No retrieval-timestamp-only churn.
+    assert.strictEqual(updatedRefreshedAt, initialRefreshedAt, "scan_refreshed_at must not churn on evidence-only change");
+
+    // No extra Work Log entry.
+    const updatedWorkLogEntries = updatedContent.match(/### .* - Scanner import/g)?.length ?? 0;
+    assert.strictEqual(updatedWorkLogEntries, 1, "evidence-only change must not append a Work Log entry");
   });
 });

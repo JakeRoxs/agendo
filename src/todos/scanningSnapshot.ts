@@ -130,7 +130,7 @@ export function scanClearanceGate(
   if (!current || !isScanEvidenceValid(current, revision)) return "closed";
   if (!previous?.scanId) return "closed";
   if (previous.scanId === current.scanId) return "preserved";
-  const priorAt = previous.scannedAt ? Date.parse(previous.scannedAt) : NaN;
+  const priorAt = previous.scannedAt ? Date.parse(previous.scannedAt) : Number.NaN;
   const currentAt = Date.parse(current.scannedAt);
   if (!Number.isFinite(priorAt)) return "closed";
   return currentAt > priorAt ? "open" : "closed";
@@ -166,6 +166,10 @@ export function validFinding(finding: ScanningFinding): boolean {
       ].every((value) => typeof value === "string") &&
       Boolean(finding.id && finding.rule) &&
       (finding.resolved === undefined || typeof finding.resolved === "boolean") &&
+      (finding.ignored === undefined || typeof finding.ignored === "boolean") &&
+      // Ignored and resolved are mutually exclusive dispositions; a finding
+      // explicitly ignored must not also carry a resolved flag.
+      !(finding.ignored === true && finding.resolved !== undefined) &&
       ["http:", "https:"].includes(new URL(finding.url).protocol) &&
       (finding.line === undefined || (Number.isInteger(finding.line) && finding.line > 0))
     );
@@ -319,7 +323,7 @@ export function reconcileScanningSnapshot(
     if (existing && !previous) changes.uncompared++;
     else if (!before) changes.added++;
     else if (
-      ["rule", "severity", "message", "path", "line", "url", "resolved"].some(
+      ["rule", "severity", "message", "path", "line", "url", "resolved", "ignored"].some(
         (key) => before[key as keyof typeof fields] !== fields[key as keyof typeof fields],
       ) ||
       !before.returned

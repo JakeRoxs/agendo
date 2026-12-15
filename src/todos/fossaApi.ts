@@ -20,9 +20,10 @@
  *
  * Status handling: the default request sets `status=all`, so FOSSA returns both
  * active and ignored issues. Ignored issues are kept (never silently dropped)
- * and their status is surfaced in the finding message and aggregate count. Ignored
- * is never reported as fixed or resolved. Filtering happens only when the caller
- * passes an explicit `statusFilter`, which is forwarded verbatim to the API.
+ * and their status is surfaced in the finding message, an explicit `ignored`
+ * disposition on the finding, and the aggregate count. Ignored is never
+ * reported as fixed or resolved. Filtering happens only when the caller passes
+ * an explicit `statusFilter`, which is forwarded verbatim to the API.
  *
  * Status is read from the issue's `projects[]` entry matching the requested
  * revision, falling back to the top-level `status` and finally to `active`.
@@ -484,6 +485,12 @@ function toFinding(
       safeHttpsUrl(issue.html_url) ??
       safeHttpsUrl(issue.link) ??
       new URL(`issues/${category}/${numericId}`, base).toString(),
+    /** FOSSA encodes ignored as a message prefix; the explicit flag is the
+     * machine-readable disposition the import layer counts separately from
+     * resolved, open, and unknown findings. Active issues are explicitly open
+     * (resolved: false), never unknown. */
+    ...(status === "ignored" ? { ignored: true } : {}),
+    ...(status === "active" ? { resolved: false } : {}),
   };
 }
 
@@ -892,7 +899,7 @@ export async function fetchFossaFindings(
     const emptyMessage = await collectCategoryFindings(context, category, accumulator);
     if (emptyMessage !== undefined) {
       incomplete = true;
-      if (message === undefined) message = emptyMessage;
+      message ??= emptyMessage;
     }
   }
 
@@ -956,12 +963,15 @@ export async function fetchFossaScanEvidence(
     );
   }
 
-  // Pick the most recent by scanned_at.
-  const mostRecent = projectScans.reduce((best, entry) => {
+  // Pick the most recent by scanned_at. `projectScans` is guaranteed non-empty
+  // above, so the first scan seeds the reduction; strict `>` keeps the first
+  // scan on timestamp ties.
+  const [firstScan, ...remainingScans] = projectScans;
+  const mostRecent = remainingScans.reduce((best, entry) => {
     const bestTime = Date.parse(asString(best.scanned_at) ?? "");
     const entryTime = Date.parse(asString(entry.scanned_at) ?? "");
     return Number.isFinite(entryTime) && entryTime > bestTime ? entry : best;
-  });
+  }, firstScan);
 
   const rawId = mostRecent.id;
   const scanId = typeof rawId === "number" && Number.isFinite(rawId)

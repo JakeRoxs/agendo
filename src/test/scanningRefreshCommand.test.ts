@@ -1478,6 +1478,69 @@ suite("scanning refresh command", () => {
     assert.ok(msg.includes("retrieves current scanner results"));
   });
 
+  test("refresh notification reports the auto-backlogged count", async () => {
+    const { id } = await createScanningTodo("codeql", "src/test.ts", "file", "owner/repo");
+    const infoMessages: string[] = [];
+    mock(
+      require("../todos/codeScanningService"),
+      "fetchCodeQL",
+      async () => ({ scope: "owner/repo", findings: [codeqlFinding] }),
+      restore,
+    );
+    mock(
+      require("../todos/codeScanningService"),
+      "importScanningFindings",
+      async () => ({
+        created: 0,
+        updated: 0,
+        refreshed: 1,
+        autoCompleted: 0,
+        autoBacklogged: 2,
+        reopened: 0,
+        changes: { added: 0, changed: 0, unchanged: 1, notReturned: 0, uncompared: 0 },
+        reviewRequired: [],
+      }),
+      restore,
+    );
+    mock(vscode.window, "showErrorMessage", async () => undefined, restore);
+    mock(
+      vscode.window,
+      "showInformationMessage",
+      async (msg: string) => {
+        infoMessages.push(msg);
+      },
+      restore,
+    );
+    mock(
+      vscode.window,
+      "withProgress",
+      async (_opts: unknown, work: () => Promise<void>) => work(),
+      restore,
+    );
+    const callbacks = new Map<string, (...args: any[]) => Promise<void>>();
+    const subscriptions: vscode.Disposable[] = [];
+    mock(
+      vscode.commands,
+      "registerCommand",
+      (id: string, cb: (...args: any[]) => Promise<void>) => {
+        callbacks.set(id, cb);
+        return new vscode.Disposable(() => {});
+      },
+    );
+    registerCommands(
+      { subscriptions } as never,
+      {
+        config: { getWorkspaceFolder: () => ({ uri: root }) },
+        repository: { getTodos: () => repository.getTodos(), refresh: () => repository.refresh() },
+      } as never,
+    );
+    const handler = callbacks.get(Command.RefreshScanningTodo) as any;
+    await handler({ kind: "todo", todo: repository.getTodos().find((t) => t.id === id) as any });
+    const msg = infoMessages.find((m) => m.includes("refresh for"));
+    assert.ok(msg, "No refresh result message");
+    assert.ok(msg.includes("2 auto-backlogged"), "Auto-backlogged count missing from notification");
+  });
+
   test("ambiguous board todoId is rejected", async () => {
     await createScanningTodo("codeql", "src/a.ts", "file", "owner/repo");
     const errors: string[] = [];
