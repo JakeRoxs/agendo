@@ -321,6 +321,3 @@ Requests](https://github.com/JakeRoxs/agendo/issues).
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
-
-
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_large)
