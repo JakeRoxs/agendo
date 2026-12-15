@@ -2,6 +2,23 @@
 
 All notable changes to the Agendo extension are documented here.
 
+## [0.3.7] - Unreleased
+Includes Agendo skill **1.10.0** and work-session canvas **0.1.24**
+
+### Added
+
+- Add a centered canvas omnibox for todo search and commands, with directional Back/Forward history menus
+- Reorder work-session canvas sections with per-status layouts saved in Agendo settings
+- Add a dedicated Settings button to the Code Scanning tree toolbar
+- Make TOON the default MCP text format, with a shared TOON/JSON setting in VS Code and canvas settings
+- Import FOSSA licensing, vulnerability, and quality findings as revision-pinned code-scanning todos, keeping ignored findings visible for review
+
+### Changed
+
+- Make section drag grips blend into the heading row and prevent accidental text selection on buttons
+- Stabilize section drag targets and enlarge their active drop area
+- Give Todos and Code Scanning equal initial space in the Agendo tree container
+
 ## [0.3.6] - 2026-12-09
 Includes work-session canvas **0.1.18**
 

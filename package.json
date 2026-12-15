@@ -3,7 +3,7 @@
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
   "description": "Agendo — view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "publisher": "jakemorgeson",
   "license": "MIT",
   "repository": {
@@ -45,14 +45,14 @@
         {
           "id": "agendo.todos",
           "name": "Todos",
-          "initialSize": 8,
+          "initialSize": 1,
           "icon": "resources/images/agendo-icon.svg",
           "contextualTitle": "Agendo"
         },
         {
           "id": "agendo.codeScanning",
           "name": "Code Scanning",
-          "initialSize": 5,
+          "initialSize": 1,
           "icon": "$(shield)",
           "contextualTitle": "Agendo Code Scanning"
         }
@@ -528,6 +528,14 @@
           "group": "2_config@1"
         },
         {
+          "command": "agendo.openSettings",
+          "when": "view == agendo.codeScanning",
+          "group": "navigation@6",
+          "args": [
+            "code-scanning"
+          ]
+        },
+        {
           "command": "agendo.createTodo",
           "when": "view == agendo.todos && !agendo.creatingTodo",
           "group": "navigation@1"
@@ -640,7 +648,10 @@
         {
           "command": "agendo.openSettings",
           "when": "view == agendo.todos",
-          "group": "navigation@6"
+          "group": "navigation@6",
+          "args": [
+            "todos"
+          ]
         }
       ],
       "commandPalette": [
@@ -846,6 +857,11 @@
           "default": true,
           "description": "Show the Ask Agent panel in Agendo's VS Code work-session canvas."
         },
+        "agendo.canvas.sectionOrder": {
+          "type": "object",
+          "default": {},
+          "description": "Per-status section order for the work-session canvas todo page, keyed by todo status. Managed by dragging or moving section handles in the canvas; each status keeps an independent order and the defaults apply until customized."
+        },
         "agendo.showDependencyNodes": {
           "type": "boolean",
           "default": false,
@@ -886,14 +902,21 @@
           "type": "boolean",
           "default": true,
           "description": "Enable the Agendo MCP get_problems diagnostic tool."
+        },
+        "agendo.mcp.resultFormat": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["toon", "json"],
+          "default": "toon",
+          "description": "Text format for Agendo MCP tool results. Restart the Agendo MCP server after changing this setting. Structured results are unchanged."
         }
       }
     }
   },
   "overrides": {
-    "diff": "^8.0.4",
-    "hono": "^4.13.16",
+    "hono": "^4.13.23",
     "@hono/node-server": "^2.1.6",
+    "qs": "^6.16.2",
     "cross-spawn": "^7.1.1",
     "minimatch": "^11.0.10",
     "mocha": {
@@ -916,13 +939,14 @@
     "bundle": "esbuild out/extension.js --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=out/extension.bundle.js && node -e \"require('node:fs').copyFileSync('out/extension.bundle.js','out/extension.js')\" && npm run mcp:compile",
     "test": "node ./out/test/runTest.js",
     "test:canvas": "node --test resources/canvas/agendo-work-session/test/*.test.mjs",
+    "test:e2e": "node --test test/e2e/*.test.mjs",
     "test:coverage": "npm run compile && c8 --reporter=lcov --report-dir=coverage node ./out/test/runTest.js",
     "package:vsix": "node -e \"const fs=require('fs'); fs.mkdirSync('.artifacts', { recursive: true });\" && npx @vscode/vsce package --out .artifacts/agendo-${npm_package_version}.vsix",
     "mcp": "node resources/mcp/server.mjs",
     "mcp:compile": "esbuild resources/mcp/server.mjs --bundle --platform=node --format=esm --target=node18 --outfile=resources/mcp/server.bundle.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@types/mocha": "^10.0.10",
     "@types/node": "26.x",
     "@types/turndown": "^5.0.6",
@@ -930,14 +954,16 @@
     "@vscode/test-electron": "^3.1.0",
     "c8": "^12.0.0",
     "esbuild": "^0.28.2",
-    "glob": "^15.0.0",
+    "glob": "^15.0.3",
     "jszip": "^3.10.2",
     "mocha": "^12.0.3",
+    "playwright": "^1.66.0",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@toon-format/toon": "^4.4.0",
     "turndown": "^7.2.5"
   }
 }

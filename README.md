@@ -1,9 +1,9 @@
 <h1><img src="resources/images/agendo-icon.png" alt="A" width="44" height="44" align="absmiddle">gendo</h1>
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
-![Extension Version](https://img.shields.io/badge/extension-0.3.6-blue.svg)
-![Skill Version](https://img.shields.io/badge/skill-1.9.5-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.18-purple.svg)
+![Extension Version](https://img.shields.io/badge/extension-0.3.7-blue.svg)
+![Skill Version](https://img.shields.io/badge/skill-1.10.0-orange.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.24-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_shield)
 
@@ -185,6 +185,15 @@ Agendo includes a local stdio MCP server for compatible clients. Run **Agendo: S
 to open its server configuration. Tools retrieve todo context, groups, and dependencies, and can
 update supported status, priority, group, and acceptance-criterion fields.
 
+Successful MCP tool results use [TOON](https://toonformat.dev/) for their text by default.
+Choose TOON or JSON under **Settings and About → User Defaults → MCP result format** in the
+VS Code canvas, or search VS Code Settings for `agendo.mcp.resultFormat`. Both edit the same setting.
+Restart the Agendo MCP server in your client to apply changes. Existing Agendo-generated configurations
+don't need to change.
+For standalone use or to override the setting, pass `--result-format json` or `--result-format toon`
+after the server path. The MCP transport and machine-readable `structuredContent` stay JSON.
+Clients that send only `structuredContent` to the model won't see a token reduction from this setting.
+
 ## Code Scanning
 
 Code scanning is optional. Run **Agendo: Import Code-Scanning Todos...** from the Command Palette or the **Code Scanning** view. Imports are manual; activation, normal refresh, and opening a canvas do not contact GitHub or SonarQube.
@@ -263,6 +272,45 @@ npm test
 
 `npm run lint` checks lint rules; `npm run format` applies formatting. The test suite runs in the
 VS Code extension test harness.
+
+### Browser-driven UI smoke tests
+
+Two smoke suites exercise the UI from different layers. The browser smoke drives the production canvas
+stack (server, board HTML, assets) in a real Chromium browser using isolated fixture Markdown. It
+clicks board controls, toggles a criterion by pointer and keyboard, then verifies persisted state after
+reopening. The native UI test launches an actual VS Code instance via the extension test harness and
+clicks a real `.monaco-list-row` in the native workbench TreeView over CDP; it is not the canvas
+browser test.
+
+Install the browser once before the first run:
+
+```bash
+npx playwright install chromium
+```
+
+Then run the canvas browser suite:
+
+```bash
+npm run test:e2e
+```
+
+On failure, screenshots and console logs are written to `reports/e2e/` for inspection and CI artifact
+upload.
+
+The native TreeView UI test is opt-in and runs as a second, UI-only phase after the regular suite:
+
+```bash
+AGENTO_UI_E2E=1 npm test
+```
+
+Prerequisites for the native UI test:
+
+- The Playwright Chromium install above, since the test connects to VS Code over CDP
+- A display: run under `xvfb-run -a` on Linux without a desktop session, matching CI
+- `npm test` compiles the extension and tests before launch
+
+On failure, tree-row dumps and screenshots are written to `reports/ui-failures/`. CI runs this phase
+inside the `xvfb-run` coverage step with `AGENTO_UI_E2E=1` and uploads the diagnostics on failure.
 
 ## Contributing
 

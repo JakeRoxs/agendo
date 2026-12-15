@@ -1,10 +1,10 @@
 ---
 name: agendo
-description: Manage Agendo todos and imported CodeQL and SonarQube todos. Use connected Agendo MCP tools first for supported operations, including todo context, dependencies, status, and criteria.
+description: Manage Agendo todos and imported CodeQL, SonarQube, and FOSSA todos. Use connected Agendo MCP tools first for supported operations, including todo context, dependencies, status, and criteria.
 argument-hint: "[todo operation]"
 category: tracking
 user-invocable: true
-version: 1.9.5
+version: 1.10.0
 ---
 
 # Agendo — File-Based Todo Tracking Skill
@@ -33,8 +33,8 @@ adds a prefix, for example `agendo_get_todo_context`.
 
 Once you identify the target root, call Agendo MCP for each operation it supports:
 
-- Start work on a known todo with `get_todo_context`. Pass its full ID, including any `cql-` or
-  `sq-` prefix, and use the returned path, acceptance criteria, work log, and Scanner Evidence.
+- Start work on a known todo with `get_todo_context`. Pass its full ID, including any `cql-`, `sq-`,
+  or `fossa-` prefix, and use the returned path, acceptance criteria, work log, and Scanner Evidence.
   If `workLogTruncated` is true and earlier history matters, request a larger `workLogLimit`.
   Use `includeMarkdown: true` if you need custom sections or the complete todo file.
 - Use `get_dependencies` for dependency traversal, `list_groups` or `list_group_members` for
@@ -139,10 +139,10 @@ repository to it, syncs its on-disk config projection/gitignore, and opens the c
 mode. The duplicate-ID check is scoped to that root's repository.
 
 **Root-local state.** IDs, sequence allocation, groups, dependencies, filters, scanner sequences
-(`cql-` / `sq-`), and assets are root-local. Each root owns an isolated `ConfigService` +
+(`cql-` / `sq-` / `fossa-`), and assets are root-local. Each root owns an isolated `ConfigService` +
 `TodoRepository`, so duplicate IDs across roots never collide and dependencies do not cross roots.
-Scanner todos retain their source root (`code-scanning/codeql` or
-`code-scanning/sonarqube`) across status changes.
+Scanner todos retain their source root (`code-scanning/codeql`,
+`code-scanning/sonarqube`, or `code-scanning/fossa`) across status changes.
 
 **MCP scoping.** Every MCP todo tool (`get_todo_context`, `list_groups`, `list_group_members`,
 `get_dependencies`, `set_status`, `set_priority`, `set_group`, `toggle_criterion`, `get_todo_file`)
@@ -236,14 +236,15 @@ three-digit ID; neither is shell brace expansion.
 
 ### Optional Code-Scanning Todos
 
-Agendo can import CodeQL and SonarQube findings natively. Existing scanning todos must always be
+Agendo can import CodeQL, SonarQube, and FOSSA findings natively. Existing scanning todos must always be
 included in discovery; scanner imports are manual per invocation and are not gated by a persistent
-enable toggle. List `{root}/code-scanning/codeql` and `{root}/code-scanning/sonarqube` directly,
-plus their own configured completed, cancelled, and backlog subfolders. Do not assume search tools
-index them.
+enable toggle. List `{root}/code-scanning/codeql`, `{root}/code-scanning/sonarqube`, and
+`{root}/code-scanning/fossa` directly, plus their own configured completed, cancelled, and backlog
+subfolders. Do not assume search tools index them.
 
-Each source has an independent sequence: `cql-001-pending-p1-rule-name.md` and
-`sq-001-pending-p2-rule-name.md`. The full prefixed ID is the `issue_id` and dependency key.
+Each source has an independent sequence: `cql-001-pending-p1-rule-name.md`,
+`sq-001-pending-p2-rule-name.md`, and `fossa-001-pending-p1-finding-name.md`. The full prefixed ID
+is the `issue_id` and dependency key.
 Regular numeric todos keep their existing sequence; scanner IDs do not advance it. Never reuse an ID.
 On a scanner status change, retain its source root, for example
 `{root}/code-scanning/codeql/{completedFolder}/cql-001-completed-p1-rule-name.md`.

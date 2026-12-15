@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { decode } from '@toon-format/toon';
 import { workspaceIdentity } from '../discovery.mjs';
 
 test('workspace discovery routes by Kilo parent PID, CWD, and sole-endpoint fallback', async () => {
@@ -68,12 +69,12 @@ test('workspace discovery routes by Kilo parent PID, CWD, and sole-endpoint fall
     };
   }
 
-  async function connectTodoClient() {
+  async function connectTodoClient(...options) {
     const client = new Client({ name: 'agendo-todo-envelope-test', version: '1.0.0' });
     clients.push(client);
     await client.connect(new StdioClientTransport({
       command: process.execPath,
-      args: [fileURLToPath(new URL('../server.mjs', import.meta.url)), '--workspace-discovery', registry],
+      args: [fileURLToPath(new URL('../server.mjs', import.meta.url)), '--workspace-discovery', registry, ...options],
       env: {},
     }));
     return client;
@@ -90,14 +91,19 @@ test('workspace discovery routes by Kilo parent PID, CWD, and sole-endpoint fall
     const groupsResult = await todoClient.callTool({ name: 'list_groups', arguments: {} });
     assert.notEqual(groupsResult.isError, true);
     assert.equal(groupsResult.content[0].type, 'text');
-    assert.deepEqual(JSON.parse(groupsResult.content[0].text), groupsResult.structuredContent.result);
+    assert.deepEqual(decode(groupsResult.content[0].text), groupsResult.structuredContent.result);
     assert.ok(Array.isArray(groupsResult.structuredContent.result));
+
+    const jsonClient = await connectTodoClient('--result-format', 'json');
+    const jsonGroups = await jsonClient.callTool({ name: 'list_groups', arguments: {} });
+    assert.deepEqual(JSON.parse(jsonGroups.content[0].text), groupsResult.structuredContent.result);
+    assert.deepEqual(jsonGroups.structuredContent, groupsResult.structuredContent);
 
     // One bridge, no PID: sole-endpoint fallback succeeds.
     const first = await openBridge('first');
     const firstResult = await call();
     assert.equal(firstResult.structuredContent.workspaceFolder, 'first');
-    assert.match(firstResult.content[0].text, /"workspaceFolder": "first"/);
+    assert.deepEqual(decode(firstResult.content[0].text), firstResult.structuredContent);
 
     // Stale registration (bridge closed, left behind) is not live -> unavailable.
     await first.close();
@@ -118,7 +124,7 @@ test('workspace discovery routes by Kilo parent PID, CWD, and sole-endpoint fall
     const originating = await openBridge('originating-window', 34343);
     const selectedResult = await selected();
     assert.equal(selectedResult.structuredContent.workspaceFolder, 'originating-window');
-    assert.match(selectedResult.content[0].text, /"diagnostics": \[\]/);
+    assert.deepEqual(decode(selectedResult.content[0].text).diagnostics, []);
 
     // The other PID still routes to its own bridge.
     const other = await connect('34342');
@@ -219,6 +225,7 @@ test('get_problems supports explicit bridgeId selection; list_diagnostic_bridges
     const listResult = await client.callTool({ name: 'list_diagnostic_bridges', arguments: {} });
     assert.notEqual(listResult.isError, true);
     const bridges = listResult.structuredContent.bridges;
+    assert.deepEqual(decode(listResult.content[0].text), bridges);
     assert.equal(bridges.length, 2);
     const ids = bridges.map((b) => b.id);
     assert.ok(ids.includes(a.id));
@@ -242,7 +249,7 @@ test('get_problems supports explicit bridgeId selection; list_diagnostic_bridges
     const resultA = await client.callTool({ name: 'get_problems', arguments: { bridgeId: a.id } });
     assert.ok(!resultA.isError);
     assert.equal(resultA.structuredContent.workspaceFolder, 'bridge-a');
-    assert.match(resultA.content[0].text, /"workspaceFolder": "bridge-a"/);
+    assert.deepEqual(decode(resultA.content[0].text), resultA.structuredContent);
 
     // Explicit bridgeId selects bridge B.
     const resultB = await client.callTool({ name: 'get_problems', arguments: { bridgeId: b.id } });

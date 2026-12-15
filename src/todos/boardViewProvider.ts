@@ -10,6 +10,9 @@ import { collisionDetails, findTodoCollisions } from "./todoCollisions";
 import {
   getTodoSource,
   matchesTodoScope,
+  SCANNING_SOURCES,
+  SCANNING_SOURCE_LABEL,
+  type ScanningSource,
   TERMINAL_STATUSES,
   TODO_PRIORITIES,
   TODO_STATUSES,
@@ -64,7 +67,7 @@ export interface BoardColumn {
 }
 
 export interface BoardSourceSection {
-  source: "codeql" | "sonarqube";
+  source: ScanningSource;
   label: string;
   columns: BoardColumn[];
 }
@@ -155,6 +158,8 @@ export interface BoardSnapshot {
   sections?: BoardSourceSection[];
   scope: TodoViewScope;
   hiddenStatuses: TodoStatus[];
+  /** True when any filter criterion is active; gates the Clear Filters control. */
+  filtersActive: boolean;
   cardFields: BoardCardFieldPreference[];
   cardDensity: BoardCardDensity;
   sort: BoardSort;
@@ -356,8 +361,13 @@ export function buildBoardSnapshot(
     return filter.matches(todo, dependencyGraph);
   });
 
+  // An active status filter narrows the board to matching status sections;
+  // this is view-only and never touches the persisted hidden-statuses preference.
+  const statusFilter = filter.current.statuses;
   const buildColumns = (scopedTodos: readonly Todo[]) =>
-    TODO_STATUSES.map((status) => {
+    TODO_STATUSES.filter(
+      (status) => !statusFilter?.length || statusFilter.includes(status),
+    ).map((status) => {
       const columnTodos = scopedTodos
         .filter((todo) => todo.status === status)
         .sort((left, right) => left.id.localeCompare(right.id))
@@ -390,14 +400,14 @@ export function buildBoardSnapshot(
   let sections: BoardSourceSection[] | undefined;
 
   if (scope === "code-scanning") {
-    const sources: Array<"codeql" | "sonarqube"> = ["codeql", "sonarqube"];
+    const sources = SCANNING_SOURCES;
     sections = sources
       .filter(
         (source) => !filter.current.sources?.length || filter.current.sources.includes(source),
       )
       .map((source) => ({
         source,
-        label: source === "codeql" ? "CodeQL" : "SonarQube",
+        label: SCANNING_SOURCE_LABEL[source],
         columns: buildColumns(visibleTodos.filter((todo) => getTodoSource(todo) === source)),
       }));
     columns = [];
@@ -408,6 +418,7 @@ export function buildBoardSnapshot(
     sections,
     scope,
     hiddenStatuses: [],
+    filtersActive: filter.isActive,
     cardFields: BOARD_CARD_FIELDS.map((field) => ({
       field,
       label: CARD_FIELD_LABEL[field],
@@ -1046,6 +1057,14 @@ export class BoardViewProvider implements vscode.Disposable {
     );
     const hiddenStatuses = this.filter.current.collision ? [] : this.getHiddenStatuses();
     const hidden = new Set(hiddenStatuses);
+    // An active status filter temporarily overrides the saved hide preference for
+    // rendering only; the persisted preference is untouched and re-applies on clear.
+    const statusFilter = this.filter.current.statuses;
+    if (statusFilter?.length) {
+      for (const status of statusFilter) {
+        hidden.delete(status);
+      }
+    }
     snapshot.hideEmptyColumns = this.getBooleanPreference(BOARD_HIDE_EMPTY_COLUMNS_KEY, false);
     snapshot.columns = normalizeBoardStatusOrder(this.getStatusOrder()).flatMap((status) => {
       const column = snapshot.columns.find((candidate) => candidate.status === status);

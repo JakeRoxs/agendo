@@ -11,6 +11,7 @@ import {
   type ViewMode,
 } from "./configService";
 import { TODO_STATUSES, type TodoStatus } from "./todoModel";
+import { normalizeSectionOrder } from "./sectionOrder";
 import type { TodoRepository } from "./todoRepository";
 
 interface RefreshableTreeProvider {
@@ -186,6 +187,8 @@ export class SettingsService {
         showDependencyNodes: this.get<boolean>(Settings.ShowDependencyNodes),
         codeScanningSortByDate: this.get<boolean>(Settings.CodeScanningSortByDate),
         criteriaChangesEnabled: this.get<boolean>(Settings.CriteriaChangesEnabled),
+        sessionsEnabled: this.get<boolean>(Settings.SessionsEnabled) !== false,
+        mcpProblemsEnabled: this.get<boolean>(Settings.McpProblemsEnabled) !== false,
         skillUpdateCheck: this.get<boolean>(Settings.SkillUpdateCheck),
         skillUpdateSource: this.get<string>(Settings.SkillUpdateSource),
         canvasUpdateSource: this.get<string>(Settings.CanvasUpdateSource),
@@ -196,6 +199,8 @@ export class SettingsService {
         viewMode: this.globalValue<ViewMode>(Settings.ViewMode) ?? "default",
         skillUpdateCheck: this.globalValue<boolean>(Settings.SkillUpdateCheck) ?? true,
         showAskAgent: this.globalValue<boolean>(Settings.ShowAskAgent) ?? true,
+        mcpResultFormat:
+          this.globalValue<string>(Settings.McpResultFormat) === "json" ? "json" : "toon",
       },
       boards: [
         {
@@ -236,6 +241,8 @@ export class SettingsService {
       case "set-sort-by-date":
       case "set-code-scanning-sort-by-date":
       case "set-show-dependency-nodes":
+      case "set-sessions-enabled":
+      case "set-mcp-problems-enabled":
         return this.handleTreeBooleanAction(payload);
       case "set-root":
       case "set-gitignored":
@@ -251,6 +258,7 @@ export class SettingsService {
       case "set-default-preview":
       case "set-default-update-check":
       case "set-show-ask-agent":
+      case "set-mcp-result-format":
         return this.handleDefaultSetting(action, payload);
       case "set-skill-update-check":
         return this.handleSkillUpdateCheckAction(payload);
@@ -259,6 +267,8 @@ export class SettingsService {
         return this.handleUpdateSource(action, payload);
       case "set-board-status-visibility":
         return this.handleBoardStatusVisibility(payload);
+      case "set-section-order":
+        return this.handleSectionOrder(payload);
       default:
         throw new Error(`Unknown settings action: ${action}`);
     }
@@ -271,7 +281,7 @@ export class SettingsService {
   ): Promise<SettingsActionResult> {
     switch (action) {
       case "open-extension-settings":
-        await this.executeCommand("workbench.action.openSettings", "@ext:agendo.agendo");
+        await this.executeCommand("workbench.action.openSettings", "@ext:jakemorgeson.agendo");
         return { success: true, reload: false };
       case "open-board":
         if (scope !== undefined && scope !== "todos" && scope !== "code-scanning") {
@@ -377,6 +387,14 @@ export class SettingsService {
       this.scanningTreeProvider.refresh();
       return { success: true };
     }
+    if (obj.action === "set-sessions-enabled") {
+      await this.set(Settings.SessionsEnabled, enabled);
+      return { success: true };
+    }
+    if (obj.action === "set-mcp-problems-enabled") {
+      await this.set(Settings.McpProblemsEnabled, enabled);
+      return { success: true };
+    }
     await this.set(Settings.CodeScanningSortByDate, enabled);
     this.scanningTreeProvider.refresh();
     return { success: true };
@@ -464,6 +482,14 @@ export class SettingsService {
       await this.setDefault(Settings.ShowAskAgent, enabled);
       return { success: true };
     }
+    if (action === "set-mcp-result-format") {
+      const format = this.requireString(payload, "value");
+      if (format !== "toon" && format !== "json") {
+        throw new Error("MCP result format must be TOON or JSON");
+      }
+      await this.setDefault(Settings.McpResultFormat, format);
+      return { success: true };
+    }
     const mode = this.requireString(payload, "value");
     if (!isViewMode(mode)) {
       throw new Error(`Invalid default preview mode: ${mode}`);
@@ -503,6 +529,37 @@ export class SettingsService {
     await provider.setStatusVisibility(status, visible);
     provider.refresh();
     return { success: true };
+  }
+
+  /**
+   * Persist one status's section order. The saved order is normalized against
+   * the shared section universe (unknown ids dropped, missing sections appended
+   * in default order) and merged into the workspace-scoped setting per status,
+   * so other statuses keep independent orders and the canvas needs no reload.
+   */
+  private async handleSectionOrder(payload: unknown): Promise<SettingsActionResult> {
+    const status = this.requireTodoStatus(payload, "status");
+    const order = this.requireObject(payload).order;
+    if (!Array.isArray(order) || order.some((id) => typeof id !== "string")) {
+      throw new TypeError("Missing or invalid section order: expected an array of section ids");
+    }
+    const saved = this.getSectionOrders();
+    saved[status] = normalizeSectionOrder(status, order);
+    await this.set(Settings.CanvasSectionOrder, saved);
+    return { success: true, reload: false };
+  }
+
+  /** Saved per-status section orders for the canvas; malformed entries are skipped. */
+  getSectionOrders(): Record<string, string[]> {
+    const raw = this.get<unknown>(Settings.CanvasSectionOrder);
+    const result: Record<string, string[]> = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return result;
+    for (const [status, order] of Object.entries(raw as Record<string, unknown>)) {
+      if (!isTodoStatus(status)) continue;
+      if (!Array.isArray(order) || order.some((id) => typeof id !== "string")) continue;
+      result[status] = [...order];
+    }
+    return result;
   }
 
   private requireString(payload: unknown, key: string): string {
@@ -628,6 +685,8 @@ export interface SettingsInfo {
     showDependencyNodes: boolean;
     codeScanningSortByDate: boolean;
     criteriaChangesEnabled: boolean;
+    sessionsEnabled: boolean;
+    mcpProblemsEnabled: boolean;
     skillUpdateCheck: boolean;
     skillUpdateSource: string;
     canvasUpdateSource: string;
@@ -638,6 +697,7 @@ export interface SettingsInfo {
     viewMode: string;
     skillUpdateCheck: boolean;
     showAskAgent: boolean;
+    mcpResultFormat: "toon" | "json";
   };
   boards: Array<{
     scope: "todos" | "code-scanning";

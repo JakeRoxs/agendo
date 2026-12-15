@@ -28,6 +28,7 @@ const CANVAS_FILES = [
   "extension.mjs",
   "server.mjs",
   "settings.mjs",
+  "sectionOrder.mjs",
   "statusLifecycle.js",
   "todos.mjs",
   "page.mjs",

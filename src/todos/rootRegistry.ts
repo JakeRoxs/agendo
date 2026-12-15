@@ -3,7 +3,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { ConfigService } from "./configService";
 import { TodoRepository } from "./todoRepository";
-import type { Todo } from "./todoModel";
+import { todoIdFromFileName, type Todo } from "./todoModel";
 import type { BoardReturnTarget } from "./workspaceNavigation";
 import { InMemoryMemento } from "./inMemoryMemento";
 
@@ -225,7 +225,7 @@ export class TodoRootRegistry {
       : descriptor.uri.fsPath;
     const rootMode = descriptor.source === "workspace" ? "workspace" : "manual";
     config.setCanvasOpener(async (uri, returnTo) => {
-      const todoId = /^((?:cql-|sq-)?\d{3,})-/.exec(path.basename(uri.fsPath))?.[1];
+      const todoId = todoIdFromFileName(path.basename(uri.fsPath));
       if (!todoId || !workspaceRoot) {
         return false;
       }

@@ -35,6 +35,7 @@
   }
 
   for (const link of document.querySelectorAll('[data-open]')) {
+    if (link.closest('[data-history-menu]')) continue;
     link.addEventListener('click', async () => {
       try {
         const res = await post('/open', { todoId: link.dataset.open });
@@ -59,6 +60,7 @@
   });
 
   for (const button of document.querySelectorAll('[data-open-group]')) {
+    if (button.closest('[data-history-menu]')) continue;
     button.addEventListener('click', async () => {
       try {
         const res = await post('/open', { view: { kind: 'group', groupName: button.dataset.openGroup } });
@@ -71,6 +73,7 @@
   }
 
   for (const button of document.querySelectorAll('[data-open-board]')) {
+    if (button.closest('[data-history-menu]')) continue;
     button.addEventListener('click', async () => {
       try {
         const res = await post('/open', { view: { kind: 'board', scope: button.dataset.openBoard } });
@@ -83,6 +86,7 @@
   }
 
   for (const button of document.querySelectorAll('[data-open-digest]')) {
+    if (button.closest('[data-history-menu]')) continue;
     button.addEventListener('click', async () => {
       try {
         const res = await post('/open', { view: { kind: 'digest', scope: button.dataset.openDigest } });
@@ -512,46 +516,222 @@
     });
   }
 
-  // Recent views dropdown
-  const titleButton = document.querySelector('[data-toggle-recent]');
-  const recentDropdown = document.querySelector('[data-recent-dropdown]');
-  if (titleButton && recentDropdown) {
-    titleButton.addEventListener('click', () => {
-      const expanded = titleButton.getAttribute('aria-expanded') === 'true';
-      titleButton.setAttribute('aria-expanded', String(!expanded));
-      recentDropdown.hidden = expanded;
+  // Omnibox: search todos or run commands (leading ">"). Suggestions are built
+  // with DOM APIs only, so untrusted titles never pass through innerHTML.
+  const omniboxInput = document.querySelector('[data-omnibox-input]');
+  const omniboxList = document.querySelector('[data-omnibox-list]');
+  const OMNIBOX_COMMANDS = [
+    { label: 'Open Settings', run: () => { location.href = '/settings'; } },
+    { label: 'Open extension settings', run: () => requestJson('/settings/action', { action: 'open-extension-settings' }) },
+    { label: 'Open Todos Board', run: async () => { const res = await post('/open', { view: { kind: 'board', scope: 'todos' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
+    { label: 'Open Code Scanning Board', run: async () => { const res = await post('/open', { view: { kind: 'board', scope: 'code-scanning' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
+    { label: 'Open Task Digest', run: async () => { const res = await post('/open', { view: { kind: 'digest', scope: 'todos' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
+    { label: 'Open Code Scanning Digest', run: async () => { const res = await post('/open', { view: { kind: 'digest', scope: 'code-scanning' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
+  ];
+  let omniboxItems = [];
+  let omniboxActive = -1;
+  let omniboxSearchTimer = null;
+  let omniboxSearchController = null;
+  let omniboxRequestSeq = 0;
+
+  const omniboxCancelSearch = () => {
+    omniboxSearchController?.abort();
+    omniboxSearchController = null;
+    omniboxRequestSeq++;
+  };
+
+  const omniboxClose = () => {
+    clearTimeout(omniboxSearchTimer);
+    omniboxCancelSearch();
+    if (omniboxList) { omniboxList.hidden = true; omniboxList.textContent = ''; }
+    omniboxItems = [];
+    omniboxActive = -1;
+    omniboxInput?.setAttribute('aria-expanded', 'false');
+    omniboxInput?.removeAttribute('aria-activedescendant');
+  };
+
+  const omniboxSetActive = index => {
+    omniboxActive = index;
+    const options = [...(omniboxList?.querySelectorAll('[role="option"]') ?? [])];
+    options.forEach((option, i) => {
+      const active = i === index;
+      option.classList.toggle('active', active);
+      option.setAttribute('aria-selected', String(active));
     });
-    
-    // Close dropdown when clicking outside
-    document.addEventListener('click', (event) => {
-      if (!titleButton.contains(event.target) && !recentDropdown.contains(event.target)) {
-        titleButton.setAttribute('aria-expanded', 'false');
-        recentDropdown.hidden = true;
+    if (index >= 0 && options[index]) {
+      omniboxInput?.setAttribute('aria-activedescendant', options[index].id);
+      options[index].scrollIntoView({ block: 'nearest' });
+    } else {
+      omniboxInput?.removeAttribute('aria-activedescendant');
+    }
+  };
+
+  const omniboxExecute = async item => {
+    if (!item?.run) return;
+    omniboxClose();
+    try {
+      await item.run();
+    } catch (err) {
+      message.textContent = 'Could not run command: ' + err.message;
+    }
+  };
+
+  const commandItems = query => {
+    const text = query.replace(/^>\s*/, '').trim().toLowerCase();
+    return OMNIBOX_COMMANDS
+      .filter(command => !text || command.label.toLowerCase().includes(text))
+      .map(command => ({ label: command.label, detail: 'Command', run: command.run }));
+  };
+
+  const omniboxRender = items => {
+    omniboxItems = items;
+    omniboxActive = -1;
+    omniboxInput?.removeAttribute('aria-activedescendant');
+    if (!omniboxList) return;
+    omniboxList.textContent = '';
+    for (const [index, item] of items.entries()) {
+      const option = document.createElement('li');
+      option.id = `omnibox-option-${index}`;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', 'false');
+      option.className = 'omnibox-option';
+      const label = document.createElement('span');
+      label.className = 'omnibox-option-label';
+      label.textContent = item.label;
+      option.append(label);
+      if (item.detail) {
+        const detail = document.createElement('span');
+        detail.className = 'omnibox-option-detail';
+        detail.textContent = item.detail;
+        option.append(detail);
       }
+      option.addEventListener('click', () => omniboxExecute(item));
+      option.addEventListener('mouseenter', () => omniboxSetActive(index));
+      omniboxList.append(option);
+    }
+    if (items.length) {
+      omniboxList.hidden = false;
+      omniboxInput?.setAttribute('aria-expanded', 'true');
+    } else {
+      omniboxClose();
+    }
+  };
+
+  const omniboxSearch = async query => {
+    const text = query.trim();
+    if (!text) { omniboxRender(commandItems('')); return; }
+    const seq = ++omniboxRequestSeq;
+    omniboxSearchController?.abort();
+    const controller = new AbortController();
+    omniboxSearchController = controller;
+    try {
+      const res = await fetch('/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agendo-Canvas': '1' },
+        body: JSON.stringify({ query: text }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      if (seq !== omniboxRequestSeq) return;
+      const list = Array.isArray(data) ? data : (data.results ?? data.todos ?? []);
+      const results = list.map(item => {
+        const id = item.todoId ?? item.id;
+        return {
+          label: id ? `#${id} ${item.title ?? ''}`.trim() : (item.title ?? ''),
+          detail: item.status ?? '',
+          run: async () => { const opened = await post('/open', { todoId: id }); if (!opened.ok) throw new Error(await opened.text()); location.reload(); },
+        };
+      });
+      omniboxRender(results);
+    } catch (err) {
+      if (err.name !== 'AbortError' && seq === omniboxRequestSeq) message.textContent = 'Search failed: ' + err.message;
+    }
+  };
+
+  omniboxInput?.addEventListener('input', () => {
+    const query = omniboxInput.value;
+    clearTimeout(omniboxSearchTimer);
+    if (query.startsWith('>') || !query.trim()) { omniboxCancelSearch(); omniboxRender(commandItems(query)); return; }
+    omniboxSearchTimer = setTimeout(() => { void omniboxSearch(query); }, 250);
+  });
+
+  omniboxInput?.addEventListener('focus', () => {
+    const query = omniboxInput.value;
+    if (query.startsWith('>') || !query.trim()) { clearTimeout(omniboxSearchTimer); omniboxCancelSearch(); omniboxRender(commandItems(query)); return; }
+    if (!query.trim()) { omniboxRender(commandItems('')); return; }
+    void omniboxSearch(query);
+  });
+
+  omniboxInput?.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!omniboxItems.length) return;
+      event.preventDefault();
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      let next = omniboxActive + delta;
+      if (next < 0) next = omniboxItems.length - 1;
+      if (next >= omniboxItems.length) next = 0;
+      omniboxSetActive(next);
+    } else if (event.key === 'Enter') {
+      const item = omniboxItems[omniboxActive];
+      if (item) { event.preventDefault(); void omniboxExecute(item); }
+    } else if (event.key === 'Escape' && !omniboxList?.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      omniboxClose();
+    }
+  });
+
+  document.addEventListener('click', event => {
+    if (omniboxList?.hidden) return;
+    const target = event.target;
+    if (!(target instanceof Element) || !target.closest('[data-omnibox]')) omniboxClose();
+  });
+
+  // Back/Forward context menus: right-click or the ContextMenu key opens the
+  // directional history list; selecting an entry jumps via /nav {index}.
+  const closeHistoryMenus = () => {
+    for (const menu of document.querySelectorAll('[data-history-menu]')) menu.hidden = true;
+  };
+  for (const button of document.querySelectorAll('[data-nav]')) {
+    const menu = document.querySelector(`[data-history-menu="${button.dataset.nav}"]`);
+    if (!menu) continue;
+    const items = [...menu.querySelectorAll('[data-history-index]')];
+    const openMenu = () => {
+      closeHistoryMenus();
+      menu.hidden = false;
+      items[0]?.focus();
+    };
+    const toggleMenu = () => { if (menu.hidden) openMenu(); else { menu.hidden = true; button.focus(); } };
+    button.addEventListener('contextmenu', event => { event.preventDefault(); toggleMenu(); });
+    button.addEventListener('keydown', event => {
+      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) { event.preventDefault(); toggleMenu(); }
     });
-    
-    // Handle recent item clicks
-    recentDropdown.querySelectorAll('.recent-item').forEach(item => {
+    for (const [index, item] of items.entries()) {
       item.addEventListener('click', async () => {
-        recentDropdown.hidden = true;
-        titleButton.setAttribute('aria-expanded', 'false');
+        menu.hidden = true;
+        button.focus();
         try {
-          if (item.dataset.openBoard) {
-            await post('/open', { view: { kind: 'board', scope: item.dataset.openBoard } });
-          } else if (item.dataset.openGroup) {
-            await post('/open', { view: { kind: 'group', groupName: item.dataset.openGroup } });
-          } else if (item.dataset.openDigest) {
-            await post('/open', { view: { kind: 'digest', scope: item.dataset.openDigest } });
-          } else if (item.dataset.open) {
-            await post('/open', { todoId: item.dataset.open });
-          }
+          const res = await post('/nav', { index: Number(item.dataset.historyIndex) });
+          if (!res.ok) throw new Error(await res.text());
           location.reload();
         } catch (err) {
-          message.textContent = 'Could not open: ' + err.message;
+          message.textContent = 'Could not navigate: ' + err.message;
         }
       });
-    });
+      item.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { event.preventDefault(); menu.hidden = true; button.focus(); }
+        else if (event.key === 'ArrowDown' && index < items.length - 1) { event.preventDefault(); items[index + 1].focus(); }
+        else if (event.key === 'ArrowUp') { event.preventDefault(); if (index > 0) items[index - 1].focus(); else button.focus(); }
+      });
+    }
   }
+  document.addEventListener('click', event => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (!target.closest('[data-history-menu]') && !target.closest('[data-nav]')) closeHistoryMenus();
+  });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeHistoryMenus(); });
 
   // Sections start open (dependencies open only when something needs attention); a manual
   // toggle is remembered per todo, so each todo keeps its own layout when you come back to it.
@@ -574,6 +754,140 @@
       target.querySelector('summary')?.focus();
       target.scrollIntoView({ block: 'start' });
     });
+  }
+
+  // Section reordering: drag a handle, or focus one and press arrow up/down.
+  // The resulting order is saved per status in workspace settings, so every
+  // todo in that status shares it and other statuses keep independent orders.
+  // A failed save restores the previous arrangement.
+  const sectionHandles = [...document.querySelectorAll('[data-section-handle]')];
+  if (sectionHandles.length) {
+    const status = document.body.dataset.status;
+    const sectionOf = handle => handle.closest('section');
+    const orderedHandles = () => [...document.querySelectorAll('[data-section-handle]')];
+    const orderFromDom = () => orderedHandles().map(handle => handle.dataset.sectionHandle);
+    const save = async () => {
+      const res = await post('/settings/action', { action: 'set-section-order', status, order: orderFromDom() });
+      if (!res.ok) throw new Error(await res.text());
+    };
+    const restore = previous => {
+      const byId = new Map(orderedHandles().map(handle => [handle.dataset.sectionHandle, sectionOf(handle)]));
+      for (const id of previous) {
+        const section = byId.get(id);
+        if (section) section.parentElement.appendChild(section);
+      }
+    };
+    let saving = false;
+    const commit = async previous => {
+      // One save at a time: reorder input is ignored while a save is pending,
+      // so a late response or failure can never roll back or stale a newer move.
+      saving = true;
+      message.textContent = 'Saving section order…';
+      try {
+        await save();
+        message.textContent = 'Section order saved for ' + status + ' todos.';
+      } catch (err) {
+        restore(previous);
+        message.textContent = 'Could not save section order: ' + err.message;
+      } finally {
+        saving = false;
+      }
+    };
+    let dragged = null;
+    let dragOrder = null;
+    let dropTarget = null;
+    const setDropTarget = target => {
+      if (dropTarget === target) return;
+      dropTarget?.classList.remove('drop-target');
+      dropTarget = target;
+      dropTarget?.classList.add('drop-target');
+    };
+    const clearDropTarget = () => setDropTarget(null);
+    for (const handle of sectionHandles) {
+      const section = sectionOf(handle);
+      handle.addEventListener('dragstart', event => {
+        if (saving) {
+          event.preventDefault();
+          return;
+        }
+        dragged = section;
+        dragOrder = orderFromDom();
+        event.dataTransfer?.setData('text/plain', handle.dataset.sectionHandle);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+        section.classList.add('dragging');
+      });
+      handle.addEventListener('dragend', () => {
+        dragged?.classList.remove('dragging');
+        dragged = null;
+        clearDropTarget();
+      });
+      // A plain click on the handle must not toggle the section underneath it.
+      handle.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      handle.addEventListener('keydown', event => {
+        if (saving) {
+          event.preventDefault();
+          return;
+        }
+        const handles = orderedHandles();
+        const index = handles.indexOf(handle);
+        if (event.key === 'ArrowUp' && index > 0) {
+          event.preventDefault();
+          const previous = orderFromDom();
+          const target = sectionOf(handles[index - 1]);
+          target.parentElement.insertBefore(section, target);
+          handle.focus();
+          void commit(previous);
+        } else if (event.key === 'ArrowDown' && index < handles.length - 1) {
+          event.preventDefault();
+          const previous = orderFromDom();
+          const target = sectionOf(handles[index + 1]);
+          target.parentElement.insertBefore(section, target.nextSibling);
+          handle.focus();
+          void commit(previous);
+        }
+      });
+    }
+    for (const handle of sectionHandles) {
+      const section = sectionOf(handle);
+      section.addEventListener('dragover', event => {
+        if (!dragged || section === dragged || saving) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        setDropTarget(section);
+      });
+      section.addEventListener('dragleave', event => {
+        // dragleave bubbles from descendants while the pointer is still inside
+        // this section; keep the target active until it actually exits.
+        if (event.relatedTarget && section.contains(event.relatedTarget)) return;
+        if (dropTarget === section) clearDropTarget();
+      });
+      section.addEventListener('drop', event => {
+        if (!dragged || section === dragged) return;
+        if (saving) {
+          // A keyboard move may have started a save while this drag was
+          // active. Reject the drop and cancel the drag instead of starting
+          // an overlapping commit or rolling back to the pre-save order.
+          dragged.classList.remove('dragging');
+          dragged = null;
+          dragOrder = null;
+          clearDropTarget();
+          return;
+        }
+        event.preventDefault();
+        const rect = section.getBoundingClientRect();
+        const after = event.clientY >= rect.top + rect.height / 2;
+        const moving = dragged;
+        moving.classList.remove('dragging');
+        clearDropTarget();
+        section.parentElement.insertBefore(moving, after ? section.nextSibling : section);
+        const previous = dragOrder;
+        dragOrder = null;
+        void commit(previous);
+      });
+    }
   }
 
   const logs = document.getElementById('work-log-entries');

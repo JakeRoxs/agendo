@@ -8,6 +8,7 @@ import {
   parseTodo,
   SCANNING_ID_PREFIX,
   TERMINAL_STATUSES,
+  type ScanningSource,
   type Todo,
   type TodoViewScope,
 } from "./todoModel";
@@ -228,7 +229,7 @@ export class TodoRepository implements vscode.Disposable {
   }
 
   /** Highest numeric ID in one namespace; scanner IDs never advance regular IDs. */
-  getMaxId(source?: "codeql" | "sonarqube"): number {
+  getMaxId(source?: ScanningSource): number {
     return this.todos.reduce((max, todo) => {
       const prefix = source ? `${SCANNING_ID_PREFIX[source]}-` : "";
       if (source && !todo.id.startsWith(prefix)) {

@@ -50,20 +50,62 @@ suite("separate todo and code-scanning views", () => {
     onDidChange: () => new vscode.Disposable(() => {}),
   } as unknown as TodoRepository;
 
-  test("manifest keeps two todo views and exposes Settings from the Todos toolbar", async () => {
+  test("manifest keeps two todo views, inline Settings for both, and equal initial sizes", async () => {
     const manifest = JSON.parse(
       await readFile(path.resolve(__dirname, "../../package.json"), "utf8"),
     );
+    const views = manifest.contributes.views["agendo-container"] as Array<{
+      id: string;
+      initialSize?: number;
+    }>;
     assert.deepStrictEqual(
-      manifest.contributes.views["agendo-container"].map((view: { id: string }) => view.id),
+      views.map((view) => view.id),
       ["agendo.todos", "agendo.codeScanning"],
     );
-    assert.ok(
-      manifest.contributes.menus["view/title"].some(
-        (entry: { command: string; when?: string }) =>
-          entry.command === Command.OpenSettings && entry.when === "view == agendo.todos",
-      ),
+    const [todosView, scanningView] = views;
+    assert.ok(todosView.initialSize && todosView.initialSize > 0);
+    assert.strictEqual(
+      scanningView.initialSize,
+      todosView.initialSize,
+      "fresh layouts must start both views at equal weight",
     );
+    const settingsEntries = manifest.contributes.menus["view/title"].filter(
+      (entry: { command: string }) => entry.command === Command.OpenSettings,
+    );
+    assert.strictEqual(settingsEntries.length, 2, "exactly one Settings contribution per view");
+    const todosSettings = settingsEntries.filter(
+      (entry: { when?: string }) => entry.when === "view == agendo.todos",
+    );
+    assert.strictEqual(todosSettings.length, 1, "Todos needs one Settings entry");
+    const todosGroup = String(todosSettings[0].group);
+    assert.ok(
+      todosGroup.startsWith("navigation"),
+      `Todos Settings belongs in the inline navigation group, got ${todosGroup}`,
+    );
+    assert.deepStrictEqual(
+      todosSettings[0].args,
+      ["todos"],
+      "Todos Settings must carry its scope for return navigation",
+    );
+    const scanningSettings = settingsEntries.filter(
+      (entry: { when?: string }) => entry.when === "view == agendo.codeScanning",
+    );
+    assert.strictEqual(scanningSettings.length, 1, "Code Scanning needs one Settings entry");
+    assert.deepStrictEqual(
+      scanningSettings[0].args,
+      ["code-scanning"],
+      "Code Scanning Settings must carry its scope for return navigation",
+    );
+    assert.ok(
+      String(scanningSettings[0].group).startsWith("navigation"),
+      "Code Scanning Settings belongs in the inline navigation group",
+    );
+    for (const entry of settingsEntries) {
+      assert.ok(
+        !String(entry.group).startsWith("2_config"),
+        `Settings should not be duplicated in overflow for ${entry.when}`,
+      );
+    }
     const contributed = new Set(
       manifest.contributes.commands.map((command: { command: string }) => command.command),
     );
@@ -87,6 +129,22 @@ suite("separate todo and code-scanning views", () => {
     assert.ok(matchesTodoScope(todos[0], "todos"));
     assert.ok(!matchesTodoScope(todos[1], "todos"));
     assert.ok(matchesTodoScope(todos[2], "code-scanning"));
+  });
+
+  test("fossa- prefixed and folder-classified todos are scanner todos in the code-scanning scope only", () => {
+    const byFolder = fixture("fossa-001", "code-scanning/fossa");
+    const byPrefix = fixture("fossa-002", "");
+    assert.strictEqual(getTodoSource(byFolder), "fossa");
+    assert.strictEqual(getTodoSource(byPrefix), "fossa");
+    assert.ok(matchesTodoScope(byFolder, "code-scanning"));
+    assert.ok(!matchesTodoScope(byFolder, "todos"));
+    assert.ok(!matchesTodoScope(byPrefix, "todos"));
+    assert.ok(matchesTodoScope(byPrefix, "code-scanning"));
+    // Folder classification wins over a conflicting prefix.
+    assert.strictEqual(
+      getTodoSource({ ...byPrefix, folder: "code-scanning/sonarqube" }),
+      "sonarqube",
+    );
   });
 
   test("regular tree excludes scanner todos; scanning tree groups source before normal status and priority", () => {
@@ -202,6 +260,43 @@ suite("separate todo and code-scanning views", () => {
       todos.map((todo) => filter.matches(todo)),
       [true, true, true],
     );
+  });
+
+  test("fossa source filter selects only FOSSA todos in the scanning scope", async () => {
+    const fossaTodo = fixture("fossa-001", "code-scanning/fossa");
+    const mixed = [todos[0], todos[1], todos[2], fossaTodo];
+    const filter = new FilterService(memoryState());
+    await filter.set({ sources: ["fossa"] });
+    assert.deepStrictEqual(
+      mixed.map((todo) => filter.matches(todo)),
+      [false, false, false, true],
+    );
+    // The scanning tree renders a FOSSA source group for the filtered set.
+    const scanning = new TodoTreeProvider(
+      {
+        ...repository,
+        getTodos: () => mixed,
+      } as unknown as TodoRepository,
+      filter,
+      new TreeStateService(memoryState()),
+      undefined,
+      "code-scanning",
+    );
+    const sources = scanning.getChildren();
+    assert.deepStrictEqual(
+      sources.map((node) => scanning.getTreeItem(node).label),
+      ["FOSSA (1)"],
+    );
+    const statuses = scanning.getChildren(sources[0]);
+    assert.strictEqual(statuses.length, 1);
+    const priorities = scanning.getChildren(statuses[0]);
+    const leaves = scanning.getChildren(priorities[0]);
+    assert.strictEqual(leaves.length, 1);
+    assert.strictEqual(leaves[0].kind, "todo");
+    if (leaves[0].kind === "todo") {
+      assert.strictEqual(leaves[0].todo.id, "fossa-001");
+      assert.strictEqual(getTodoSource(leaves[0].todo), "fossa");
+    }
   });
 
   test("cross-source blockers do not hide scanner todos in dependency mode", () => {

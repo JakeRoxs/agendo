@@ -66,6 +66,27 @@ suite("todo repository active root", () => {
     assert.strictEqual(todos[0].title, "Test Todo");
   });
 
+  test("fossa scanner todos are discovered and keep their own ID namespace", async () => {
+    const folder = vscode.Uri.joinPath(root, "code-scanning", "fossa");
+    await vscode.workspace.fs.createDirectory(folder);
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(folder, buildFileName("fossa-007", "pending", "p2", "license-finding")),
+      Buffer.from("---\nstatus: pending\npriority: p2\n---\n# License Finding\n"),
+    );
+
+    await repository.refresh();
+    const todos = repository.getTodos();
+    assert.strictEqual(todos.length, 1);
+    assert.strictEqual(todos[0].id, "fossa-007");
+    assert.strictEqual(todos[0].folder, "code-scanning/fossa");
+
+    // The fossa sequence is independent from regular and other scanner IDs.
+    assert.strictEqual(repository.getMaxId(), 0);
+    assert.strictEqual(repository.getMaxId("fossa"), 7);
+    assert.strictEqual(repository.getMaxId("codeql"), 0);
+    assert.strictEqual(repository.getMaxId("sonarqube"), 0);
+  });
+
   test("copySnapshotFrom mirrors a same-root scan and rejects a different root", async () => {
     const fileName = buildFileName("004", "pending", "p3", "snapshot-copy");
     await vscode.workspace.fs.createDirectory(root);

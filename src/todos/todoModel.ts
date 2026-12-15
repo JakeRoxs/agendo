@@ -15,20 +15,24 @@ export const TODO_STATUSES: TodoStatus[] = STATUSES as unknown as TodoStatus[];
 export const TODO_PRIORITIES: TodoPriority[] = PRIORITIES as unknown as TodoPriority[];
 export const ACTIVE_STATUSES: TodoStatus[] = SharedActiveStatuses as unknown as TodoStatus[];
 export const TERMINAL_STATUSES: TodoStatus[] = SharedTerminalStatuses as unknown as TodoStatus[];
-export const SCANNING_ID_PREFIX = { codeql: "cql", sonarqube: "sq" } as const;
+export const SCANNING_ID_PREFIX = { codeql: "cql", sonarqube: "sq", fossa: "fossa" } as const;
 export type ScanningSource = keyof typeof SCANNING_ID_PREFIX;
+export const SCANNING_SOURCES = Object.keys(SCANNING_ID_PREFIX) as ScanningSource[];
+export const SCANNING_SOURCE_LABEL: Record<ScanningSource, string> = {
+  codeql: "CodeQL",
+  sonarqube: "SonarQube",
+  fossa: "FOSSA",
+};
 export type TodoViewScope = "todos" | "code-scanning";
 
 /** Scanning todos retain their source's own lifecycle folders. */
 export function codeScanningBase(folder: string): string | undefined {
-  return /^(code-scanning\/(?:codeql|sonarqube))(?:\/|$)/.exec(folder)?.[1];
+  return /^(code-scanning\/(?:codeql|sonarqube|fossa))(?:\/|$)/.exec(folder)?.[1];
 }
 
 export function getTodoSource(todo: Todo): ScanningSource | undefined {
   const folderSource = codeScanningBase(todo.folder)?.split("/")[1];
-  if (folderSource === "codeql" || folderSource === "sonarqube") {
-    return folderSource;
-  }
+  if (folderSource && folderSource in SCANNING_ID_PREFIX) return folderSource as ScanningSource;
   return (Object.keys(SCANNING_ID_PREFIX) as ScanningSource[]).find((source) =>
     todo.id.startsWith(`${SCANNING_ID_PREFIX[source]}-`),
   );
@@ -40,7 +44,7 @@ export function matchesTodoScope(todo: Todo, scope: TodoViewScope): boolean {
 
 /** Parsed representation of a single todo markdown file. */
 export interface Todo {
-  /** Zero-padded issue id, e.g. "060", "cql-001", or "sq-001". */
+  /** Zero-padded issue id, e.g. "060", "cql-001", "sq-001", or "fossa-001". */
   id: string;
   status: TodoStatus;
   priority: TodoPriority;
@@ -105,6 +109,15 @@ export function getBlockedBy(todo: Todo, allTodos: readonly Todo[]): string[] {
 /** True when a filename matches the Agendo naming contract. */
 export function isTodoFileName(fileName: string): boolean {
   return FILENAME_RE.test(fileName);
+}
+
+/**
+ * Extract the todo id (including any scanner prefix, e.g. `sq-001`) from a
+ * filename that matches the Agendo naming contract. Returns undefined when
+ * the filename does not match.
+ */
+export function todoIdFromFileName(fileName: string): string | undefined {
+  return FILENAME_RE.exec(fileName)?.[1];
 }
 
 /** Normalize a todo description into a safe filename segment. */

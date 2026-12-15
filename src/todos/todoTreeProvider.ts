@@ -7,6 +7,8 @@ import { collisionDetails, findTodoCollisions, type TodoCollision } from "./todo
 import {
   getTodoSource,
   matchesTodoScope,
+  SCANNING_SOURCES,
+  SCANNING_SOURCE_LABEL,
   type ScanningSource,
   TODO_PRIORITIES,
   type Todo,
@@ -263,7 +265,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       case "source": {
         const key = getTreeNodeKey(node);
         const item = new vscode.TreeItem(
-          `${node.source === "codeql" ? "CodeQL" : "SonarQube"} (${node.count})`,
+          `${SCANNING_SOURCE_LABEL[node.source]} (${node.count})`,
           key && this.treeState.isCollapsed(key)
             ? vscode.TreeItemCollapsibleState.Collapsed
             : vscode.TreeItemCollapsibleState.Expanded,
@@ -462,7 +464,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
 
   private getRootChildren(todos: Todo[], groupBy: string): TreeNode[] {
     if (this.scope === "code-scanning" && groupBy === "status") {
-      return (["codeql", "sonarqube"] as const).flatMap((source) => {
+      return SCANNING_SOURCES.flatMap((source) => {
         const count = todos.filter((todo) => getTodoSource(todo) === source).length;
         return count ? [{ kind: "source" as const, source, count }] : [];
       });
@@ -490,7 +492,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     const inStatus = todos.filter(
       (t) => t.status === node.status && (!node.source || getTodoSource(t) === node.source),
     );
-    const sourceGroup = node.source === "codeql" ? "CodeQL" : "SonarQube";
+    const sourceGroup = node.source ? SCANNING_SOURCE_LABEL[node.source] : undefined;
     const grouped = inStatus.filter((t) => t.group && (!node.source || t.group !== sourceGroup));
     const ungrouped = inStatus.filter((t) => !t.group || (node.source && t.group === sourceGroup));
 

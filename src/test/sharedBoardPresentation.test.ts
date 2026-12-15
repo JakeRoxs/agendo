@@ -416,6 +416,80 @@ suite("shared board presentation", () => {
     }
   });
 
+  test("status filter reveals a manually hidden section without changing saved visibility", async () => {
+    const state = memoryState();
+    const repo = makeRepository(allTodos);
+    const filter = new FilterService(memoryState());
+    const status = {} as unknown as StatusService;
+    const board = new BoardViewProvider(repo, filter, status, state);
+    try {
+      await board.handleCanvasMessage({ type: "hideStatus", status: "ready" });
+      assert.deepStrictEqual(
+        board.getSnapshot().columns.map((c) => c.status),
+        ["pending", "in-progress", "backlogged", "completed", "cancelled"],
+        "Ready stays hidden before filtering",
+      );
+      await filter.set({ statuses: ["ready"] });
+      const filtered = board.getSnapshot();
+      assert.deepStrictEqual(
+        filtered.columns.map((c) => c.status),
+        ["ready"],
+        "Selected hidden section renders while its status filter is active",
+      );
+      assert.strictEqual(filtered.filtersActive, true);
+      assert.deepStrictEqual(
+        state.get("agendo.board.hiddenStatuses"),
+        ["ready"],
+        "Filtering must not rewrite the persisted hidden preference",
+      );
+      await filter.clear();
+      const restored = board.getSnapshot();
+      assert.deepStrictEqual(
+        restored.columns.map((c) => c.status),
+        ["pending", "in-progress", "backlogged", "completed", "cancelled"],
+        "Clearing filters re-applies the saved hidden preference",
+      );
+      assert.deepStrictEqual(restored.hiddenStatuses, ["ready"]);
+    } finally {
+      board.dispose();
+    }
+  });
+
+  test("status filter narrows columns without changing saved hide preferences", async () => {
+    const state = memoryState();
+    const repo = makeRepository(allTodos);
+    const filter = new FilterService(memoryState());
+    const status = {} as unknown as StatusService;
+    const board = new BoardViewProvider(repo, filter, status, state);
+    try {
+      await board.handleCanvasMessage({ type: "hideStatus", status: "backlogged" });
+      await filter.set({ statuses: ["ready"] });
+      const filtered = board.getSnapshot();
+      assert.deepStrictEqual(
+        filtered.columns.map((c) => c.status),
+        ["ready"],
+        "Only the matching status section may render",
+      );
+      assert.strictEqual(filtered.filtersActive, true);
+      assert.deepStrictEqual(
+        state.get("agendo.board.hiddenStatuses"),
+        ["backlogged"],
+        "Filtering must not rewrite saved visibility",
+      );
+      await filter.clear();
+      const restored = board.getSnapshot();
+      assert.deepStrictEqual(
+        restored.columns.map((c) => c.status),
+        ["pending", "in-progress", "ready", "completed", "cancelled"],
+        "Clearing restores sections minus the manually hidden one",
+      );
+      assert.strictEqual(restored.filtersActive, false);
+      assert.deepStrictEqual(restored.hiddenStatuses, ["backlogged"]);
+    } finally {
+      board.dispose();
+    }
+  });
+
   test("provider hideEmptyColumns preference affects snapshot", async () => {
     const state = memoryState();
     const repo = makeRepository([regularTodo]);
@@ -501,11 +575,14 @@ suite("shared board presentation", () => {
       const snapshot = board.getSnapshot();
       assert.strictEqual(snapshot.scope, "code-scanning");
       assert.ok(snapshot.sections);
-      assert.strictEqual(snapshot.sections.length, 2);
-      assert.strictEqual(snapshot.sections[0].source, "codeql");
-      assert.strictEqual(snapshot.sections[0].label, "CodeQL");
-      assert.strictEqual(snapshot.sections[1].source, "sonarqube");
-      assert.strictEqual(snapshot.sections[1].label, "SonarQube");
+      assert.deepStrictEqual(
+        snapshot.sections.map(({ source, label }) => [source, label]),
+        [
+          ["codeql", "CodeQL"],
+          ["sonarqube", "SonarQube"],
+          ["fossa", "FOSSA"],
+        ],
+      );
     } finally {
       board.dispose();
     }
@@ -708,7 +785,7 @@ suite("shared board presentation", () => {
     assert.doesNotThrow(() => new Script(httpScript));
   });
 
-  test("shared browser script renders snapshots and emits actions through a non-VS-Code host", () => {
+  test("shared browser script renders snapshots and emits actions through a non-VS-Code host", async () => {
     const textFromMarkup = (markup: string): string => {
       let text = "";
       let insideTag = false;
@@ -787,9 +864,10 @@ suite("shared board presentation", () => {
       },
     });
     assert.deepStrictEqual(JSON.parse(JSON.stringify(sent)), [{ type: "ready" }]);
+    const filter = new FilterService(memoryState());
     const provider = new BoardViewProvider(
       makeRepository(allTodos),
-      new FilterService(memoryState()),
+      filter,
       {} as StatusService,
       memoryState(),
     );
@@ -811,6 +889,22 @@ suite("shared board presentation", () => {
         type: "openCanvas",
         todoId: "001",
       });
+      assert.ok(
+        !walk(elements.toolbar).some((element) => element.textContent === "Clear Filters"),
+        "Clear Filters stays hidden while no filter is active",
+      );
+      await filter.set({ statuses: ["ready"] });
+      receive({ type: "snapshot", snapshot: provider.getSnapshot() });
+      assert.ok(
+        walk(elements.toolbar).some((element) => element.textContent === "Clear Filters"),
+        "Clear Filters appears while a filter is active",
+      );
+      await filter.clear();
+      receive({ type: "snapshot", snapshot: provider.getSnapshot() });
+      assert.ok(
+        !walk(elements.toolbar).some((element) => element.textContent === "Clear Filters"),
+        "Clear Filters disappears again after clearing",
+      );
       const toggle = elements.toolbar.children.find(
         (element) => element.textContent === "Card settings",
       );
@@ -836,9 +930,10 @@ suite("shared board presentation", () => {
         "Board must retain access to Settings to restore hidden columns",
       );
       receive({ type: "snapshot", snapshot: scanning.getSnapshot() });
-      assert.strictEqual(elements.board.children.length, 2);
+      assert.strictEqual(elements.board.children.length, 3);
       assert.ok(walk(elements.board).some((element) => element.textContent === "CodeQL"));
       assert.ok(walk(elements.board).some((element) => element.textContent === "SonarQube"));
+      assert.ok(walk(elements.board).some((element) => element.textContent === "FOSSA"));
     } finally {
       provider.dispose();
       scanning.dispose();

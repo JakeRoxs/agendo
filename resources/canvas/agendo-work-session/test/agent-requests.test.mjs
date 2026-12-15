@@ -72,6 +72,7 @@ describe('buildAgentPrompt', () => {
     const todo = id => ({ id });
     assert.equal(selectionContext([todo('sq-001')]), 'scanner');
     assert.equal(selectionContext([todo('cql-002')]), 'scanner');
+    assert.equal(selectionContext([todo('fossa-003')]), 'scanner');
     assert.equal(selectionContext([todo('sq-001'), todo('cql-002')]), 'scanner');
     assert.equal(selectionContext([todo('003-regular')]), 'todo');
     assert.equal(selectionContext([todo('sq-001'), todo('003-regular')]), 'mixed');
@@ -128,11 +129,12 @@ describe('buildAgentPrompt', () => {
     // Legacy imports without scan metadata still resolve through id prefixes.
     const legacy = buildAgentPrompt({
       intent: 'explain',
-      todos: [{ id: 'sq-001', title: 'A' }, { id: 'cql-002', title: 'B' }, { id: '003', title: 'C' }],
+      todos: [{ id: 'sq-001', title: 'A' }, { id: 'cql-002', title: 'B' }, { id: 'fossa-003', title: 'D' }, { id: '003', title: 'C' }],
       selection: {}
     });
     assert.match(legacy, /source: sonarqube/);
     assert.match(legacy, /source: codeql/);
+    assert.match(legacy, /source: fossa/);
     assert.match(legacy, /source: todo/);
     // Declared scan metadata is authoritative and wins over a conflicting prefix.
     const declared = buildAgentPrompt({

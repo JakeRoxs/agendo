@@ -7,8 +7,13 @@
  *
  * Wire protocol (newline-delimited JSON, one request / one response per
  * connection):
- *   request:  { id, method: "get_problems", params }
+ *   request:  { id, method, params }
  *   response: { id, ok: true, result }  or  { id, ok: false, error: { code, message } }
+ *
+ * Supported methods: `get_problems`, `list_workspace_folders`, and
+ * `import_scanning`. `import_scanning` uses a longer, import-specific timeout
+ * because the headless import makes network calls to the scanner; the other
+ * methods keep the short diagnostics budget.
  *
  * The endpoint is a generic string (Unix socket path or Windows named pipe)
  * passed straight to Node's `net`. The client performs no platform-specific
@@ -25,6 +30,12 @@ export const MAX_REQUEST_BYTES = 64 * 1024;
 export const MAX_RESPONSE_BYTES = 1 * 1024 * 1024;
 /** Maximum time to wait for a single IPC response. */
 export const REQUEST_TIMEOUT_MS = 5000;
+/**
+ * Import-specific IPC timeout for `import_scanning`. The headless import hits
+ * the scanner's network API, so it gets a much longer budget than the read-only
+ * diagnostics methods. The extension bridge applies the same bound on its side.
+ */
+export const SCANNING_IMPORT_TIMEOUT_MS = 120_000;
 /** Error code reported when the diagnostics endpoint cannot be reached. */
 export const EDITOR_UNAVAILABLE_CODE = 'editor_unavailable';
 /** Newline byte (0x0a) used to frame JSONL records. */
@@ -71,6 +82,89 @@ export function buildProblemsParams(params) {
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// `import_scanning` (issue 091)
+//
+// Source-only headless import request. The MCP caller supplies only the scanner
+// source; the resolved todo root and its mode come from workspace registration
+// records, never from client-supplied filesystem paths. The extension bridge
+// re-validates the request and rejects unknown fields, so no scanner URL,
+// token, project key, branch, or grouping data can cross the wire.
+//
+// Wire shape mirrors `ScanningImportMcpRequest` / `ScanningImportMcpResult` in
+// src/mcp/scanningImportContract.ts.
+// ---------------------------------------------------------------------------
+
+/** Scanner sources accepted by `import_scanning`. */
+export const SCANNING_IMPORT_SOURCES = ['codeql', 'sonarqube', 'fossa'];
+
+/** Root modes the bridge accepts for `import_scanning`. */
+export const SCANNING_IMPORT_ROOT_MODES = ['workspace', 'manual'];
+
+/**
+ * Stable error codes the extension bridge may return for `import_scanning`.
+ * Mirrors `ScanningImportErrorCode` in src/mcp/scanningImportContract.ts. A
+ * response carrying one of these codes is surfaced as-is instead of being
+ * flattened to `editor_unavailable`.
+ */
+export const SCANNING_IMPORT_ERROR_CODES = [
+  'invalid_source',
+  'invalid_workspace',
+  'untrusted_workspace',
+  'manual_root_not_supported',
+  'root_not_found',
+  'config_missing',
+  'auth_required',
+  'scanner_failed',
+  'editor_unavailable',
+];
+
+/** Reject a scanner source outside the source enum. */
+function requireSource(source) {
+  if (typeof source !== 'string' || !SCANNING_IMPORT_SOURCES.includes(source)) {
+    throw new TypeError(`invalid_input: source must be one of ${SCANNING_IMPORT_SOURCES.join(', ')}`);
+  }
+}
+
+/** Reject a resolved root that is not an absolute path string. */
+function requireWorkspaceRoot(workspaceRoot) {
+  if (typeof workspaceRoot !== 'string' || workspaceRoot.length === 0) {
+    throw new TypeError('invalid_input: workspaceRoot must be a non-empty string');
+  }
+}
+
+/** Reject a root mode outside the supported set. */
+function requireRootMode(rootMode) {
+  if (typeof rootMode !== 'string' || !SCANNING_IMPORT_ROOT_MODES.includes(rootMode)) {
+    throw new TypeError(`invalid_input: rootMode must be one of ${SCANNING_IMPORT_ROOT_MODES.join(', ')}`);
+  }
+}
+
+/**
+ * Build the `import_scanning` params object from already-resolved root data.
+ * Only the three contract fields are serialized; any extra keys on `params`
+ * are dropped so a caller cannot smuggle configuration through.
+ */
+export function buildImportScanningParams(params) {
+  requireSource(params.source);
+  requireWorkspaceRoot(params.workspaceRoot);
+  requireRootMode(params.rootMode);
+  return {
+    source: params.source,
+    workspaceRoot: params.workspaceRoot,
+    rootMode: params.rootMode,
+  };
+}
+
+/**
+ * Send one `import_scanning` request to the IPC endpoint and return the safe
+ * result. Uses the import-specific timeout so a slow scanner network call is
+ * not cut short by the 5 s diagnostics budget.
+ */
+export function sendImportScanningRequest(endpoint, params) {
+  return sendIpcRequest(endpoint, 'import_scanning', params, { timeoutMs: SCANNING_IMPORT_TIMEOUT_MS });
+}
+
 /**
  * Send one `get_problems` request to the IPC endpoint and return the result.
  *
@@ -79,11 +173,14 @@ export function buildProblemsParams(params) {
  * request/response exceeds byte bounds, or the response is malformed. The MCP
  * tool handler turns this into a clear MCP error result.
  */
-async function sendIpcRequest(endpoint, method, params) {
+async function sendIpcRequest(endpoint, method, params, options = {}) {
   if (!isValidEndpoint(endpoint)) {
     throw new Error(`${EDITOR_UNAVAILABLE_CODE}: no IPC endpoint configured`);
   }
 
+  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+    ? options.timeoutMs
+    : REQUEST_TIMEOUT_MS;
   const requestParams = method === 'get_problems' ? buildProblemsParams(params) : params;
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const requestObject = { id, method, params: requestParams };
@@ -102,9 +199,9 @@ async function sendIpcRequest(endpoint, method, params) {
       settled = true;
       socket.destroy();
       reject(
-        new Error(`${EDITOR_UNAVAILABLE_CODE}: request timed out after ${REQUEST_TIMEOUT_MS}ms`)
+        new Error(`${EDITOR_UNAVAILABLE_CODE}: request timed out after ${timeoutMs}ms`)
       );
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
 
     // Accumulate raw bytes so multibyte UTF-8 characters are never split
     // across chunk boundaries when searching for the line delimiter.
@@ -155,11 +252,18 @@ async function sendIpcRequest(endpoint, method, params) {
           resolve(parsed.result);
         } else if (parsed.ok === false) {
           const error = parsed.error;
-          reject(
-            new Error(
-              `${EDITOR_UNAVAILABLE_CODE}: ${error?.message ?? error?.code ?? 'diagnostics request failed'}`
-            )
-          );
+          const code = typeof error?.code === 'string' ? error.code : undefined;
+          const message = error?.message ?? error?.code ?? 'diagnostics request failed';
+          // Scanner failures carry stable codes that the caller must be able to
+          // act on (retry, prompt for credentials, fix the root). Flattening
+          // them to editor_unavailable would hide the cause.
+          if (method === 'import_scanning' && code && SCANNING_IMPORT_ERROR_CODES.includes(code)) {
+            const coded = new Error(`${code}: ${message}`);
+            coded.code = code;
+            reject(coded);
+          } else {
+            reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: ${message}`));
+          }
         } else {
           reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: invalid IPC response envelope`));
         }
@@ -234,4 +338,43 @@ export async function getProblemsHandler(endpoint, { path, workspaceFolder, seve
   }
   const params = buildProblemsParams({ path, workspaceFolder, severity, limit: effectiveLimit });
   return sendGetProblemsRequest(endpoint, params);
+}
+
+/**
+ * Input schema for the `import_scanning` MCP tool. Source-only: the scanner is
+ * named, never configured. Root selection is optional and resolves through the
+ * workspace registration records, so no client-supplied filesystem path can
+ * reach the importer.
+ */
+export function importScanningInputSchema() {
+  return {
+    source: z
+      .enum(SCANNING_IMPORT_SOURCES)
+      .describe('Code-scanning source to import from. Only the source may be named.'),
+    workspaceFolder: z
+      .string()
+      .optional()
+      .describe('Registered todo root name or path. Must name a root already registered by the VS Code extension.'),
+  };
+}
+
+/**
+ * Handler for the `import_scanning` MCP tool. Validates the resolved root and
+ * forwards the fixed three-field request to the extension bridge. Manual roots
+ * are refused here, before any IPC attempt, so the failure is deterministic and
+ * does not depend on the bridge being live.
+ */
+export async function importScanningHandler(endpoint, { source, workspaceRoot, rootMode }) {
+  requireSource(source);
+  requireWorkspaceRoot(workspaceRoot);
+  requireRootMode(rootMode);
+  if (rootMode === 'manual') {
+    const error = new Error(
+      'manual_root_not_supported: import_scanning requires a workspace root registered by the VS Code extension; manually added roots are not supported.'
+    );
+    error.code = 'manual_root_not_supported';
+    throw error;
+  }
+  const params = buildImportScanningParams({ source, workspaceRoot, rootMode });
+  return sendImportScanningRequest(endpoint, params);
 }

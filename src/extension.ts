@@ -2,11 +2,15 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import { BusyIndicator } from "./busyIndicator";
 import type { CommandServices } from "./commandRegistration";
-import { registerCommands, updateFilterContexts } from "./commandRegistration";
+import {
+  registerCommands,
+  runScanningImportForMcp,
+  updateFilterContexts,
+} from "./commandRegistration";
 import { Command } from "./commands";
 import { get, Settings, set, setDefault } from "./configuration";
 import { DiagnosticsService } from "./mcp/diagnosticsService";
-import { installMcpServer } from "./mcp/installServer";
+import { installMcpServer, syncMcpResultFormat } from "./mcp/installServer";
 import { IpcBridge } from "./mcp/ipcBridge";
 import { workspaceDiscoveryDirectory } from "./mcp/workspaceDiscovery";
 import { out, outputChannel } from "./output";
@@ -21,6 +25,7 @@ import { SettingsService } from "./todos/settingsService";
 import { SkillManager } from "./todos/skillManager";
 import { StatusService } from "./todos/statusService";
 import { findTodoCollisions } from "./todos/todoCollisions";
+import { todoIdFromFileName } from "./todos/todoModel";
 import { TodoRepository } from "./todos/todoRepository";
 import { TreeStateService } from "./todos/treeStateService";
 import { MultiRootTreeProvider } from "./todos/multiRootTreeProvider";
@@ -173,6 +178,9 @@ export async function activate(context: vscode.ExtensionContext) {
     handleSettingsAction: async (payload) => {
       return settingsService.handleSettingsAction(payload);
     },
+    getSectionOrders: async () => {
+      return settingsService.getSectionOrders();
+    },
   }, context.workspaceState);
   context.subscriptions.push(canvasViewer);
   const busy = new BusyIndicator();
@@ -227,7 +235,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // The base (active) config's opener delegates to the same root-aware path so
   // the active-root case goes through setActiveRoot / rebindRoot / sync as well.
   config.setCanvasOpener(async (uri, returnTo) => {
-    const todoId = /^((?:(?:cql|sq)-)?\d{3,})-/.exec(path.basename(uri.fsPath))?.[1];
+    const todoId = todoIdFromFileName(path.basename(uri.fsPath));
     if (!todoId) {
       return false;
     }
@@ -367,6 +375,11 @@ export async function activate(context: vscode.ExtensionContext) {
   let refreshTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
+      if (event.affectsConfiguration(`${Settings.Identifier}.${Settings.McpResultFormat}`)) {
+        void syncMcpResultFormat(context).catch((error) => {
+          out`Could not update the MCP result format: ${error}`;
+        });
+      }
       if (event.affectsConfiguration(Settings.Identifier)) {
         await syncRootConfigProjections();
         repository.startWatching();
@@ -390,6 +403,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const problemsBridge = await IpcBridge.create({
     context,
     diagnostics: new DiagnosticsService(),
+    importScanning: (request) => runScanningImportForMcp(context, registry, request),
     discoveryDirectories,
   });
   // Reconcile the active workspace folder, todo repository, and live MCP

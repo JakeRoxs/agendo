@@ -19,6 +19,7 @@ export enum Settings {
   SkillUpdateCheck = "skillUpdateCheck",
   CanvasUpdateSource = "canvasUpdateSource",
   ShowAskAgent = "canvas.showAskAgent",
+  CanvasSectionOrder = "canvas.sectionOrder",
   SortByDate = "sortByDate",
   ShowDependencyNodes = "showDependencyNodes",
   GroupBy = "groupBy",
@@ -28,6 +29,7 @@ export enum Settings {
   CriteriaChangesEnabled = "criteriaChanges.enabled",
   SessionsEnabled = "sessions.enabled",
   McpProblemsEnabled = "mcp.problems.enabled",
+  McpResultFormat = "mcp.resultFormat",
 }
 
 /**

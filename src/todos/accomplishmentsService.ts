@@ -1,4 +1,4 @@
-import type { Todo } from "./todoModel";
+import { SCANNING_ID_PREFIX, type ScanningSource, type Todo } from "./todoModel";
 
 export interface AccomplishmentsFilter {
   /** Optional: only include todos completed on or after this date (ISO string or Date). */
@@ -9,8 +9,8 @@ export interface AccomplishmentsFilter {
   group?: string;
   /** Optional: filter by tags (todos must have all listed tags). */
   tags?: string[];
-  /** Optional: filter by scanner source ("codeql" or "sonarqube"). */
-  source?: "codeql" | "sonarqube";
+  /** Optional: filter by scanner source. */
+  source?: ScanningSource;
 }
 
 export interface AccomplishmentsPacket {
@@ -57,8 +57,8 @@ function matchesUntilFilter(todo: Todo, until: string | Date): boolean {
   return true;
 }
 
-function matchesSourceFilter(todo: Todo, source: "codeql" | "sonarqube"): boolean {
-  return source === "codeql" ? todo.id.startsWith("cql-") : todo.id.startsWith("sq-");
+function matchesSourceFilter(todo: Todo, source: ScanningSource): boolean {
+  return todo.id.startsWith(`${SCANNING_ID_PREFIX[source]}-`);
 }
 
 function matchesFilter(todo: Todo, filter: AccomplishmentsFilter): boolean {
