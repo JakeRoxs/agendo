@@ -39,7 +39,8 @@ suite("board view scope", () => {
   const regularTodo = fixture("001", "");
   const codeqlTodo = fixture("cql-001", "code-scanning/codeql");
   const sonarTodo = fixture("sq-001", "code-scanning/sonarqube");
-  const allTodos = [regularTodo, codeqlTodo, sonarTodo];
+  const fossaTodo = fixture("fossa-001", "code-scanning/fossa");
+  const allTodos = [regularTodo, codeqlTodo, sonarTodo, fossaTodo];
 
   test("regular board excludes scanner todos", () => {
     const filter = new FilterService(memoryState());
@@ -67,15 +68,39 @@ suite("board view scope", () => {
     );
     assert.strictEqual(snapshot.scope, "code-scanning");
     assert.ok(snapshot.sections);
-    assert.strictEqual(snapshot.sections.length, 2);
+    assert.strictEqual(snapshot.sections.length, 3);
     assert.strictEqual(snapshot.sections[0].source, "codeql");
     assert.strictEqual(snapshot.sections[0].label, "CodeQL");
     assert.strictEqual(snapshot.sections[1].source, "sonarqube");
     assert.strictEqual(snapshot.sections[1].label, "SonarQube");
+    assert.strictEqual(snapshot.sections[2].source, "fossa");
+    assert.strictEqual(snapshot.sections[2].label, "FOSSA");
     const codeqlIds = snapshot.sections[0].columns.flatMap((c) => c.todos.map((t) => t.id));
     const sonarIds = snapshot.sections[1].columns.flatMap((c) => c.todos.map((t) => t.id));
+    const fossaIds = snapshot.sections[2].columns.flatMap((c) => c.todos.map((t) => t.id));
     assert.deepStrictEqual(codeqlIds, ["cql-001"]);
     assert.deepStrictEqual(sonarIds, ["sq-001"]);
+    assert.deepStrictEqual(fossaIds, ["fossa-001"]);
+  });
+
+  test("FOSSA todo appears only in the FOSSA section, never in other scanner sections", () => {
+    const filter = new FilterService(memoryState());
+    const repo = makeRepository(allTodos);
+    const snapshot = buildBoardSnapshot(
+      repo.getTodos(),
+      repo.getDependencyGraph(),
+      filter,
+      "code-scanning",
+    );
+    assert.ok(snapshot.sections);
+    for (const section of snapshot.sections) {
+      const ids = section.columns.flatMap((c) => c.todos.map((t) => t.id));
+      if (section.source === "fossa") {
+        assert.deepStrictEqual(ids, ["fossa-001"]);
+      } else {
+        assert.ok(!ids.includes("fossa-001"), `fossa todo leaked into ${section.source} section`);
+      }
+    }
   });
 
   test("scanning board sections contain all status columns", () => {
@@ -127,7 +152,15 @@ suite("board view scope", () => {
       "code-scanning",
     );
     assert.ok(snapshot.sections);
-    assert.strictEqual(snapshot.sections.length, 2);
+    assert.strictEqual(snapshot.sections.length, 3);
+    assert.deepStrictEqual(
+      snapshot.sections.map(({ source, label }) => [source, label]),
+      [
+        ["codeql", "CodeQL"],
+        ["sonarqube", "SonarQube"],
+        ["fossa", "FOSSA"],
+      ],
+    );
     for (const section of snapshot.sections) {
       assert.strictEqual(
         section.columns.reduce((sum, c) => sum + c.totalCount, 0),
@@ -630,11 +663,11 @@ suite("board view scope", () => {
     const originalExecute = vscode.commands.executeCommand;
     const panels = new Map<string, { html: string; snapshots: any[] }>();
     const commands: string[] = [];
-    const completed = ["cql", "sq"].flatMap((prefix) =>
+    const completed = ["cql", "sq", "fossa"].flatMap((prefix) =>
       Array.from({ length: 12 }, (_, index) => ({
         ...fixture(
           `${prefix}-${index + 100}`,
-          `code-scanning/${prefix === "cql" ? "codeql" : "sonarqube"}`,
+          `code-scanning/${prefix === "cql" ? "codeql" : prefix === "sq" ? "sonarqube" : "fossa"}`,
         ),
         status: "completed" as const,
       })),

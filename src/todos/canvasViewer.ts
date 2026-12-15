@@ -40,6 +40,7 @@ interface CanvasServerModule {
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getSectionOrders?: () => Promise<unknown>;
       getShowAskAgent?: () => boolean;
     },
     options?: { rootMode?: "workspace" | "manual"; settingsOnly?: boolean },
@@ -62,6 +63,9 @@ const ROOTLESS_SETTINGS_ALLOWLIST = new Set([
   "install",
   "set-default-update-check",
   "set-show-ask-agent",
+  "set-mcp-result-format",
+  "set-sessions-enabled",
+  "set-mcp-problems-enabled",
   "set-default-root",
   "set-default-priority",
   "set-default-preview",
@@ -99,6 +103,7 @@ export class CanvasViewer implements vscode.Disposable {
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getSectionOrders?: () => Promise<unknown>;
     } = {},
     workspaceState: vscode.Memento = new InMemoryMemento(),
   ) {
@@ -215,6 +220,7 @@ export class CanvasViewer implements vscode.Disposable {
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
       getSettingsInfo?: () => Promise<unknown>;
       handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+      getSectionOrders?: () => Promise<unknown>;
     },
   ): Promise<InstanceServer> {
     if (
@@ -265,6 +271,7 @@ export class CanvasViewer implements vscode.Disposable {
     getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
     getSettingsInfo?: () => Promise<unknown>;
     handleSettingsAction?: (payload: unknown) => Promise<unknown>;
+    getSectionOrders?: () => Promise<unknown>;
   } {
     const registry = this.registry;
     if (!registry) return this.actions;
@@ -325,6 +332,7 @@ export class CanvasViewer implements vscode.Disposable {
       },
       getSettingsInfo: this.actions.getSettingsInfo,
       handleSettingsAction: this.actions.handleSettingsAction,
+      getSectionOrders: this.actions.getSectionOrders,
     };
   }
 

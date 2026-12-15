@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "062"
 tags: [code-scanning, import, lifecycle]
@@ -64,3 +64,12 @@ Currently, the import only queries for `state: "open"` alerts, so it cannot dist
 
 - The `resolved` field is preserved through `reconcileScanningSnapshot` (spread of `fields` for new findings, spread of `missing` for not-returned findings), so `allResolved` correctly requires every finding to be explicitly resolved.
 - Auto-completion only fires when ALL findings are resolved; any not-returned (unconfirmed) finding blocks it, which is the conservative correct behavior.
+
+### 2026-12-10 - Reconciliation verification
+
+**By:** Kilo
+
+**Actions:**
+
+- Completed after reconciliation audit; all 5 acceptance criteria were checked and the targeted scanner tests passed. Full-suite caveat: the dirty-tree run had one unrelated clearTimeout test-sandbox failure.
+- Changed status through Agendo and verified the completed status, file path, and checked criteria through Agendo MCP.

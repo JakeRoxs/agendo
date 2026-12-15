@@ -26,6 +26,9 @@ test('todo tools expose context, history, and related file paths over MCP', asyn
     await mkdir(scannerRoot, { recursive: true });
     const todoPath = join(scannerRoot, 'sq-001-pending-p2-example.md');
     const dependencyPath = join(root, '002-pending-p2-dependency.md');
+    const fossaRoot = join(root, 'code-scanning', 'fossa');
+    await mkdir(fossaRoot, { recursive: true });
+    const fossaPath = join(fossaRoot, 'fossa-001-pending-p2-example.md');
     const history = Array.from({ length: 6 }, (_, index) =>
       `### 2026-01-0${index + 1}\n\nEntry ${index + 1}`,
     ).join('\n\n');
@@ -58,6 +61,19 @@ ${history}
 Extra context.
 `;
     await writeFile(todoPath, markdown);
+    await writeFile(fossaPath, `---
+group: Licensing
+scan_source: fossa
+scan_branch: main
+---
+
+# FOSSA finding
+
+## Acceptance Criteria
+
+- [x] Reproduced
+- [ ] Fixed
+`);
     await writeFile(dependencyPath, '---\ngroup: Scanning\n---\n\n# Dependency\n');
     // Ambiguous IDs must not expose an arbitrary path.
     await writeFile(join(root, '003-pending-p2-first.md'), '# First\n');
@@ -101,14 +117,23 @@ Extra context.
     const reverse = await call('get_dependencies', { todoId: '002' });
     assert.equal(reverse.dependents[0].filePath, todoPath);
 
+    const fossaContext = await call('get_todo_context', { todoId: 'fossa-001' });
+    assert.equal(fossaContext.filePath, fossaPath);
+    assert.equal(fossaContext.scan.source, 'fossa');
+
     const { result: groups } = await call('list_groups', {});
-    assert.equal(groups[0].memberCount, 2);
-    assert.equal(groups[0].statusCounts.pending, 2);
+    const scanning = groups.find(group => group.name === 'Scanning');
+    assert.equal(scanning.memberCount, 2);
+    assert.equal(scanning.statusCounts.pending, 2);
     const { result: members } = await call('list_group_members', { groupName: 'Scanning' });
     const scanner = members.find(member => member.id === 'sq-001');
     assert.equal(scanner.filePath, todoPath);
     assert.equal(scanner.scanSource, 'sonarqube');
     assert.deepEqual(scanner.dependencies, ['002', '003']);
+    const { result: licensing } = await call('list_group_members', { groupName: 'Licensing' });
+    const fossaMember = licensing.find(member => member.id === 'fossa-001');
+    assert.equal(fossaMember.filePath, fossaPath);
+    assert.equal(fossaMember.scanSource, 'fossa');
   } finally {
     await client.close();
     await rm(workspace, { recursive: true, force: true });

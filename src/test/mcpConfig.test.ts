@@ -1,11 +1,11 @@
 import * as assert from "node:assert";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { registerCommands } from "../commandRegistration";
 import { Command } from "../commands";
-import { installMcpServer } from "../mcp/installServer";
+import { installMcpServer, syncMcpResultFormat } from "../mcp/installServer";
 import { workspaceDiscoveryDirectory } from "../mcp/workspaceDiscovery";
 
 suite("McpConfig commands", () => {
@@ -79,6 +79,32 @@ suite("McpConfig commands", () => {
     assert.strictEqual(await installMcpServer(updatedContext), first);
     assert.strictEqual(await readFile(first, "utf8"), "// version two");
     assert.strictEqual(await installMcpServer(updatedContext), first);
+  });
+
+  test("the user result-format setting is synchronized beside the stable bundle", async () => {
+    let format: string | undefined;
+    mock(vscode.workspace, "getConfiguration", (section: string) => {
+      assert.strictEqual(section, "agendo");
+      return {
+        get(key: string) {
+          assert.strictEqual(key, "mcp.resultFormat");
+          return format;
+        },
+      };
+    });
+    const context = await makeContext("1.0.0", "// bundle");
+    const server = await installMcpServer(context);
+    const savedSetting = join(dirname(server), "result-format");
+    assert.strictEqual(await readFile(savedSetting, "utf8"), "toon");
+
+    format = "json";
+    await syncMcpResultFormat(context);
+    assert.strictEqual(await readFile(savedSetting, "utf8"), "json");
+    assert.strictEqual(await readFile(server, "utf8"), "// bundle");
+
+    format = undefined;
+    await syncMcpResultFormat(context);
+    assert.strictEqual(await readFile(savedSetting, "utf8"), "toon");
   });
 
   test("ShowMcpConfig emits generic mcpServers shape without endpoint or discovery args", async () => {

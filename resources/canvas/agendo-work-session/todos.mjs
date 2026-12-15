@@ -14,7 +14,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 const TODO_DIRS = ['docs/todos', 'todos'];
 const CRITERION_RE = /^(\s*-\s*\[)([ xX])(\])(.+)$/;
-const TODO_ID_RE = /^(?:cql-|sq-)?\d{3,}$/;
+const TODO_ID_RE = /^(?:cql-|sq-|fossa-)?\d{3,}$/;
 export function assertTodoId(todoId) {
   if (typeof todoId !== 'string' || !TODO_ID_RE.test(todoId)) {
     throw new CanvasError('invalid_todo_id', 'todoId must be an Agendo ID, for example "033" or "cql-001"');
@@ -182,7 +182,7 @@ export function todoLocations(workspaceRoot, rootMode = "workspace") {
     // `.agendo-config.json` projection and look for todos directly inside it.
     const config = readJson(join(workspaceRoot, '.agendo-config.json')) ?? {};
     const folders = folderNames(config);
-    const sourceBases = [workspaceRoot, join(workspaceRoot, 'code-scanning', 'codeql'), join(workspaceRoot, 'code-scanning', 'sonarqube')];
+    const sourceBases = [workspaceRoot, join(workspaceRoot, 'code-scanning', 'codeql'), join(workspaceRoot, 'code-scanning', 'sonarqube'), join(workspaceRoot, 'code-scanning', 'fossa')];
     return sourceBases.map(sourceBase => ({
       base: sourceBase,
       folders,
@@ -192,7 +192,7 @@ export function todoLocations(workspaceRoot, rootMode = "workspace") {
   return todoRootLocations(workspaceRoot, rootMode).flatMap(base => {
     const config = readJson(join(base, '.agendo-config.json')) ?? {};
     const folders = folderNames(config);
-    return [base, join(base, 'code-scanning', 'codeql'), join(base, 'code-scanning', 'sonarqube')]
+    return [base, join(base, 'code-scanning', 'codeql'), join(base, 'code-scanning', 'sonarqube'), join(base, 'code-scanning', 'fossa')]
       .map(sourceBase => ({ base: sourceBase, folders, dirs: ['', ...Object.values(folders)].map(sub => join(sourceBase, sub)) }));
   });
 }
@@ -848,7 +848,7 @@ export function setTodoPriority(todoId, newPriority, workspaceRoot, rootMode = "
   }
 
   const text = lines.join(eol);
-  const slug = name.replace(/^(?:(?:cql|sq)-)?\d{3,}-[a-z-]+?-p[123]-/, '');
+  const slug = name.replace(/^(?:(?:cql|sq|fossa)-)?\d{3,}-[a-z-]+?-p[123]-/, '');
   const target = join(dirname(filePath), `${todoId}-${status}-${newPriority}-${slug}`);
 
   const temp = join(dirname(filePath), `.${name}.${process.pid}.${Date.now()}.tmp`);
@@ -922,3 +922,533 @@ export function setTodoGroup(todoId, newGroup, workspaceRoot, rootMode = "worksp
 }
 
 export { PRIORITIES, STATUSES };
+
+// ---------------------------------------------------------------------------
+// Read-side queries (issue 092). Additive exports only: listTodoSummaries,
+// loadTodo, and the write APIs above are unchanged.
+// ---------------------------------------------------------------------------
+
+const SNAPSHOT_RE = /<!-- agendo:scan-snapshot\n([\s\S]*?)\n-->/;
+const SCANNER_SOURCES = ['codeql', 'sonarqube', 'fossa'];
+
+/**
+ * Legacy todos imported before `scan_source` existed in frontmatter carry no
+ * provenance field. Their ID namespace is the only reliable signal, so a shared
+ * resolver infers the source from the `cql-`, `sq-`, or `fossa-` prefix. Every
+ * scanner-aware path (completion verification, source filters, summaries) goes
+ * through it so a legacy todo is never silently exempt.
+ */
+const SCAN_SOURCE_BY_ID_PREFIX = [
+  ['cql-', 'codeql'],
+  ['sq-', 'sonarqube'],
+  ['fossa-', 'fossa'],
+];
+
+function resolveScanSource(todoId, frontmatter) {
+  const declared = typeof frontmatter?.scan_source === 'string' ? frontmatter.scan_source.trim() : '';
+  // A declared but unrecognized value is not silently reinterpreted; it stays
+  // unknown so the todo fails closed rather than being attributed to a scanner
+  // it was never imported from.
+  if (declared) return SCANNER_SOURCES.includes(declared) ? declared : undefined;
+  const prefix = SCAN_SOURCE_BY_ID_PREFIX.find(([token]) => todoId.startsWith(token));
+  return prefix ? prefix[1] : undefined;
+}
+
+/**
+ * Validate and return the raw embedded `agendo:scan-snapshot` JSON, or
+ * undefined when the block is missing or fails basic shape validation.
+ */
+function parseScannerSnapshot(content) {
+  const match = content.match(SNAPSHOT_RE);
+  if (!match) return undefined;
+  let snapshot;
+  try {
+    snapshot = JSON.parse(match[1]);
+  } catch {
+    return undefined;
+  }
+  if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.findings)) return undefined;
+  if (typeof snapshot.retrievedAt !== 'string' || !Number.isFinite(Date.parse(snapshot.retrievedAt))) return undefined;
+  return snapshot;
+}
+
+/**
+ * Compact scanner summary from the embedded snapshot. Returns undefined when
+ * the block is missing or invalid, so callers omit scanner fields rather than
+ * inventing them.
+ *
+ * Cleared-by-absence counts come only from the importer's persisted
+ * `clearedIds` decision. Absence alone is never sufficient: a closed or
+ * preserved freshness gate must not be reported as clearance, including on
+ * refreshes where the gate stayed closed. Ignored findings are a distinct
+ * disposition and are excluded from open and unknown.
+ */
+function summarizeScannerSnapshot(content) {
+  const snapshot = parseScannerSnapshot(content);
+  if (!snapshot) return undefined;
+  const findings = snapshot.findings.filter((f) => f && typeof f.id === 'string');
+  const returned = findings.filter((f) => f.returned === true);
+  const ignored = returned.filter((f) => f.ignored === true);
+  const resolved = returned.filter((f) => f.resolved === true && f.ignored !== true);
+  const open = returned.filter((f) => f.resolved === false && f.ignored !== true);
+  const cleared = establishedClearance(snapshot);
+  const clearedByAbsence = absentFindings(snapshot).filter((f) => cleared.has(f.id)).length;
+  return {
+    source: typeof snapshot.source === 'string' ? snapshot.source : undefined,
+    retrievedAt: snapshot.retrievedAt,
+    analyzedAt: typeof snapshot.analyzedAt === 'string' ? snapshot.analyzedAt : undefined,
+    revision: typeof snapshot.revision === 'string' ? snapshot.revision : undefined,
+    findings: {
+      total: findings.length,
+      returned: returned.length,
+      resolved: resolved.length,
+      ignored: ignored.length,
+      open: open.length,
+      unknown: findings.length - resolved.length - open.length - ignored.length - clearedByAbsence,
+      clearedByAbsence,
+    },
+  };
+}
+
+/** Findings the latest retrieval did not report. */
+function absentFindings(snapshot) {
+  return snapshot.findings.filter((f) => f && f.returned !== true);
+}
+
+/**
+ * The importer's authoritative clearance decision for this snapshot. Absent
+ * findings not listed here are unknown, not cleared: a closed or preserved
+ * freshness gate establishes nothing new.
+ */
+function establishedClearance(snapshot) {
+  return new Set(Array.isArray(snapshot.clearedIds) ? snapshot.clearedIds : []);
+}
+
+/**
+ * Full per-todo records for a root: the fields bounded listings need, plus a
+ * scanner summary when the file carries a valid snapshot. Duplicate IDs are
+ * collapsed like listTodoSummaries (first file wins, marked ambiguous);
+ * file order is sorted for deterministic results.
+ */
+export function listTodoRecords(workspaceRoot, rootMode = "workspace") {
+  const byId = new Map();
+  const dupes = new Set();
+  for (const filePath of todoFiles(workspaceRoot, rootMode).sort()) {
+    const nameMatch = basename(filePath).match(FILENAME_RE);
+    if (!nameMatch) continue;
+    if (byId.has(nameMatch[1])) {
+      dupes.add(nameMatch[1]);
+      continue;
+    }
+    let content;
+    try {
+      content = readFileSync(filePath, 'utf-8');
+    } catch {
+      continue;
+    }
+    const { frontmatter, body } = parseFrontmatter(content);
+    // Scanner evidence blocks carry generated checkboxes; strip them so
+    // criteria progress reflects user-owned criteria only.
+    const scannerBlock = body.match(/<!-- agendo:scan-evidence:start -->([\s\S]*?)<!-- agendo:scan-evidence:end -->/);
+    const userBody = scannerBlock ? body.replace(scannerBlock[0], '') : body;
+    const criteria = parseHumanCriteria(userBody.split(/\r?\n/));
+    const scanSource = resolveScanSource(nameMatch[1], frontmatter);
+    byId.set(nameMatch[1], {
+      id: nameMatch[1],
+      filePath,
+      title: frontmatter.title || body.match(/^#\s+(\S.*)$/m)?.[1].trim() || `Todo ${nameMatch[1]}`,
+      status: nameMatch[2],
+      priority: nameMatch[3],
+      group: typeof frontmatter.group === 'string' && frontmatter.group.trim() ? frontmatter.group.trim() : undefined,
+      tags: frontmatterList(frontmatter.tags),
+      dependencies: normalizeDependencies(frontmatter.dependencies),
+      criteriaProgress: { met: criteria.filter((c) => c.met).length, total: criteria.length },
+      firstUnmetCriterion: criteria.find((c) => !c.met)?.text,
+      scanSource,
+      scanner: SCANNER_SOURCES.includes(scanSource) ? summarizeScannerSnapshot(content) : undefined,
+      ambiguous: false,
+    });
+  }
+  for (const id of dupes) {
+    const existing = byId.get(id);
+    if (existing) existing.ambiguous = true;
+  }
+  return byId;
+}
+
+function matchesFilters(record, filters) {
+  if (filters.source !== undefined && record.scanSource !== filters.source) return false;
+  if (filters.status !== undefined && record.status !== filters.status) return false;
+  if (filters.priority !== undefined && record.priority !== filters.priority) return false;
+  if (filters.group !== undefined && record.group !== filters.group) return false;
+  return true;
+}
+
+/**
+ * Shared filtered, deterministically ordered query over a root's todos.
+ * Filter values are validated here as well as at the MCP schema layer, so
+ * both entry points surface the same stable `invalid_input` errors.
+ * Returns `{ items, total, count }`; `total` is the filtered total across
+ * all pages and `count` is the current page size.
+ */
+export function queryTodos(workspaceRoot, rootMode = "workspace", { filters = {}, offset = 0, limit = 20 } = {}) {
+  for (const [name, value] of Object.entries(filters)) {
+    if (value === undefined) continue;
+    if (name === 'source' && !SCANNER_SOURCES.includes(value)) {
+      throw new CanvasError('invalid_input', `source must be one of: ${SCANNER_SOURCES.join(', ')}`);
+    }
+    if (name === 'status' && !STATUSES.includes(value)) {
+      throw new CanvasError('invalid_input', `status must be one of: ${STATUSES.join(', ')}`);
+    }
+    if (name === 'priority' && !PRIORITIES.includes(value)) {
+      throw new CanvasError('invalid_input', `priority must be one of: ${PRIORITIES.join(', ')}`);
+    }
+    if (name === 'group' && (typeof value !== 'string' || !value.trim() || value.length > 200)) {
+      throw new CanvasError('invalid_input', 'group must be a non-empty string of at most 200 characters');
+    }
+  }
+  const records = [...listTodoRecords(workspaceRoot, rootMode).values()]
+    .filter((record) => matchesFilters(record, filters))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const total = records.length;
+  const start = Math.max(0, Math.min(Number.isFinite(offset) ? offset : 0, total));
+  const end = Math.min(start + Math.max(1, limit), total);
+  return { items: records.slice(start, end), total, count: end - start };
+}
+
+// ---------------------------------------------------------------------------
+// Guarded structured batch writes (issue 092). Per-todo atomic: one content
+// rewrite per item, plus an optional lifecycle move. The extension importer
+// owns scanner reconciliation; this layer never starts a scan or re-reconciles
+// findings — it only reads the persisted snapshot to decide completion
+// eligibility.
+// ---------------------------------------------------------------------------
+
+const MAX_CRITERIA_CHANGES = 100;
+
+/**
+ * Findings that still block completion, mirroring the canonical importer
+ * semantics: a finding is cleared when it is returned and resolved, or when it
+ * is explicitly ignored, or when it is absent and listed in the importer's
+ * persisted `clearedIds`. Everything else — including absent findings under a
+ * closed or preserved freshness gate — blocks.
+ */
+function blockingFindings(snapshot) {
+  const cleared = establishedClearance(snapshot);
+  return snapshot.findings.filter((f) => {
+    if (f.returned) return f.ignored !== true && f.resolved !== true;
+    return !cleared.has(f.id);
+  });
+}
+
+/**
+ * Completion prerequisites for a ready todo. Scanner resolution and human
+ * verification stay distinct: open or unknown scanner findings and any unmet
+ * criterion (including importer-generated verification criteria) block the
+ * ready→completed transition.
+ */
+function completionBlockers(todoId, todo, criteria) {
+  const blockers = [];
+  if (todo.status !== 'ready') {
+    blockers.push({ code: 'not_ready', message: `Todo ${todoId} is "${todo.status}", not ready` });
+  }
+  const unmet = criteria.filter((criterion) => !criterion.met);
+  if (unmet.length > 0) {
+    const index = criteria.indexOf(unmet[0]) + 1;
+    blockers.push({ code: 'unmet_criterion', message: `Criterion ${index} unmet: ${unmet[0].text}` });
+  }
+  if (SCANNER_SOURCES.includes(todo.scanSource)) {
+    if (!todo.scanner) {
+      blockers.push({ code: 'unverified_scanner_findings', message: `No scanner snapshot persisted for ${todoId}; findings are unknown` });
+    } else {
+      const blockedFindings = blockingFindings(todo.scanner);
+      if (blockedFindings.length > 0) {
+        blockers.push({
+          code: 'unverified_scanner_findings',
+          message: `${blockedFindings.length} open or unknown finding(s): ${blockedFindings.map((f) => f.id).join(', ')}`,
+        });
+      }
+    }
+  }
+  return blockers;
+}
+
+function validateDesiredCriteria(changes, criteriaCount) {
+  if (changes.length > MAX_CRITERIA_CHANGES) {
+    throw new CanvasError('invalid_input', `at most ${MAX_CRITERIA_CHANGES} criterion changes per todo`);
+  }
+  const seen = new Set();
+  for (const change of changes) {
+    if (!change || typeof change !== 'object') throw new CanvasError('invalid_input', 'Each criterion change must be an object');
+    if (seen.has(change.criterionIndex)) {
+      throw new CanvasError('invalid_input', `duplicate criterion index ${change.criterionIndex}`);
+    }
+    seen.add(change.criterionIndex);
+    if (!Number.isInteger(change.criterionIndex) || change.criterionIndex < 0 || change.criterionIndex >= criteriaCount) {
+      throw new CanvasError('invalid_index', `criterion index ${change.criterionIndex} out of range`);
+    }
+    if (typeof change.met !== 'boolean') {
+      throw new CanvasError('invalid_input', 'met must be a boolean');
+    }
+  }
+}
+
+function isScannerManagedCriterion(lines, lineIndex) {
+  return scannerManagedLineSet(lines).has(lineIndex);
+}
+
+/**
+ * Line indices inside the importer-generated `### Findings` / `### End Findings`
+ * block within Acceptance Criteria. These rows are scanner state, not human
+ * criteria: they must not be counted in listing totals or completion
+ * eligibility, and must not be editable through update_todos.
+ */
+function scannerManagedLineSet(lines) {
+  const indices = new Set();
+  const range = findSection(lines, 'Acceptance Criteria');
+  if (!range) return indices;
+  let inBlock = false;
+  for (let index = range.start + 1; index < range.end; index++) {
+    const heading = lines[index].trim();
+    if (heading === '### Findings') inBlock = true;
+    else if (heading === '### End Findings') inBlock = false;
+    else if (inBlock) indices.add(index);
+  }
+  return indices;
+}
+
+/** Criteria parsed with scanner-generated finding rows excluded. */
+function parseHumanCriteria(lines) {
+  const managed = scannerManagedLineSet(lines);
+  return criterionLineIndices(lines)
+    .filter((index) => !managed.has(index))
+    .map((index) => {
+      const match = lines[index].match(CRITERION_RE);
+      return { met: match[2].toLowerCase() === 'x', text: match[4].trim() };
+    });
+}
+
+function appendWorkLogEntry(lines, update) {
+  const token = `req:${update.key}`;
+  const entry = [`### ${new Date().toISOString()}`, '', update.summary, '', token];
+  const range = findSection(lines, 'Work Log');
+  if (range) {
+    lines.splice(range.end, 0, '', ...entry, '');
+  } else {
+    lines.push('', '## Work Log', '', ...entry);
+  }
+}
+
+/**
+ * True when the idempotency token appears as a standalone line inside a
+ * parsed work-log entry. Scoped to the Work Log section (not arbitrary
+ * document text) and matched exactly to avoid false substring positives.
+ */
+function workLogHasToken(lines, token) {
+  const range = findSection(lines, 'Work Log');
+  if (!range) return false;
+  return parseWorkLog(lines.slice(range.start + 1, range.end).join('\n'))
+    .some((entry) => entry.content.split('\n').some((line) => line.trim() === token));
+}
+
+/**
+ * Write `content` to `finalPath` atomically: temp file created in the
+ * destination directory with the source file's mode, chmod'd to match, then a
+ * single rename to the final path. When the todo moved folders the previous
+ * path is unlinked afterward. Any failure unlinks the temp file, so a failed
+ * write never leaves a stray artifact or a mismatched name/frontmatter pair.
+ */
+function writeTodoFileAtomically(sourcePath, finalPath, content, mode) {
+  const destDir = dirname(finalPath);
+  if (!existsSync(destDir)) mkdirSync(destDir, { recursive: true });
+  const temp = join(destDir, `.${basename(finalPath)}.${process.pid}.${Date.now()}.tmp`);
+  let fd = null;
+  try {
+    fd = openSync(temp, 'wx', mode);
+    fchmodSync(fd, mode);
+    writeFileSync(fd, content, 'utf-8');
+    closeSync(fd);
+    fd = null;
+    renameSync(temp, finalPath);
+    if (finalPath !== sourcePath) {
+      try { unlinkSync(sourcePath); } catch { /* already gone */ }
+    }
+  } catch (error) {
+    if (fd !== null) { try { closeSync(fd); } catch { /* ignore */ } }
+    try { unlinkSync(temp); } catch { /* already gone */ }
+    throw error;
+  }
+}
+
+function replaceSection(lines, heading, text) {
+  const range = findSection(lines, heading);
+  if (range) {
+    lines.splice(range.start + 1, range.end - range.start - 1, '', '', text, '');
+  } else {
+    lines.push('', `## ${heading}`, '', text, '');
+  }
+}
+
+const SCAN_RESUME_START = '<!-- agendo:scan-resume:start -->';
+const SCAN_RESUME_END = '<!-- agendo:scan-resume:end -->';
+
+/**
+ * Replace the user-owned Resume Context while retaining the importer-owned
+ * `agendo:scan-resume` block. That block carries scanner status and next-step
+ * evidence; dropping it would silently erase provenance the importer wrote and
+ * that `update_todos` promises to preserve alongside user content.
+ *
+ * The block is preserved even when the replacement text mentions the marker:
+ * user text is never trusted ownership of the block. Marker-like text inside
+ * user text is stripped so the section keeps exactly one well-formed block.
+ */
+function replaceResumeContext(lines, text, eol) {
+  const range = findSection(lines, 'Resume Context');
+  const current = range ? lines.slice(range.start + 1, range.end).join('\n') : '';
+  const start = current.indexOf(SCAN_RESUME_START);
+  const end = start < 0 ? -1 : current.indexOf(SCAN_RESUME_END, start);
+  const preserved = start >= 0 && end >= 0 ? current.slice(start, end + SCAN_RESUME_END.length) : undefined;
+  const sanitized = stripResumeMarkers(text);
+  replaceSection(lines, 'Resume Context', preserved ? `${sanitized}${eol}${eol}${preserved}` : sanitized);
+}
+
+/**
+ * User text is not trusted ownership of the importer's scan-resume block;
+ * strip marker-like tokens so it cannot duplicate or malform the block that
+ * `replaceResumeContext` preserves.
+ */
+function stripResumeMarkers(text) {
+  return text
+    .split(SCAN_RESUME_START).join('')
+    .split(SCAN_RESUME_END).join('');
+}
+
+/**
+ * Apply one todo's desired-state updates atomically:
+ * - criteria: explicit desired met/unmet state (not toggles), last-write-wins
+ *   per index, validated against the current criteria count
+ * - work log: append one entry with an idempotency token embedded in the
+ *   entry text; a retry with the same key finds the token and skips the append
+ * - resume context: replace (or append) the section
+ * - completion: guarded ready→completed lifecycle move, blocked by unmet
+ *   criteria and open/unknown scanner findings
+ *
+ * The expected revision (content hash + path) is verified before any write,
+ * and rechecked after the temp write but before the rename, so concurrent
+ * edits are never overwritten. Scanner-managed evidence blocks are never
+ * rewritten; only user-owned sections and the frontmatter status field change.
+ *
+ * Returns `{ todoId, outcome, revision, workLogSkipped, completion? }` where
+ * outcome is `applied`, `blocked`, or `proposed` (dry run). `blocked` items
+ * carry a stable code and message; they are never written.
+ */
+export function updateTodo(todoId, updates, workspaceRoot, expectedRevision, rootMode = "workspace", { dryRun = false } = {}) {
+  assertTodoId(todoId);
+  const filePath = findTodoFile(todoId, workspaceRoot, rootMode);
+  if (!filePath) throw new CanvasError('todo_not_found', `Todo ${todoId} not found`);
+
+  const raw = readFileSync(filePath, 'utf-8');
+  const baseline = {
+    content: createHash('sha256').update(raw, 'utf-8').digest('hex'),
+    path: filePath,
+  };
+  verifyExpectedRevision(expectedRevision, baseline, filePath, todoId);
+
+  const nameMatch = basename(filePath).match(FILENAME_RE);
+  const [, , status, priority] = nameMatch ?? [];
+  const description = nameMatch?.[4];
+  const { frontmatter } = parseFrontmatter(raw);
+
+  const lines = raw.split(/\r?\n/);
+  const criterionLines = criterionLineIndices(lines);
+  const criteriaChanges = updates.criteria ?? [];
+  validateDesiredCriteria(criteriaChanges, criterionLines.length);
+
+  for (const change of criteriaChanges) {
+    const index = criterionLines[change.criterionIndex];
+    if (isScannerManagedCriterion(lines, index)) {
+      throw new CanvasError('invalid_index', `criterion index ${change.criterionIndex} is scanner-managed`);
+    }
+    lines[index] = lines[index].replace(CRITERION_RE, `$1${change.met ? 'x' : ' '}$3$4`);
+  }
+  const criteriaAfter = parseHumanCriteria(lines);
+
+  let workLogSkipped = false;
+  const workLogUpdate = updates.workLog;
+  if (workLogUpdate && !workLogHasToken(lines, `req:${workLogUpdate.key}`)) {
+    appendWorkLogEntry(lines, workLogUpdate);
+  } else if (workLogUpdate) {
+    workLogSkipped = true;
+  }
+
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  if (updates.resumeContext !== undefined) {
+    replaceResumeContext(lines, updates.resumeContext, eol);
+  }
+
+  const editedContent = lines.join(eol);
+  const complete = updates.complete === true;
+  const { location, folders } = resolveTodoLocation(filePath, workspaceRoot, rootMode);
+  let transition = null;
+  let blockers = [];
+  if (complete) {
+    blockers = completionBlockers(todoId, {
+      status,
+      scanSource: resolveScanSource(todoId, frontmatter),
+      scanner: parseScannerSnapshot(raw),
+    }, criteriaAfter);
+    if (blockers.length === 0) {
+      transition = planTransition({
+        content: editedContent,
+        id: todoId,
+        status,
+        priority,
+        description,
+        newStatus: 'completed',
+        folders,
+      });
+    }
+  }
+
+  const proposed = {
+    criteria: criteriaChanges,
+    ...(workLogUpdate && !workLogSkipped ? { workLog: workLogUpdate } : {}),
+    ...(updates.resumeContext !== undefined ? { resumeContext: updates.resumeContext } : {}),
+    ...(transition ? { statusChange: { from: status, to: 'completed' } } : {}),
+  };
+
+  if (blockers.length > 0) {
+    return {
+      todoId,
+      outcome: 'blocked',
+      code: blockers[0].code,
+      message: blockers[0].message,
+      revision: baseline,
+      workLogSkipped,
+      proposed,
+    };
+  }
+  if (dryRun) {
+    return { todoId, outcome: 'proposed', revision: baseline, workLogSkipped, proposed };
+  }
+
+  // Optimistic final recheck: read the file again and compare BEFORE renaming
+  // the temp over it, mirroring applyCriteriaChanges.
+  const current = readFileSync(filePath, 'utf-8');
+  if (createHash('sha256').update(current, 'utf-8').digest('hex') !== baseline.content) {
+    throw new CanvasError('stale_revision', `Todo ${todoId} changed during apply`);
+  }
+
+  const finalContent = transition ? transition.newContent : editedContent;
+  const targetDir = transition ? join(location.base, transition.targetFolder ?? '') : dirname(filePath);
+  const finalPath = transition ? join(targetDir, transition.fileName) : filePath;
+  const mode = statSync(filePath).mode & 0o777;
+  writeTodoFileAtomically(filePath, finalPath, finalContent, mode);
+  return {
+    todoId,
+    outcome: 'applied',
+    revision: { content: createHash('sha256').update(finalContent, 'utf-8').digest('hex'), path: finalPath },
+    workLogSkipped,
+    ...(transition ? { completion: { from: status, to: 'completed' } } : {}),
+  };
+}

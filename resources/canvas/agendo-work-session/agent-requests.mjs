@@ -48,7 +48,7 @@ export const PRESET_LABELS = {
 // Declared values are untrusted frontmatter and this field bypasses
 // boundedText/redaction, so only the known sources are emitted verbatim; any
 // other non-empty declared value serializes as the fixed literal 'scanner'.
-const KNOWN_SCAN_SOURCES = new Set(['codeql', 'sonarqube']);
+const KNOWN_SCAN_SOURCES = new Set(['codeql', 'sonarqube', 'fossa']);
 function todoSourceKey(todo) {
   const declared = todo?.scan?.source;
   if (typeof declared === 'string' && declared.trim()) {
@@ -58,6 +58,7 @@ function todoSourceKey(todo) {
   const id = todo?.id;
   if (typeof id === 'string' && id.startsWith('cql-')) return 'codeql';
   if (typeof id === 'string' && id.startsWith('sq-')) return 'sonarqube';
+  if (typeof id === 'string' && id.startsWith('fossa-')) return 'fossa';
   return 'todo';
 }
 

@@ -51,8 +51,9 @@ or repeatedly request the next batch.
 Before reviewing code, build one stable inventory from the resolved configuration:
 
 1. Directly list active files in `{root}` and files in `{backlog}`, `{complete}`, and `{cancelled}`.
-   Also inventory `code-scanning/codeql` and `code-scanning/sonarqube` under `{root}` and each
-   source's own configured lifecycle subfolders, including when scanning imports are disabled.
+   Also inventory `code-scanning/codeql`, `code-scanning/sonarqube`, and `code-scanning/fossa` under
+   `{root}` and each source's own configured lifecycle subfolders, including when scanning imports
+   are disabled.
    Follow the config discovery and `gitignored` rules in SKILL.md; never infer absence from an empty
    workspace search result.
 2. Record each todo's ID, status, priority, path, dependencies, and `superseded_by` value.
@@ -101,7 +102,7 @@ These checks catch structural problems and run entirely on file contents and fol
 - **IDs**
   - No duplicate issue IDs across the root and every state subfolder.
   - IDs have at least 3 numeric digits and are unique within their namespace; scanner IDs include
-    the `cql-` or `sq-` prefix and never collide with regular numeric IDs.
+    the `cql-`, `sq-`, or `fossa-` prefix and never collide with regular numeric IDs.
 - **Dependencies**
   - Every ID in `dependencies:` points to a real todo that exists.
   - A todo with dependencies is correctly flagged as blocked when any dependency is not yet

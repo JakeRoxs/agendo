@@ -1,24 +1,27 @@
 import { escapeHtml, inlineMarkdown, renderMarkdown } from './markdown.mjs';
 import { PRESET_LABELS, selectionContext } from './agent-requests.mjs';
+import { normalizeSectionOrder } from './sectionOrder.mjs';
 
 const VISIBLE_LOG_ENTRIES = 3;
 
 // What matters depends on where the todo is in its lifecycle: a todo being triaged is about
 // understanding the problem, active work is about the next step, and a finished todo is a record.
-// `order` is the render order; only the sections in `open` start expanded.
+// Only the sections in `open` start expanded; the render order comes from the per-status
+// defaults in sectionOrder.mjs merged with any saved layout for that status.
 const PROFILES = {
-  pending: { order: ['scanner', 'description', 'triage', 'deps', 'criteria', 'resume', 'work-log'], open: ['scanner', 'description', 'triage', 'deps'] },
-  'in-progress': { order: ['resume', 'criteria', 'deps', 'work-log', 'scanner', 'description', 'triage'], open: ['resume', 'criteria', 'work-log'] },
-  ready: { order: ['criteria', 'resume', 'work-log', 'deps', 'scanner', 'description', 'triage'], open: ['criteria', 'resume', 'work-log'] },
-  backlogged: { order: ['scanner', 'description', 'triage', 'deps', 'criteria', 'resume', 'work-log'], open: ['scanner', 'description', 'triage'] },
-  completed: { order: ['description', 'scanner', 'work-log', 'criteria', 'triage', 'deps', 'resume'], open: ['description', 'work-log'] },
-  cancelled: { order: ['description', 'scanner', 'work-log', 'deps', 'criteria', 'triage', 'resume'], open: ['description', 'work-log'] }
+  pending: { open: ['scanner', 'description', 'triage', 'deps'] },
+  'in-progress': { open: ['resume', 'criteria', 'work-log'] },
+  ready: { open: ['criteria', 'resume', 'work-log'] },
+  backlogged: { open: ['scanner', 'description', 'triage'] },
+  completed: { open: ['description', 'work-log'] },
+  cancelled: { open: ['description', 'work-log'] }
 };
 export const STATUS_OPTIONS = ['pending', 'in-progress', 'ready', 'backlogged', 'completed', 'cancelled'];
 
 function todoSource(id) {
   if (id.startsWith('cql-')) return { key: 'codeql', label: 'cql' };
   if (id.startsWith('sq-')) return { key: 'sonarqube', label: 'sq' };
+  if (id.startsWith('fossa-')) return { key: 'fossa', label: 'fossa' };
   return { key: 'todo', label: 'todo' };
 }
 
@@ -28,7 +31,7 @@ function sourceBadge(id) {
 }
 
 function displayId(id) {
-  return id.replace(/^(?:sq|cql)-/, '');
+  return id.replace(/^(?:sq|cql|fossa)-/, '');
 }
 
 function scannerText(text) {
@@ -38,7 +41,7 @@ function scannerText(text) {
 function displayTitle(todo) {
   return todoSource(todo.id).key === 'todo'
     ? todo.title
-    : scannerText(todo.title.replace(/^(?:SonarQube|CodeQL):\s*/i, ''));
+    : scannerText(todo.title.replace(/^(?:SonarQube|CodeQL|FOSSA):\s*/i, ''));
 }
 
 function scanTooltip(todo) {
@@ -67,10 +70,17 @@ function statusHelp(status) {
 }
 
 // Every section is collapsible; the page script remembers the choice per todo.
-function collapsible(id, title, content, { open = true, hint = '', auto = false, level = 2 } = {}) {
+// `reorder` marks the top-level todo sections: each gets a grab handle the page
+// script can drag or move with arrow keys, and the order it produces is saved
+// per status in workspace settings.
+function collapsible(id, title, content, { open = true, hint = '', auto = false, level = 2, reorder = false } = {}) {
   const openAttribute = open ? ' open' : '';
   const hintHtml = hint ? ' <span class="hint">' + escapeHtml(hint) + '</span>' : '';
-  return `<section aria-labelledby="${id}-heading"><details class="collapsible" id="${id}" data-section="${id}"${openAttribute} data-auto-open="${auto}"><summary><h${level} id="${id}-heading">${title}${hintHtml}</h${level}></summary>${content}</details></section>`;
+  const handle = reorder
+    ? `<button type="button" class="section-handle" data-section-handle="${id}" draggable="true" aria-label="Reorder ${escapeHtml(title)} section" title="Drag to reorder, or focus and press arrow up or arrow down.">⠿</button>`
+    : '';
+  const sectionClass = reorder ? ' class="reorderable-section"' : '';
+  return `<section${sectionClass} aria-labelledby="${id}-heading"><details class="collapsible" id="${id}" data-section="${id}"${openAttribute} data-auto-open="${auto}"><summary><h${level} id="${id}-heading">${title}${hintHtml}</h${level}></summary>${content}</details>${handle}</section>`;
 }
 
 // Only structural headings split the evidence; headings inside examples stay in the example.
@@ -325,40 +335,40 @@ function renderSelectOption(value, selected) {
   return `<option value="${escapeHtml(value)}"${selectedAttribute}>${escapeHtml(value)}</option>`;
 }
 
-function renderTodoSections(todo, relations, profile, done, total, percent) {
+function renderTodoSections(todo, relations, profile, order, done, total, percent) {
   const isOpen = id => profile.open.includes(id);
   const criteriaHtml = total > 0 ? collapsible('criteria', 'Acceptance Criteria', `
       <div class="progress-bar" role="progressbar" aria-label="Acceptance criteria progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div class="progress-fill" style="width:${percent}%"></div></div>
       <p class="progress-text">${done}/${total} complete</p>
       <ul class="criteria-list">
         ${todo.criteria.map((criterion, index) => `<li class="${criterion.met ? 'met' : ''}"><label><input type="checkbox" ${criterion.met ? 'checked' : ''} data-index="${index}"><span>${inlineMarkdown(criterion.text)}</span></label></li>`).join('')}
-      </ul>`, { open: isOpen('criteria'), hint: `${done}/${total}` }) : '';
+      </ul>`, { open: isOpen('criteria'), hint: `${done}/${total}`, reorder: true }) : '';
   const descriptionHtml = todo.description
-    ? collapsible('description', 'Description', `<div class="box">${renderMarkdown(todo.description)}</div>`, { open: isOpen('description') })
+    ? collapsible('description', 'Description', `<div class="box">${renderMarkdown(todo.description)}</div>`, { open: isOpen('description'), reorder: true })
     : '';
   const scannerHtml = todo.scannerEvidence
-    ? collapsible('scanner', 'Scanner Problem & Evidence', `<div class="scanner-evidence">${renderScannerEvidence(todo.scannerEvidence, isOpen('scanner'))}</div>`, { open: isOpen('scanner') })
+    ? collapsible('scanner', 'Scanner Problem & Evidence', `<div class="scanner-evidence">${renderScannerEvidence(todo.scannerEvidence, isOpen('scanner'))}</div>`, { open: isOpen('scanner'), reorder: true })
     : '';
   const terminal = todo.status === 'completed' || todo.status === 'cancelled';
   const depsHtml = relations ? renderRelations(relations, terminal, isOpen('deps')) : '';
   const triageHtml = todo.triage.length
-    ? collapsible('triage', 'Triage', todo.triage.map(item => `<h3>${escapeHtml(item.heading)}</h3><div class="box">${renderMarkdown(item.text)}</div>`).join(''), { open: isOpen('triage'), hint: todo.triage.map(item => item.heading).join(' · ') })
+    ? collapsible('triage', 'Triage', todo.triage.map(item => `<h3>${escapeHtml(item.heading)}</h3><div class="box">${renderMarkdown(item.text)}</div>`).join(''), { open: isOpen('triage'), hint: todo.triage.map(item => item.heading).join(' · '), reorder: true })
     : '';
   const resumeHtml = todo.resumeContext
-    ? collapsible('resume', 'Resume Context', `<div class="box">${renderMarkdown(todo.resumeContext)}</div>`, { open: isOpen('resume') })
+    ? collapsible('resume', 'Resume Context', `<div class="box">${renderMarkdown(todo.resumeContext)}</div>`, { open: isOpen('resume'), reorder: true })
     : '';
   const hasExtra = todo.workLog.length > VISIBLE_LOG_ENTRIES;
   const workLogHtml = todo.workLog.length
     ? collapsible('work-log', 'Work Log', `<div id="work-log-entries">
       ${todo.workLog.map((entry, index) => `<article class="log-entry box${index >= VISIBLE_LOG_ENTRIES ? ' extra' : ''}"><h3>${escapeHtml(entry.date)}</h3>${renderMarkdown(entry.content)}</article>`).join('')}
       ${renderWorkLogToggle(hasExtra, todo.workLog.length)}
-      </div>`, { open: isOpen('work-log'), hint: String(todo.workLog.length) })
+      </div>`, { open: isOpen('work-log'), hint: String(todo.workLog.length), reorder: true })
     : '';
   const byId = { criteria: criteriaHtml, description: descriptionHtml, scanner: scannerHtml, triage: triageHtml, deps: depsHtml, resume: resumeHtml, 'work-log': workLogHtml };
-  return profile.order.map(id => byId[id]).join('');
+  return order.map(id => byId[id]).join('');
 }
 
-export function renderCanvas(todo, relations, nav, actions = {}, groups = [], proposals = [], policy = {}) {
+export function renderCanvas(todo, relations, nav, actions = {}, groups = [], proposals = [], policy = {}, savedOrders = {}) {
   if (!todo) {
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Agendo Work Session</title>
     <link rel="stylesheet" href="/page.css"></head>
@@ -366,10 +376,13 @@ export function renderCanvas(todo, relations, nav, actions = {}, groups = [], pr
   }
 
   const profile = PROFILES[todo.status] ?? PROFILES.pending;
+  // A saved layout only exists for statuses the user actually reordered; anything
+  // stale, partial, or unknown falls back to the per-status default order.
+  const order = normalizeSectionOrder(todo.status, savedOrders?.[todo.status]);
   const done = todo.criteria.filter(c => c.met).length;
   const total = todo.criteria.length;
   const percent = total ? Math.round((done / total) * 100) : 0;
-  const sections = renderTodoSections(todo, relations, profile, done, total, percent);
+  const sections = renderTodoSections(todo, relations, profile, order, done, total, percent);
 
   const statusPill = `<label class="badge-select"><span class="visually-hidden">Change status</span><select data-status-select class="badge status-${escapeHtml(todo.status)}" aria-label="Change status">${STATUS_OPTIONS.map(s => renderSelectOption(s, s === todo.status)).join('')}</select></label>`;
 
@@ -563,66 +576,43 @@ function renderRelations({ blocked, dependencies, dependents }, terminal, profil
   if (waiting > 0) parts.push(`${waiting} waiting`);
   const hint = parts.length > 0 ? parts.join(' · ') : 'nothing open';
 
-  return collapsible('deps', 'Dependencies', `<div class="box">${blockedBy}${blocks}</div>`, { open: needsAttention || profileOpen, hint, auto: true });
+  return collapsible('deps', 'Dependencies', `<div class="box">${blockedBy}${blocks}</div>`, { open: needsAttention || profileOpen, hint, auto: true, reorder: true });
 }
-
-// The current todo is already the dropdown's selection, so chips only show the others.
-const VISIBLE_CHIPS = 4;
 
 function boardTitle(scope) {
   return scope === 'code-scanning' ? 'Code Scanning Board' : 'Todos Board';
 }
 
-function recentTitle(item) {
+function historyItemLabel(item) {
   if (item.kind === 'board') return boardTitle(item.scope);
-  if (item.kind === 'group') return `Group: ${item.groupName}`;
-  if (item.kind === 'digest') return item.title;
-  return `#${displayId(item.id)} ${displayTitle(item)}`;
+  if (item.kind === 'group') return `Group: ${item.groupName ?? ''}`;
+  if (item.kind === 'digest') return item.title || item.scope || 'Digest';
+  const id = item.todoId ?? item.id;
+  const title = item.title ?? '';
+  return id ? `#${displayId(id)} ${title}`.trim() : title || 'Todo';
 }
 
-function renderRecentDropdownItem(item) {
-  const currentPrefix = item.current ? '— ' : '';
-  const currentSuffix = item.current ? ' —' : '';
-  const currentClass = item.current ? ' recent-current' : '';
-  if (item.kind === 'board') {
-    return `<button type="button" class="recent-item${currentClass}" data-open-board="${escapeHtml(item.scope)}">${currentPrefix}${boardTitle(item.scope)}${currentSuffix}</button>`;
-  }
-  if (item.kind === 'group') {
-    return `<button type="button" class="recent-item${currentClass}" data-open-group="${escapeHtml(item.groupName)}">${currentPrefix}Group: ${escapeHtml(item.groupName)}${currentSuffix}</button>`;
-  }
-  if (item.kind === 'digest') {
-    return `<button type="button" class="recent-item status-border-${escapeHtml(item.status)}${currentClass}" data-open-digest="${escapeHtml(item.scope)}">${currentPrefix}${item.title}${currentSuffix}</button>`;
-  }
-  return `<button type="button" class="recent-item status-border-${escapeHtml(item.status)}${currentClass}" data-open="${escapeHtml(item.id)}">${currentPrefix}${todoSource(item.id).label} · #${escapeHtml(displayId(item.id))} ${escapeHtml(displayTitle(item))} (${escapeHtml(item.status)})${currentSuffix}</button>`;
+// Legacy data-open* attributes stay on history menu items so existing tests and
+// any host wiring keep working; the client routes menu clicks through /nav instead.
+function historyItemDataAttributes(item) {
+  if (item.kind === 'board') return `data-open-board="${escapeHtml(item.scope ?? '')}"`;
+  if (item.kind === 'group') return `data-open-group="${escapeHtml(item.groupName ?? '')}"`;
+  if (item.kind === 'digest') return `data-open-digest="${escapeHtml(item.scope ?? '')}"`;
+  const id = item.todoId ?? item.id;
+  return id ? `data-open="${escapeHtml(id)}"` : '';
 }
 
-function renderRecentChip(item) {
-  if (item.kind === 'board') {
-    return `<li><button type="button" class="chip" data-open-board="${escapeHtml(item.scope)}">${boardTitle(item.scope)}</button></li>`;
-  }
-  if (item.kind === 'group') {
-    return `<li><button type="button" class="chip" data-open-group="${escapeHtml(item.groupName)}">Group: ${escapeHtml(item.groupName)}</button></li>`;
-  }
-  if (item.kind === 'digest') {
-    return `<li><button type="button" class="chip status-border-${escapeHtml(item.status)}" data-open-digest="${escapeHtml(item.scope)}">${item.title}</button></li>`;
-  }
-  const source = todoSource(item.id);
-  return `<li><button type="button" class="chip source-${source.key} ${escapeHtml(item.priority)} status-border-${escapeHtml(item.status)}" data-open="${escapeHtml(item.id)}" title="${source.label}: ${escapeHtml(displayTitle(item))} (${escapeHtml(item.status)})">${sourceBadge(item.id)} #${escapeHtml(displayId(item.id))}</button></li>`;
+function renderHistoryMenu(direction, entries) {
+  const items = (Array.isArray(entries) ? entries : []).map(item => {
+    const statusClass = item.status ? ` status-border-${escapeHtml(item.status)}` : '';
+    return `<button type="button" role="menuitem" class="history-menu-item${statusClass}" data-history-index="${Number(item.index)}" ${historyItemDataAttributes(item)}>${escapeHtml(historyItemLabel(item))}</button>`;
+  }).join('');
+  const label = direction === 'back' ? 'Back history' : 'Forward history';
+  return `<div class="history-menu" data-history-menu="${direction}" role="menu" aria-label="${label}" hidden>${items}</div>`;
 }
 
 export function renderNavigation(nav, currentTodo) {
   if (!nav) return '';
-  const multiple = nav.recent.length > 1;
-  const current = nav.recent.find(item => item.current);
-  let currentTitle = 'No todo';
-  if (currentTodo) currentTitle = `#${displayId(currentTodo.id)} ${displayTitle(currentTodo)}`;
-  else if (current) currentTitle = recentTitle(current);
-
-  const dropdownItems = nav.recent.map(renderRecentDropdownItem).join('');
-  const recentItems = nav.recent.filter(item => !item.current).slice(0, VISIBLE_CHIPS);
-  const chips = multiple ? `<ul class="recent" aria-label="Recent views">${recentItems.map(renderRecentChip).join('')}</ul>` : '';
-  const titleButton = `<button type="button" class="current-todo-title status-border-${escapeHtml(current?.status ?? 'missing')}" data-toggle-recent aria-expanded="false" title="Click to see recent views">${escapeHtml(currentTitle)}</button>`;
-  const recentDropdown = multiple ? `<div class="recent-dropdown" data-recent-dropdown hidden>${dropdownItems}</div>` : '';
   const returnButton = nav.returnTo
     ? `<button type="button" data-return-board>Return to ${boardTitle(nav.returnTo.scope)}</button>`
     : '';
@@ -630,10 +620,14 @@ export function renderNavigation(nav, currentTodo) {
   return `<nav class="history" aria-label="Workspace history">
       <div class="history-controls">
         ${returnButton}
-        <button type="button" data-nav="back" aria-label="Back"${nav.canBack ? '' : ' disabled'}>&larr;</button>
-        <button type="button" data-nav="forward" aria-label="Forward"${nav.canForward ? '' : ' disabled'}>&rarr;</button>
-        <div class="todo-title-area">${titleButton}${recentDropdown}</div>
+        <button type="button" data-nav="back" aria-label="Back" title="Go back one step. Right-click for history"${nav.canBack ? '' : ' disabled'}>&larr;</button>
+        ${renderHistoryMenu('back', nav.back)}
+        <button type="button" data-nav="forward" aria-label="Forward" title="Go forward one step. Right-click for history"${nav.canForward ? '' : ' disabled'}>&rarr;</button>
+        ${renderHistoryMenu('forward', nav.forward)}
+        <div class="omnibox" data-omnibox>
+          <input type="text" class="omnibox-input" data-omnibox-input role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="omnibox-listbox" aria-autocomplete="list" aria-label="Search todos or run commands" placeholder="Search todos or type &gt; for commands" autocomplete="off" spellcheck="false">
+          <ul class="omnibox-list" id="omnibox-listbox" role="listbox" aria-label="Suggestions" data-omnibox-list hidden></ul>
+        </div>
       </div>
-      ${chips}
     </nav>`;
 }

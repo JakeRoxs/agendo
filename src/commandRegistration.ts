@@ -1,9 +1,16 @@
 import * as vscode from "vscode";
+import { execFile } from "node:child_process";
 import * as path from "node:path";
+import { promisify } from "node:util";
 import type { BusyIndicator } from "./busyIndicator";
 import { Command } from "./commands";
 import { get, Settings, set, setDefault } from "./configuration";
 import { installMcpServer } from "./mcp/installServer";
+import { ScanningImportError } from "./mcp/scanningImportContract";
+import type {
+  ScanningImportMcpRequest,
+  ScanningImportMcpResult,
+} from "./mcp/scanningImportContract";
 import {
   type AccomplishmentsFilter,
   buildAccomplishmentsPacket,
@@ -27,6 +34,13 @@ import {
   validateSonarUrl,
 } from "./todos/codeScanningService";
 import {
+  discoverFossaProjects,
+  type FossaDiscoveredProject,
+  fetchFossaFindings,
+  fetchFossaProjectMetadata,
+  fetchFossaScanEvidence,
+} from "./todos/fossaApi";
+import {
   compareVersions,
   isValidComponentVersion,
   versionRelationship,
@@ -43,6 +57,7 @@ import { LinkService } from "./todos/linkService";
 import {
   type FindingChanges,
   readScanningProvenance,
+  type ScanEvidence,
   type ScanningProvenance,
 } from "./todos/scanningSnapshot";
 import type { SkillManager, SkillStatus } from "./todos/skillManager";
@@ -52,6 +67,8 @@ import {
   buildFileName,
   getTodoSource,
   matchesTodoScope,
+  SCANNING_SOURCES,
+  SCANNING_SOURCE_LABEL,
   type ScanningSource,
   TERMINAL_STATUSES,
   TODO_PRIORITIES,
@@ -69,6 +86,15 @@ import {
 } from "./todos/todoTreeProvider";
 import type { TreeStateService } from "./todos/treeStateService";
 import { boardReturnTarget } from "./todos/workspaceNavigation";
+
+/** Hardcoded FOSSA API server. Tokens are stored per project locator in
+ * VS Code SecretStorage and never in workspace settings. */
+const FOSSA_SERVER = "https://app.fossa.com";
+
+/** Bounded page size for the repository-title fallback discovery query. */
+const FOSSA_TITLE_DISCOVERY_COUNT = 25;
+
+const exec = promisify(execFile);
 
 /** Minimal structural interface for the tree provider used by commands.
  * Only `refresh()` is ever invoked on it, so both `TodoTreeProvider` and
@@ -304,16 +330,19 @@ async function runCodeScanningImport(
 }
 
 type SavedScanningImport = {
-  source: "codeql" | "sonarqube";
+  source: ScanningSource;
   branch?: string;
-  grouping: "file" | "rule" | "finding";
+  grouping: "file" | "rule" | "finding" | "package";
   sonar?: { server: string; project: string; cli: boolean };
+  fossa?: { project: string };
 };
 
-type ScanningImportSource = { label: string; source: "codeql" | "sonarqube" };
+type ScanningImportSource = { label: string; source: ScanningSource };
+type FossaSettings = { project: string; token: string };
 type ScanningSelection = {
   source: ScanningImportSource;
   sonar?: Awaited<ReturnType<typeof promptSonarQubeSettings>>;
+  fossa?: FossaSettings;
   branch: { label: string; branch?: string };
   grouping: { label: string; grouping: SavedScanningImport["grouping"] };
 };
@@ -366,6 +395,14 @@ function readSavedScanningImport(
   const rootId =
     services.rootRegistry?.getActiveRoot()?.id ??
     (normalizedRootId || "/");
+  return readSavedScanningImportForRoot(context, rootId, source);
+}
+
+function readSavedScanningImportForRoot(
+  context: vscode.ExtensionContext,
+  rootId: string,
+  source: SavedScanningImport["source"],
+): { key: string; value?: SavedScanningImport } {
   const legacyKey = `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
   const key = `agendo.codeScanningImportBySource.${encodeURIComponent(rootId)}.${source}`;
   const saved = validateSavedScanningImport(context.workspaceState.get<unknown>(key));
@@ -378,14 +415,17 @@ function validateSavedScanningImport(value: unknown): SavedScanningImport | unde
   if (!value || typeof value !== "object") return undefined;
   const candidate = value as Partial<SavedScanningImport>;
   if (
-    !["codeql", "sonarqube"].includes(candidate.source as string) ||
-    !["file", "rule", "finding"].includes(candidate.grouping as string) ||
+    !SCANNING_SOURCES.includes(candidate.source as ScanningSource) ||
+    !["file", "rule", "finding", "package"].includes(candidate.grouping as string) ||
     (candidate.branch !== undefined && typeof candidate.branch !== "string") ||
     (candidate.source === "sonarqube" &&
       (!candidate.sonar || typeof candidate.sonar.server !== "string" ||
         typeof candidate.sonar.project !== "string" || !candidate.sonar.project.trim() ||
         typeof candidate.sonar.cli !== "boolean" ||
-        !isValidSavedSonarServer(candidate.sonar.server)))
+        !isValidSavedSonarServer(candidate.sonar.server))) ||
+    (candidate.source === "fossa" &&
+      (!candidate.fossa || typeof candidate.fossa.project !== "string" || !candidate.fossa.project.trim())) ||
+    (candidate.grouping === "package" && candidate.source !== "fossa")
   ) return undefined;
   return candidate as SavedScanningImport;
 }
@@ -424,8 +464,10 @@ async function chooseScanningImport(
   }
   const sonar = await chooseScanningSonar(context, workspace, source, reuse, saved);
   if (source.source === "sonarqube" && !sonar) return undefined;
-  const branches = await loadScanningBranches(workspace, source, sonar);
-  return chooseScanningBranchAndGrouping(source, branches, reuse, saved, sonar);
+  const fossa = await chooseScanningFossa(context, workspace, source, reuse, saved);
+  if (source.source === "fossa" && !fossa) return undefined;
+  const branches = await loadScanningBranches(workspace, source, sonar, fossa);
+  return chooseScanningBranchAndGrouping(source, branches, reuse, saved, sonar, fossa);
 }
 
 async function chooseScanningSource(): Promise<ScanningImportSource | undefined> {
@@ -441,6 +483,11 @@ async function chooseScanningSource(): Promise<ScanningImportSource | undefined>
         description: "Unresolved issues from a SonarQube project",
         source: "sonarqube" as const,
       },
+      {
+        label: "FOSSA",
+        description: "License, vulnerability, and dependency-quality issues",
+        source: "fossa" as const,
+      },
     ],
     { placeHolder: "Import code-scanning todos from..." },
   );
@@ -452,14 +499,15 @@ async function chooseScanningBranchAndGrouping(
   reuse: boolean,
   saved: SavedScanningImport | undefined,
   sonar: ScanningSelection["sonar"],
+  fossa: ScanningSelection["fossa"],
 ): Promise<ScanningSelection | undefined> {
-  let branch = reuse && saved ? reuseScanningBranch(branches, saved) : undefined;
+  let branch = reuse && saved ? reuseScanningBranch(branches, saved, source) : undefined;
   branch ??= await promptScanningBranch(source, branches);
   if (!branch) return undefined;
-  let grouping = reuse && saved ? reuseScanningGrouping(saved) : undefined;
-  grouping ??= await promptScanningGrouping();
+  let grouping = reuse && saved ? reuseScanningGrouping(saved, source) : undefined;
+  grouping ??= await promptScanningGrouping(source);
   if (!grouping) return undefined;
-  return { source, sonar, branch, grouping };
+  return { source, sonar, fossa, branch, grouping };
 }
 
 async function chooseScanningSonar(
@@ -479,10 +527,268 @@ async function chooseScanningSonar(
   }
 }
 
+async function resolveReusedFossaProject(
+  context: vscode.ExtensionContext,
+  saved?: SavedScanningImport,
+): Promise<FossaSettings | undefined> {
+  const savedProject = saved?.fossa?.project;
+  if (!savedProject) return undefined;
+  const token = await promptFossaToken(context, `agendo.fossa:${savedProject}`);
+  if (!token) return undefined;
+  return { project: savedProject, token };
+}
+
+async function chooseScanningFossa(
+  context: vscode.ExtensionContext,
+  workspace: vscode.WorkspaceFolder,
+  source: ScanningImportSource,
+  reuse: boolean,
+  saved?: SavedScanningImport,
+): Promise<FossaSettings | undefined> {
+  if (source.source !== "fossa") return undefined;
+
+  // Saved configuration wins: reuse it verbatim without contacting FOSSA.
+  if (reuse && saved?.fossa?.project) {
+    return resolveReusedFossaProject(context, saved);
+  }
+
+  // Automatic discovery from the workspace git remote.
+  const candidate = await deriveFossaLocatorCandidate(workspace);
+  const token = await promptFossaToken(
+    context,
+    candidate ? `agendo.fossa:${candidate.locator}` : undefined,
+  );
+  if (!token) return undefined;
+
+  if (candidate) {
+    const exact = await discoverFossaProject(context, candidate.locator, token);
+    if (exact) return exact;
+
+    // Zero exact matches: retry once with a bounded title search on the repo name.
+    const byTitle = await discoverFossaProjectByTitle(candidate, token);
+    if (byTitle) {
+      const confirmed = await confirmFossaProject(context, byTitle.id, token);
+      if (confirmed) return confirmed;
+    }
+  } else {
+    vscode.window.showWarningMessage(
+      "No GitHub remote was found for this workspace, so the FOSSA project could not be " +
+        "discovered automatically. Enter the project locator manually to continue.",
+    );
+  }
+
+  return promptFossaLocatorManually(context, token);
+}
+
+interface FossaLocatorCandidate {
+  /** FOSSA locator, e.g. `git+github.com/owner/repo`. */
+  locator: string;
+  /** Repository name used for the bounded title fallback search. */
+  title: string;
+}
+
+/**
+ * Reads the workspace's `origin` remote with a fixed-argument git invocation
+ * (no shell interpolation) and maps it to a FOSSA locator. Returns
+ * `undefined` when the remote is missing, unreadable, or not on github.com;
+ * the caller then falls back to manual locator entry.
+ */
+async function deriveFossaLocatorCandidate(
+  workspace: vscode.WorkspaceFolder,
+): Promise<FossaLocatorCandidate | undefined> {
+  let stdout: string;
+  try {
+    ({ stdout } = await exec("git", ["remote", "get-url", "origin"], {
+      cwd: workspace.uri.fsPath,
+      timeout: 10_000,
+    }));
+  } catch {
+    return undefined;
+  }
+  return parseGithubRemoteLocator(stdout.trim());
+}
+
+/** Parses a GitHub remote URL (HTTPS, SSH, or scp-style) into a FOSSA locator. */
+function parseGithubRemoteLocator(remote: string): FossaLocatorCandidate | undefined {
+  const value = remote.trim();
+  if (!value) return undefined;
+  let host: string | undefined;
+  let path: string | undefined;
+  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+  if (scp && !value.includes("://")) {
+    host = scp[1];
+    path = scp[2];
+  } else {
+    try {
+      const url = new URL(value);
+      host = url.hostname;
+      path = url.pathname;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!host || !/^github\.com$/i.test(host)) return undefined;
+  const parts = path
+    .replace(/^\/+/, "")
+    .replace(/\.git$/, "")
+    .split("/")
+    .filter(Boolean);
+  if (parts.length !== 2) return undefined;
+  const [owner, repo] = parts;
+  if (!owner || !repo) return undefined;
+  return { locator: `git+github.com/${owner}/${repo}`, title: repo };
+}
+
+/** Runs a discovery query, reporting failures as actionable manual fallback. */
+async function runFossaDiscovery(
+  options: Parameters<typeof discoverFossaProjects>[1],
+): Promise<Awaited<ReturnType<typeof discoverFossaProjects>> | undefined> {
+  try {
+    return await discoverFossaProjects(FOSSA_SERVER, options);
+  } catch (error) {
+    vscode.window.showErrorMessage(
+      `FOSSA project discovery failed: ${error instanceof Error ? error.message : String(error)}. ` +
+        "Enter the project locator manually to continue.",
+    );
+    return undefined;
+  }
+}
+
+async function discoverFossaProject(
+  context: vscode.ExtensionContext,
+  locator: string,
+  token: string,
+): Promise<FossaSettings | undefined> {
+  const exact = await runFossaDiscovery({ token, locators: [locator] });
+  if (!exact || exact.projects.length === 0) return undefined;
+
+  const chosen =
+    exact.projects.length === 1 ? exact.projects[0] : await selectDiscoveredFossaProject(exact.projects);
+  if (!chosen) return undefined;
+
+  return confirmFossaProject(context, chosen.id, token);
+}
+
+/** Confirms the server-returned canonical id resolves before it is persisted. */
+async function confirmFossaProject(
+  context: vscode.ExtensionContext,
+  locator: string,
+  token: string,
+): Promise<FossaSettings | undefined> {
+  try {
+    const metadata = await fetchFossaProjectMetadata(FOSSA_SERVER, locator, token);
+    if (metadata.locator !== locator) {
+      vscode.window.showErrorMessage(
+        `FOSSA returned project "${locator}" but its metadata reports "${metadata.locator}". ` +
+          "Enter the project locator manually to continue.",
+      );
+      return undefined;
+    }
+  } catch (error) {
+    vscode.window.showErrorMessage(
+      `Could not confirm FOSSA project "${locator}": ` +
+        `${error instanceof Error ? error.message : String(error)}. ` +
+        "Enter the project locator manually to continue.",
+    );
+    return undefined;
+  }
+  await context.secrets.store(`agendo.fossa:${locator}`, token);
+  return { project: locator, token };
+}
+
+/** Zero exact matches: retry once with a bounded title search on the repo name. */
+async function discoverFossaProjectByTitle(
+  candidate: FossaLocatorCandidate,
+  token: string,
+): Promise<FossaDiscoveredProject | undefined> {
+  const result = await runFossaDiscovery({
+    token,
+    title: candidate.title,
+    count: FOSSA_TITLE_DISCOVERY_COUNT,
+  });
+  if (!result) return undefined;
+  if (result.projects.length === 0) {
+    vscode.window.showWarningMessage(
+      `No FOSSA project matches "${candidate.locator}" or a title search for ` +
+        `"${candidate.title}". Enter the project locator manually to continue.`,
+    );
+    return undefined;
+  }
+  // A title is a weaker match than the exact git locator; require confirmation
+  // even when only one result currently matches the repository name.
+  return selectDiscoveredFossaProject(result.projects);
+}
+
+/** Never silently picks between multiple matches; the user must choose. */
+async function selectDiscoveredFossaProject(
+  projects: readonly FossaDiscoveredProject[],
+): Promise<FossaDiscoveredProject | undefined> {
+  const picked = await vscode.window.showQuickPick(
+    projects.map((project) => ({
+      label: project.title || project.id,
+      description: project.id,
+      detail: project.url,
+      project,
+    })),
+    {
+      title: "Select the FOSSA project",
+      placeHolder: `${projects.length} projects matched; choose one to import`,
+    },
+  );
+  return picked?.project;
+}
+
+async function promptFossaToken(
+  context: vscode.ExtensionContext,
+  secretKey: string | undefined,
+): Promise<string | undefined> {
+  const savedToken = secretKey ? await context.secrets.get(secretKey) : undefined;
+  const tokenInput = await vscode.window.showInputBox({
+    title: "FOSSA authentication",
+    prompt: savedToken
+      ? "FOSSA API token (leave blank to reuse saved token)"
+      : "FOSSA API token (stored securely in VS Code)",
+    password: true,
+    ignoreFocusOut: true,
+  });
+  if (tokenInput === undefined) return undefined;
+  const token = tokenInput.trim() || savedToken;
+  if (!token) {
+    vscode.window.showWarningMessage("A FOSSA API token is required to read project findings.");
+    return undefined;
+  }
+  if (secretKey) await context.secrets.store(secretKey, token);
+  return token;
+}
+
+/** Manual locator entry, used when discovery cannot produce a unique match. */
+async function promptFossaLocatorManually(
+  context: vscode.ExtensionContext,
+  token: string,
+): Promise<FossaSettings | undefined> {
+  const projectInput = await vscode.window.showInputBox({
+    title: "FOSSA project",
+    prompt: "Project locator (for example git+github.com/owner/repo)",
+    value: "",
+    ignoreFocusOut: true,
+    validateInput: (value) => {
+      const trimmed = value.trim();
+      if (!trimmed) return "Enter a FOSSA project locator.";
+      if (/\s/.test(trimmed)) return "Project locators cannot contain whitespace.";
+      return undefined;
+    },
+  });
+  if (projectInput === undefined) return undefined;
+  const project = projectInput.trim();
+  await context.secrets.store(`agendo.fossa:${project}`, token);
+  return { project, token };
+}
+
 async function loadScanningBranches(
   workspace: vscode.WorkspaceFolder,
   source: ScanningImportSource,
   sonar: ScanningSelection["sonar"],
+  fossa: ScanningSelection["fossa"],
 ) {
   return vscode.window.withProgress(
     {
@@ -491,10 +797,20 @@ async function loadScanningBranches(
     },
     async () => {
       if (source.source === "codeql") return fetchCodeQLBranches(workspace.uri.fsPath);
-      if (!sonar) throw new Error("SonarQube settings are missing.");
-      return sonar.cli
-        ? fetchSonarQubeCliBranches(workspace.uri.fsPath, sonar.server, sonar.project)
-        : fetchSonarQubeBranches(sonar.server, sonar.project, sonar.token);
+      if (source.source === "sonarqube") {
+        if (!sonar) throw new Error("SonarQube settings are missing.");
+        return sonar.cli
+          ? fetchSonarQubeCliBranches(workspace.uri.fsPath, sonar.server, sonar.project)
+          : fetchSonarQubeBranches(sonar.server, sonar.project, sonar.token);
+      }
+      if (!fossa) throw new Error("FOSSA settings are missing.");
+      const metadata = await fetchFossaProjectMetadata(
+        "https://app.fossa.com",
+        fossa.project,
+        fossa.token,
+      );
+      const branches = [...new Set([metadata.defaultBranch, ...metadata.trackingBranches])];
+      return { defaultBranch: metadata.defaultBranch, branches };
     },
   );
 }
@@ -502,11 +818,13 @@ async function loadScanningBranches(
 function reuseScanningBranch(
   branches: Awaited<ReturnType<typeof loadScanningBranches>>,
   saved: SavedScanningImport,
+  source: ScanningImportSource,
 ): ScanningSelection["branch"] | undefined {
-  if (saved.branch !== undefined && !branches.branches.includes(saved.branch)) return undefined;
+  const selected = source.source === "fossa" ? saved.branch ?? branches.defaultBranch : saved.branch;
+  if (selected !== undefined && !branches.branches.includes(selected)) return undefined;
   return {
-    label: saved.branch ?? `${branches.defaultBranch} (default)`,
-    branch: saved.branch,
+    label: selected ?? `${branches.defaultBranch} (default)`,
+    branch: selected,
   };
 }
 
@@ -519,7 +837,7 @@ async function promptScanningBranch(
       {
         label: `${branches.defaultBranch} (default)`,
         description: "Use the scanner's default branch",
-        branch: undefined,
+        branch: source.source === "fossa" ? branches.defaultBranch : undefined,
       },
       ...branches.branches
         .filter((branch) => branch !== branches.defaultBranch)
@@ -535,39 +853,139 @@ async function promptScanningBranch(
 
 function reuseScanningGrouping(
   saved: SavedScanningImport,
+  source: ScanningImportSource,
 ): ScanningSelection["grouping"] | undefined {
-  if (!["file", "rule", "finding"].includes(saved.grouping)) return undefined;
+  if (!["file", "rule", "finding", "package"].includes(saved.grouping)) return undefined;
+  if (saved.grouping === "package" && source.source !== "fossa") return undefined;
+  if (saved.grouping === "file" && source.source === "fossa") return undefined;
   return { label: `By ${saved.grouping}`, grouping: saved.grouping };
 }
 
-async function promptScanningGrouping(): Promise<ScanningSelection["grouping"] | undefined> {
-  return vscode.window.showQuickPick(
-    [
-      {
-        label: "By file (default)",
-        description: "One todo per affected file",
-        detail: "Keep related changes together, with separate context for each rule.",
-        grouping: "file" as const,
-      },
-      {
-        label: "By rule/type",
-        description: "One todo per rule across files",
-        detail: "Review or resolve the same kind of issue across the project.",
-        grouping: "rule" as const,
-      },
-      {
-        label: "By individual issue",
-        description: "One todo per scanner issue or alert",
-        detail: "Track each finding independently, including multiple findings on the same line.",
-        grouping: "finding" as const,
-      },
-    ],
+async function promptScanningGrouping(
+  source: ScanningImportSource,
+): Promise<ScanningSelection["grouping"] | undefined> {
+  const options = source.source === "fossa"
+    ? [
+        {
+          label: "By package (default)",
+          description: "One todo per affected dependency package",
+          detail: "Keep findings for each dependency version together.",
+          grouping: "package" as const,
+        },
+        {
+          label: "By issue type",
+          description: "One todo per FOSSA issue type",
+          detail: "Review related license, vulnerability, or quality findings together.",
+          grouping: "rule" as const,
+        },
+        {
+          label: "By individual issue",
+          description: "One todo per FOSSA issue",
+          detail: "Track each finding independently.",
+          grouping: "finding" as const,
+        },
+      ]
+    : [
+        {
+          label: "By file (default)",
+          description: "One todo per affected file",
+          detail: "Keep related changes together, with separate context for each rule.",
+          grouping: "file" as const,
+        },
+        {
+          label: "By rule/type",
+          description: "One todo per rule across files",
+          detail: "Review or resolve the same kind of issue across the project.",
+          grouping: "rule" as const,
+        },
+        {
+          label: "By individual issue",
+          description: "One todo per scanner issue or alert",
+          detail: "Track each finding independently, including multiple findings on the same line.",
+          grouping: "finding" as const,
+        },
+      ];
+  return vscode.window.showQuickPick<
+    { label: string; description: string; detail: string; grouping: ScanningSelection["grouping"]["grouping"] }
+  >(
+    options,
     {
       title: "Group imported findings",
-      placeHolder:
-        "Default: by file. Changing grouping creates separate todos; previous imports remain.",
+      placeHolder: source.source === "fossa"
+        ? "Default: by package. Changing grouping creates separate todos; previous imports remain."
+        : "Default: by file. Changing grouping creates separate todos; previous imports remain.",
       },
+  );
+}
+
+async function executeScanningImport(
+  config: ConfigService,
+  repository: TodoRepository,
+  workspace: vscode.WorkspaceFolder,
+  selection: ScanningSelection,
+  reportProgress?: (message: string) => void,
+  isCancellationRequested?: () => boolean,
+): Promise<{
+  scan: NonNullable<Awaited<ReturnType<typeof loadScanningFindings>>>;
+  result: Awaited<ReturnType<typeof importScanningFindings>>;
+}> {
+  const { source, sonar, fossa, branch, grouping } = selection;
+  const scan = await loadScanningFindings(
+    repository,
+    workspace,
+    source,
+    sonar,
+    fossa,
+    branch.branch,
+    { reportProgress, grouping: grouping.grouping },
+  );
+  if (!scan) {
+    throw new ScanningImportError(
+      "scanner_failed",
+      "The scanner did not return results for the saved configuration.",
     );
+  }
+  if (isCancellationRequested?.()) {
+    throw new ScanningImportCancelledError();
+  }
+  reportProgress?.("Preparing findings…");
+  const result = await importScanningFindings(
+    config,
+    repository,
+    source.source,
+    scan.scope,
+    scan.findings,
+    grouping.grouping,
+    {
+      branch: branch.branch,
+      revision: scan.revision,
+      analyzedAt: scan.analyzedAt,
+      analysisBranch: scan.analysisBranch,
+      ...(scan.scanEvidence ? { scan: scan.scanEvidence } : {}),
+      ...(scan.incomplete ? { incomplete: true } : {}),
+      isCancellationRequested,
+      onWriting: () => reportProgress?.("Writing todos…"),
+      onProgress: ({ completed, total, label }) => {
+        reportProgress?.(
+          total === 0
+            ? "No findings to import"
+            : `Preparing groups: ${completed}/${total} · ${label}`,
+        );
+      },
+    },
+  );
+  return { scan, result };
+}
+
+function savedScanningImportFromSelection(selection: ScanningSelection): SavedScanningImport {
+  const { source, sonar, fossa, branch, grouping } = selection;
+  return {
+    source: source.source,
+    branch: branch.branch,
+    grouping: grouping.grouping,
+    ...(sonar ? { sonar: { server: sonar.server, project: sonar.project, cli: sonar.cli } } : {}),
+    ...(fossa ? { fossa: { project: fossa.project } } : {}),
+  };
 }
 
 async function runScanningImport(
@@ -578,60 +996,192 @@ async function runScanningImport(
   selection: ScanningSelection,
 ): Promise<void> {
   const { config, repository } = services;
-  const { source, sonar, branch, grouping } = selection;
+  const { source, branch, grouping } = selection;
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Importing ${source.label} todos...` },
     async (progress, token) => {
-      const scan = await loadScanningFindings(
-        repository, workspace, source, sonar, branch.branch, grouping.grouping,
-        { reportProgress: (message) => progress.report({ message }) },
-      );
-      if (!scan) return;
-      if (token.isCancellationRequested) {
-        vscode.window.showInformationMessage(`${source.label} import cancelled before any todos were written.`);
-        return;
-      }
-      let result: Awaited<ReturnType<typeof importScanningFindings>>;
+      let execution: Awaited<ReturnType<typeof executeScanningImport>>;
       try {
-        progress.report({ message: "Preparing findings…" });
-        result = await importScanningFindings(
+        execution = await executeScanningImport(
           config,
           repository,
-          source.source,
-          scan.scope,
-          scan.findings,
-          grouping.grouping,
-          {
-            branch: branch.branch,
-            analyzedAt: scan.analyzedAt,
-            analysisBranch: scan.analysisBranch,
-            isCancellationRequested: () => token.isCancellationRequested,
-            onWriting: () => progress.report({ message: "Writing todos…" }),
-            onProgress: ({ completed, total, label }) => {
-              progress.report({
-                message: total === 0
-                  ? "No findings to import"
-                  : `Preparing groups: ${completed}/${total} · ${label}`,
-              });
-            },
-          },
+          workspace,
+          selection,
+          (message) => progress.report({ message }),
+          () => token.isCancellationRequested,
         );
       } catch (error) {
         if (!(error instanceof ScanningImportCancelledError)) throw error;
         vscode.window.showInformationMessage(`${source.label} import cancelled before any todos were written.`);
         return;
       }
+      const { scan, result } = execution;
       vscode.window.showInformationMessage(
-        `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings. ${result.autoCompleted} completed, ${result.reopened} reopened, ${result.reviewRequired.length} need review.`,
+        `${source.label} (${branch.label}, ${grouping.label}): ${result.created} todos created, ${result.updated} updated from ${scan.findings.length} findings.` +
+          (scan.ignored ? ` ${scan.ignored} ignored in FOSSA are included for review, not marked fixed.` : "") +
+          (scan.message ? ` ${scan.message}` : "") +
+          (result.autoBacklogged ? ` ${result.autoBacklogged} auto-backlogged,` : "") +
+          ` ${result.autoCompleted} completed, ${result.reopened} reopened, ${result.reviewRequired.length} need review.`,
       );
-      await context.workspaceState.update(configKey, {
-        source: source.source,
-        branch: branch.branch,
-        grouping: grouping.grouping,
-        ...(sonar ? { sonar: { server: sonar.server, project: sonar.project, cli: sonar.cli } } : {}),
-      } satisfies SavedScanningImport);
+      await context.workspaceState.update(
+        configKey,
+        savedScanningImportFromSelection(selection),
+      );
     },
   );
+}
+
+const MAX_MCP_SCANNING_OUTCOMES = 1000;
+
+function canonicalWorkspacePath(value: string): string {
+  const resolved = path.resolve(value);
+  return process.platform === "win32" ? resolved.toLocaleLowerCase("en-US") : resolved;
+}
+
+function selectionFromSavedConfig(
+  saved: SavedScanningImport,
+  context: vscode.ExtensionContext,
+): Promise<ScanningSelection> {
+  return (async () => {
+    let sonar: ScanningSelection["sonar"];
+    if (saved.sonar) {
+      const token = saved.sonar.cli
+        ? ""
+        : await context.secrets.get(`agendo.sonarqube:${saved.sonar.server}`);
+      if (!saved.sonar.cli && !token) {
+        throw new ScanningImportError(
+          "auth_required",
+          "SonarQube credentials are unavailable in VS Code SecretStorage.",
+        );
+      }
+      sonar = { ...saved.sonar, token: token ?? "" };
+    }
+
+    let fossa: ScanningSelection["fossa"];
+    if (saved.fossa) {
+      const token = await context.secrets.get(`agendo.fossa:${saved.fossa.project}`);
+      if (!token) {
+        throw new ScanningImportError(
+          "auth_required",
+          "FOSSA credentials are unavailable in VS Code SecretStorage.",
+        );
+      }
+      fossa = { ...saved.fossa, token };
+    }
+
+    const source = { source: saved.source, label: SCANNING_SOURCE_LABEL[saved.source] };
+    const groupingLabel = saved.grouping;
+    return {
+      source,
+      ...(sonar ? { sonar } : {}),
+      ...(fossa ? { fossa } : {}),
+      branch: {
+        label: saved.branch ?? "Default branch",
+        branch: saved.branch,
+      },
+      grouping: { label: groupingLabel, grouping: saved.grouping },
+    };
+  })();
+}
+
+/**
+ * Headless MCP entrypoint. The caller supplies only a source and the resolved
+ * registered workspace root; configuration and credentials are read from the
+ * extension's root-scoped workspaceState and SecretStorage. No UI prompts or
+ * dialogs are used.
+ */
+export async function runScanningImportForMcp(
+  context: vscode.ExtensionContext,
+  registry: TodoRootRegistry,
+  request: ScanningImportMcpRequest,
+): Promise<ScanningImportMcpResult> {
+  if (!SCANNING_SOURCES.includes(request.source)) {
+    throw new ScanningImportError("invalid_source", "Select a supported scanner source.");
+  }
+  if (!vscode.workspace.isTrusted) {
+    throw new ScanningImportError(
+      "untrusted_workspace",
+      "Trust the workspace before importing scanner findings.",
+    );
+  }
+  if (request.rootMode === "manual") {
+    throw new ScanningImportError(
+      "manual_root_not_supported",
+      "Scanner imports require a registered source-code workspace, not a manual todo root.",
+    );
+  }
+  if (
+    request.rootMode !== "workspace" ||
+    typeof request.workspaceRoot !== "string" ||
+    !path.isAbsolute(request.workspaceRoot) ||
+    request.workspaceRoot.length > 4096
+  ) {
+    throw new ScanningImportError("invalid_workspace", "Select a registered local workspace.");
+  }
+  const selectedPath = canonicalWorkspacePath(request.workspaceRoot);
+  const descriptor = registry.getRoots().find((root) =>
+    root.source === "workspace" &&
+    root.folder?.uri.scheme === "file" &&
+    canonicalWorkspacePath(root.folder.uri.fsPath) === selectedPath,
+  );
+  if (!descriptor?.folder) {
+    throw new ScanningImportError(
+      "root_not_found",
+      "The selected workspace is not a registered Agendo workspace root.",
+    );
+  }
+
+  const rootContext = registry.resolveContext(descriptor);
+  const savedConfig = readSavedScanningImportForRoot(
+    context,
+    descriptor.id,
+    request.source,
+  );
+  if (!savedConfig.value) {
+    throw new ScanningImportError(
+      "config_missing",
+      `No saved ${request.source} import configuration exists for the selected workspace.`,
+    );
+  }
+
+  const selection = await selectionFromSavedConfig(savedConfig.value, context);
+  let execution: Awaited<ReturnType<typeof executeScanningImport>>;
+  try {
+    execution = await executeScanningImport(
+      rootContext.config,
+      rootContext.repository,
+      descriptor.folder,
+      selection,
+    );
+  } catch (error) {
+    if (error instanceof ScanningImportError) throw error;
+    // Never reflect scanner URLs, remote error bodies, or other config-bearing
+    // details through the IPC response.
+    throw new ScanningImportError(
+      "scanner_failed",
+      "Scanner import failed; verify saved configuration and authentication, then retry.",
+    );
+  }
+
+  await context.workspaceState.update(savedConfig.key, savedConfig.value);
+  const { result, scan } = execution;
+  const outcomes = result.outcomes.slice(0, MAX_MCP_SCANNING_OUTCOMES);
+  return {
+    source: request.source,
+    ...(scan.branch ?? savedConfig.value.branch
+      ? { branch: scan.branch ?? savedConfig.value.branch }
+      : {}),
+    created: result.created,
+    updated: result.updated,
+    refreshed: result.refreshed,
+    autoCompleted: result.autoCompleted,
+    autoBacklogged: result.autoBacklogged,
+    reopened: result.reopened,
+    reviewRequiredCount: result.reviewRequired.length,
+    todoCount: result.outcomes.length,
+    outcomes,
+    outcomesTruncated: outcomes.length < result.outcomes.length,
+  };
 }
 
 async function loadScanningFindings(
@@ -639,11 +1189,60 @@ async function loadScanningFindings(
   workspace: vscode.WorkspaceFolder,
   source: ScanningImportSource,
   sonar: ScanningSelection["sonar"],
+  fossa: ScanningSelection["fossa"],
   branch: string | undefined,
-  grouping: SavedScanningImport["grouping"],
-  { reportProgress, target }: { reportProgress?: (message: string) => void; target?: string } = {},
-): Promise<Awaited<ReturnType<typeof fetchSonarQube>> | undefined> {
+  options: { reportProgress?: (message: string) => void; target?: string; grouping: SavedScanningImport["grouping"] },
+): Promise<{
+  scope: string;
+  branch?: string;
+  revision?: string;
+  analysisBranch?: string;
+  analyzedAt?: string;
+  ignored?: number;
+  message?: string;
+  incomplete?: boolean;
+  scanEvidence?: ScanEvidence;
+  findings: Awaited<ReturnType<typeof fetchSonarQube>>["findings"];
+} | undefined> {
+  const { reportProgress, target, grouping } = options;
   if (source.source === "codeql") return fetchCodeQL(workspace.uri.fsPath, undefined, branch);
+  if (source.source === "fossa") {
+    if (!fossa) return undefined;
+    const metadata = await fetchFossaProjectMetadata(
+      "https://app.fossa.com",
+      fossa.project,
+      fossa.token,
+      undefined,
+      branch,
+    );
+    const revision = metadata.lastAnalyzedRevision;
+    if (!revision) {
+      throw new Error(`FOSSA has no analyzed revision for ${branch ?? metadata.defaultBranch}.`);
+    }
+    let scanEvidence: ScanEvidence | undefined;
+    try {
+      scanEvidence = await fetchFossaScanEvidence("https://app.fossa.com", {
+        locator: fossa.project,
+        revision,
+        token: fossa.token,
+      });
+    } catch {
+      // Fail closed: no verified scan evidence, so no absence-based clearance.
+    }
+    const scan = await fetchFossaFindings("https://app.fossa.com", {
+      locator: fossa.project,
+      revision,
+      token: fossa.token,
+      reportProgress,
+      ...(scanEvidence ? { scanId: scanEvidence.scanId } : {}),
+    });
+    return {
+      ...scan,
+      branch,
+      analysisBranch: branch ?? metadata.defaultBranch,
+      ...(scanEvidence ? { scanEvidence } : {}),
+    };
+  }
   if (!sonar) return undefined;
   const tracked = await getTrackedSonarDuplications(
     repository, sonar.server, sonar.project, grouping, branch, target,
@@ -805,6 +1404,8 @@ async function runScanningTodoRefresh(
 
   if (provenance.source === "codeql") {
     await refreshCodeQLTodo(target.services, todo, provenance, target.workspace);
+  } else if (provenance.source === "fossa") {
+    await refreshFossaTodo(context, target.services, todo, provenance);
   } else {
     await refreshSonarTodo(context, target.services, todo, provenance, target.workspace);
   }
@@ -955,7 +1556,18 @@ async function refreshCodeQLTodo(
 async function importAndReportScanningFindings(
   services: CommandServices,
   todo: Todo,
-  scan: Awaited<ReturnType<typeof fetchSonarQube>>,
+  scan: {
+    scope: string;
+    branch?: string;
+    revision?: string;
+    analysisBranch?: string;
+    analyzedAt?: string;
+    ignored?: number;
+    message?: string;
+    incomplete?: boolean;
+    scanEvidence?: ScanEvidence;
+    findings: Awaited<ReturnType<typeof fetchSonarQube>>["findings"];
+  },
   provenance: ScanningProvenance,
   source: ScanningSource,
   displayLabel: string,
@@ -970,11 +1582,86 @@ async function importAndReportScanningFindings(
     {
       target: provenance.target,
       branch: provenance.branch,
+      revision: scan.revision,
       analyzedAt: scan.analyzedAt,
       analysisBranch: scan.analysisBranch,
+      ...(scan.scanEvidence ? { scan: scan.scanEvidence } : {}),
+      ...(scan.incomplete ? { incomplete: true } : {}),
     },
   );
-  showScanningImportResult(displayLabel, todo.id, result);
+  showScanningImportResult(displayLabel, todo.id, result, {
+    ignored: scan.ignored,
+    message: scan.message,
+  });
+}
+
+async function refreshFossaTodo(
+  context: vscode.ExtensionContext,
+  services: CommandServices,
+  todo: Todo,
+  provenance: ScanningProvenance,
+): Promise<void> {
+  const project = provenance.scope.split("#").slice(1).join("#");
+  if (!project) {
+    vscode.window.showErrorMessage(`FOSSA provenance for ${todo.id} has no project locator.`);
+    return;
+  }
+  const secretKey = `agendo.fossa:${project}`;
+  const token = await context.secrets.get(secretKey) ?? await vscode.window.showInputBox({
+    title: "FOSSA authentication",
+    prompt: "FOSSA API token (stored securely in VS Code)",
+    password: true,
+    ignoreFocusOut: true,
+  });
+  if (!token?.trim()) return;
+  await context.secrets.store(secretKey, token.trim());
+  await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `Refreshing ${todo.id}…` },
+    async () => {
+      const metadata = await fetchFossaProjectMetadata(
+        "https://app.fossa.com",
+        project,
+        token.trim(),
+        undefined,
+        provenance.branch,
+      );
+      if (!metadata.lastAnalyzedRevision) {
+        throw new Error(`FOSSA has no analyzed revision for ${provenance.branch ?? metadata.defaultBranch}.`);
+      }
+      let scanEvidence: ScanEvidence | undefined;
+      try {
+        scanEvidence = await fetchFossaScanEvidence("https://app.fossa.com", {
+          locator: project,
+          revision: metadata.lastAnalyzedRevision,
+          token: token.trim(),
+        });
+      } catch {
+        // Fail closed: no verified scan evidence.
+      }
+      const scan = await fetchFossaFindings("https://app.fossa.com", {
+        locator: project,
+        revision: metadata.lastAnalyzedRevision,
+        token: token.trim(),
+        ...(scanEvidence ? { scanId: scanEvidence.scanId } : {}),
+      });
+      if (scan.scope !== provenance.scope) {
+        throw new Error(`FOSSA project ${scan.scope} does not match todo ${todo.id} (${provenance.scope}).`);
+      }
+      await importAndReportScanningFindings(
+        services,
+        todo,
+        {
+          ...scan,
+          branch: provenance.branch,
+          analysisBranch: provenance.branch,
+          ...(scanEvidence ? { scanEvidence } : {}),
+        },
+        provenance,
+        "fossa",
+        "FOSSA",
+      );
+    },
+  );
 }
 
 async function refreshSonarTodo(
@@ -999,7 +1686,7 @@ async function refreshSonarTodo(
     async () => {
       const scan = await loadScanningFindings(
         services.repository, workspace, { label: "SonarQube", source: "sonarqube" },
-        sonar, provenance.branch, provenance.grouping, { target: provenance.target },
+        sonar, undefined, provenance.branch, { target: provenance.target, grouping: provenance.grouping },
       );
       if (!scan) return;
       if (scan.scope !== provenance.scope || scan.branch !== provenance.branch) {
@@ -1027,14 +1714,17 @@ function showScanningImportResult(
     updated: number;
     refreshed: number;
     autoCompleted: number;
+    autoBacklogged: number;
     reopened: number;
     changes: FindingChanges;
     reviewRequired: string[];
   },
+  scanInfo: { ignored?: number; message?: string } = {},
 ): void {
+  const backloggedSummary = result.autoBacklogged ? `${result.autoBacklogged} auto-backlogged, ` : "";
   const parts = [
     `${source} refresh for ${todoId}:`,
-    `${result.created} created, ${result.updated} updated, ${result.refreshed} existing checked, ${result.autoCompleted} completed, ${result.reopened} reopened`,
+    `${result.created} created, ${result.updated} updated, ${result.refreshed} existing checked, ${backloggedSummary}${result.autoCompleted} completed, ${result.reopened} reopened`,
     `findings: ${result.changes.added} added, ${result.changes.changed} changed, ${result.changes.unchanged} unchanged, ${result.changes.notReturned} no longer returned, ${result.changes.uncompared} uncompared`,
   ];
   if (result.reviewRequired.length) {
@@ -1042,6 +1732,10 @@ function showScanningImportResult(
       `Requires review: ${result.reviewRequired.join(", ")}.`,
     );
   }
+  if (scanInfo.ignored) {
+    parts.push(`${scanInfo.ignored} ignored in FOSSA remain included for review, not marked fixed.`);
+  }
+  if (scanInfo.message) parts.push(scanInfo.message);
   parts.push("Import retrieves current scanner results; it does not trigger a new scan.");
   vscode.window.showInformationMessage(parts.join("\n"));
 }
@@ -2066,7 +2760,7 @@ async function promptAccomplishmentsFilter(): Promise<AccomplishmentsFilter> {
     { placeHolder: "Filter by scanner source" },
   );
   if (sourcePick?.value !== undefined) {
-    filter.source = sourcePick.value as "codeql" | "sonarqube";
+    filter.source = sourcePick.value as ScanningSource;
   }
 
   return filter;
@@ -2330,8 +3024,8 @@ async function runFilterPicker(
   const current = filter.current;
   const items: Item[] = [
     ...(scope === "code-scanning"
-      ? (["codeql", "sonarqube"] as const).map<Item>((source) => ({
-          label: source === "codeql" ? "CodeQL" : "SonarQube",
+      ? SCANNING_SOURCES.map<Item>((source) => ({
+          label: SCANNING_SOURCE_LABEL[source],
           description: "source",
           itemType: "source",
           value: source,

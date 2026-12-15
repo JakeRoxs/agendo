@@ -30,7 +30,7 @@ describe('Digest canvas server flow', () => {
     });
     await listen(entry);
     try {
-      // Navigate to a todo first so history has multiple views (dropdown renders).
+      // Navigate to a todo first so the back context menu has a prior view.
       navigate(entry, '001');
       navigate(entry, { kind: 'digest', scope: 'todos' });
       assert.strictEqual(entry.view.kind, 'digest');
@@ -40,7 +40,9 @@ describe('Digest canvas server flow', () => {
       const html = await res.text();
       assert.strictEqual(res.status, 200);
       assert.ok(html.includes('Task Digest'), 'Should render digest heading');
-      assert.ok(html.includes('data-open-digest="todos"'), 'Should render digest nav button');
+      assert.ok(html.includes('data-history-menu="back"'), 'Should render the back history menu');
+      assert.ok(html.includes('data-history-index="0"'), 'Should include the previous history slot');
+      assert.ok(html.includes('data-open="001"'), 'Should label the previous todo in the menu');
       assert.ok(html.includes('digest-content'), 'Should have content container');
     } finally {
       await new Promise(resolve => entry.server.close(resolve));
@@ -97,7 +99,7 @@ describe('Digest canvas server flow', () => {
     cleanTodoFiles();
   });
 
-  it('digest navigation via history pill works (data-open-digest click handler)', async () => {
+  it('digest page exposes its previous view in the back history menu', async () => {
     createTodoFile('001-pending-p3-test', 'status: pending\npriority: p3\n', '# Test');
     const entry = createInstanceServer(testDir, {
       getDigest: async (scope) => ({ content: `# Digest for ${scope}` }),
@@ -108,7 +110,9 @@ describe('Digest canvas server flow', () => {
       navigate(entry, { kind: 'digest', scope: 'todos' });
 
       const html = await (await fetch(entry.url)).text();
-      assert.ok(html.includes('data-open-digest="todos"'), 'Should have digest nav button');
+      assert.ok(html.includes('data-history-menu="back"'), 'Should have a back history menu');
+      assert.ok(html.includes('data-history-index="0"'), 'Should expose the previous history slot');
+      assert.ok(html.includes('data-open="001"'), 'Should show the previous todo');
 
       const res = await fetch(new URL('/open', entry.url), {
         method: 'POST',
@@ -124,23 +128,24 @@ describe('Digest canvas server flow', () => {
   });
 
   it('renderDigestCanvas includes navigation and bootstrap', () => {
-    const nav = { recent: [], canBack: false, canForward: false, returnTo: undefined };
+    const nav = { back: [], forward: [], canBack: false, canForward: false, returnTo: undefined };
     const html = renderDigestCanvas('todos', nav, 'nonce123', 'csp');
     assert.ok(html.includes('Task Digest'), 'Should have digest heading');
     assert.ok(html.includes('digest-content'), 'Should have content container');
     assert.ok(html.includes('fetch(\'/digest-snapshot\')'), 'Should fetch digest snapshot');
-    assert.ok(html.includes('data-open-digest'), 'Should have digest navigation buttons');
+    assert.ok(html.includes('data-nav="back"'), 'Should have a back button');
+    assert.ok(html.includes('data-nav="forward"'), 'Should have a forward button');
     assert.ok(html.includes('location.reload()'), 'Should reload on navigation');
   });
 
   it('renderDigestCanvas rejects invalid scope', () => {
-    const nav = { recent: [], canBack: false, canForward: false, returnTo: undefined };
+    const nav = { back: [], forward: [], canBack: false, canForward: false, returnTo: undefined };
     assert.throws(() => renderDigestCanvas('invalid', nav, 'nonce', 'csp'), /Invalid digest scope/);
   });
 
   for (const scope of ['todos', 'code-scanning']) {
     it(`${scope} digest uses the shared toolbar without a status paragraph above it`, () => {
-      const nav = { recent: [], canBack: false, canForward: false, returnTo: undefined };
+      const nav = { back: [], forward: [], canBack: false, canForward: false, returnTo: undefined };
       const html = renderDigestCanvas(scope, nav, 'nonce123', 'csp');
       assert.match(html, /<body>\s*<div class="canvas-toolbar">/);
       assert.ok(!html.includes('workspace-navigation'));

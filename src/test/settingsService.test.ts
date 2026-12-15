@@ -1,6 +1,7 @@
 import * as assert from "node:assert";
 import * as vscode from "vscode";
 import { Command } from "../commands";
+import { Settings } from "../configuration";
 import type { BoardViewProvider } from "../todos/boardViewProvider";
 import type { ConfigService } from "../todos/configService";
 import { SettingsService } from "../todos/settingsService";
@@ -315,7 +316,7 @@ suite("settings service", () => {
     const { service, executeCommandCalls } = makeService();
     await service.handleSettingsAction({ action: "open-extension-settings" });
     assert.deepStrictEqual(executeCommandCalls, [
-      { command: "workbench.action.openSettings", args: ["@ext:agendo.agendo"] },
+      { command: "workbench.action.openSettings", args: ["@ext:jakemorgeson.agendo"] },
     ]);
   });
 
@@ -429,6 +430,25 @@ suite("settings service", () => {
     ]);
   });
 
+  test("MCP result format reads and writes the shared global setting", async () => {
+    const { service, setCalls, setDefaultCalls } = makeService({
+      globalValues: { [Settings.McpResultFormat]: "json" },
+    });
+    assert.strictEqual((await service.getSettingsInfo()).defaults.mcpResultFormat, "json");
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-mcp-result-format", value: "yaml" }),
+      /must be TOON or JSON/,
+    );
+    assert.strictEqual(setDefaultCalls.length, 0);
+    await service.handleSettingsAction({ action: "set-mcp-result-format", value: "toon" });
+    await service.handleSettingsAction({ action: "set-mcp-result-format", value: "json" });
+    assert.deepStrictEqual(setDefaultCalls, [
+      { key: Settings.McpResultFormat, value: "toon" },
+      { key: Settings.McpResultFormat, value: "json" },
+    ]);
+    assert.strictEqual(setCalls.length, 0);
+  });
+
   test("set-view-mode validates enum and writes workspace setting", async () => {
     const { service, setCalls } = makeService();
     await assert.rejects(service.handleSettingsAction({ action: "set-view-mode", value: "bogus" }));
@@ -436,6 +456,19 @@ suite("settings service", () => {
 
     await service.handleSettingsAction({ action: "set-view-mode", value: "canvas" });
     assert.deepStrictEqual(setCalls, [{ key: "viewMode", value: "canvas" }]);
+  });
+
+  test("canvas exposes and updates session and MCP diagnostic workspace settings", async () => {
+    const { service, setCalls } = makeService();
+    await service.handleSettingsAction({ action: "set-sessions-enabled", value: false });
+    await service.handleSettingsAction({ action: "set-mcp-problems-enabled", value: false });
+    assert.deepStrictEqual(setCalls, [
+      { key: Settings.SessionsEnabled, value: false },
+      { key: Settings.McpProblemsEnabled, value: false },
+    ]);
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-mcp-problems-enabled", value: "no" }),
+    );
   });
 
   test("set-group-by validates enum and retains scope fallback for old links", async () => {
@@ -584,6 +617,84 @@ suite("settings service", () => {
     ]);
   });
 
+  test("set-section-order validates status and order", async () => {
+    const { service } = makeService();
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-section-order", status: "bogus", order: ["criteria"] }),
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-section-order", status: "pending", order: "criteria" }),
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-section-order", status: "pending", order: [1, 2] }),
+    );
+    await assert.rejects(service.handleSettingsAction({ action: "set-section-order", status: "pending" }));
+  });
+
+  test("set-section-order persists a normalized per-status order", async () => {
+    const { service, setCalls } = makeService();
+    await service.handleSettingsAction({
+      action: "set-section-order",
+      status: "pending",
+      order: ["work-log", "criteria"],
+    });
+    assert.strictEqual(setCalls.length, 1);
+    assert.strictEqual(setCalls[0].key, Settings.CanvasSectionOrder);
+    // Normalized: the two saved sections keep their order, the rest fill in.
+    assert.deepStrictEqual(setCalls[0].value, {
+      pending: ["work-log", "criteria", "scanner", "description", "triage", "deps", "resume"],
+    });
+  });
+
+  test("set-section-order keeps statuses independent", async () => {
+    const { service } = makeService();
+    await service.handleSettingsAction({
+      action: "set-section-order",
+      status: "pending",
+      order: ["work-log", "criteria", "scanner", "description", "triage", "deps", "resume"],
+    });
+    await service.handleSettingsAction({
+      action: "set-section-order",
+      status: "completed",
+      order: ["resume", "description"],
+    });
+    const orders = service.getSectionOrders();
+    assert.deepStrictEqual(orders.pending, [
+      "work-log",
+      "criteria",
+      "scanner",
+      "description",
+      "triage",
+      "deps",
+      "resume",
+    ]);
+    assert.deepStrictEqual(orders.completed, [
+      "resume",
+      "description",
+      "scanner",
+      "work-log",
+      "criteria",
+      "triage",
+      "deps",
+    ]);
+  });
+
+  test("getSectionOrders skips malformed entries", () => {
+    const { service } = makeService();
+    // Seed the backing store with a mix of valid and malformed entries.
+    (service as unknown as { get: (key: string) => unknown }).get = (key: string) =>
+      key === Settings.CanvasSectionOrder
+        ? {
+            pending: ["work-log"],
+            bogus: ["criteria"],
+            ready: "not-an-array",
+            completed: [1, 2],
+          }
+        : undefined;
+    const orders = service.getSectionOrders();
+    assert.deepStrictEqual(orders, { pending: ["work-log"] });
+  });
+
   test("getSettingsInfo boards reflect per-scope persisted hidden statuses", async () => {
     const { service, board, scanning } = makeService();
     board.getHiddenStatuses = () => ["cancelled"];
@@ -620,6 +731,7 @@ suite("settings service", () => {
       viewMode: "editor",
       skillUpdateCheck: true,
       showAskAgent: true,
+      mcpResultFormat: "toon",
     });
   });
 
@@ -632,6 +744,7 @@ suite("settings service", () => {
       viewMode: "default",
       skillUpdateCheck: true,
       showAskAgent: true,
+      mcpResultFormat: "toon",
     });
   });
 
@@ -731,6 +844,7 @@ suite("settings service", () => {
       viewMode: "canvas",
       skillUpdateCheck: true,
       showAskAgent: true,
+      mcpResultFormat: "toon",
     });
   });
 

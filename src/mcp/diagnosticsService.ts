@@ -178,6 +178,19 @@ function relativePath(folderUri: vscode.Uri, uri: vscode.Uri): string {
   return path.relative(folderUri.fsPath, uri.fsPath).replace(/\\/g, "/");
 }
 
+/**
+ * Normalize a file-system path into a comparable workspace-folder key.
+ * Separators are unified to `/` on every platform; on Windows the path is
+ * additionally folded to lower case so drive-letter case differences (C:\ vs
+ * c:\) collate equal without losing URI/path distinction. The platform is an
+ * explicit parameter rather than ambient `process.platform` state, so both
+ * behaviors are testable on any host.
+ */
+export function normalizeFolderKey(fsPath: string, platform: string): string {
+  const unified = fsPath.replace(/\\/g, "/");
+  return platform === "win32" ? unified.toLowerCase() : unified;
+}
+
 /** Reject params that are not a plain JSON object. */
 function requireObjectParams(params: unknown): void {
   if (!params || typeof params !== "object" || Array.isArray(params)) {
@@ -410,15 +423,10 @@ export class DiagnosticsService {
     );
   }
 
-  /** Normalize a file URI to a comparable path key. Separators are unified and,
-   *  on Windows, the drive letter is folded to lower case so equivalent Windows
-   *  paths collate equal without losing URI/path distinction. */
+  /** Normalize a file URI to a comparable path key via {@link normalizeFolderKey},
+   *  binding the platform to the host running the extension. */
   private folderKey(uri: vscode.Uri): string {
-    let fsPath = uri.fsPath.replace(/\\/g, "/");
-    if (process.platform === "win32") {
-      fsPath = fsPath.toLowerCase();
-    }
-    return fsPath;
+    return normalizeFolderKey(uri.fsPath, process.platform);
   }
 
   private normalizeLimit(limit: number | undefined): number {

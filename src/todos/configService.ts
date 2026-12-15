@@ -3,6 +3,7 @@ import { FILENAME_RE } from "../../resources/canvas/agendo-work-session/statusLi
 import { get, Settings } from "../configuration";
 import { out } from "../output";
 import type { BoardReturnTarget } from "./workspaceNavigation";
+import { SCANNING_SOURCES } from "./todoModel";
 
 /**
  * Default configuration values, mirrored from package.json. The skill falls
@@ -200,7 +201,7 @@ export class ConfigService {
     return [
       ...new Set([
         ...states,
-        ...["codeql", "sonarqube"].flatMap((source) =>
+        ...SCANNING_SOURCES.flatMap((source) =>
           states.map((state) => ["code-scanning", source, state].filter(Boolean).join("/")),
         ),
       ]),
