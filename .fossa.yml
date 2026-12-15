@@ -1,0 +1,4 @@
+version: 3
+
+project:
+  locator: git+github.com/JakeRoxs/agendo
