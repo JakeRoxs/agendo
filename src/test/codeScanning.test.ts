@@ -3891,4 +3891,66 @@ suite("native code scanning", () => {
     const updatedWorkLogEntries = updatedContent.match(/### .* - Scanner import/g)?.length ?? 0;
     assert.strictEqual(updatedWorkLogEntries, 1, "evidence-only change must not append a Work Log entry");
   });
+
+  test("cancelled FOSSA todo stays cancelled when every finding is ignored", async () => {
+    const ignored = { ...fossaFinding, id: "licensing:9", ignored: true };
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [ignored], "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+    const status = new StatusService(config, repository);
+    const cancelled = await status.setStatus(repository.getTodos()[0], "cancelled");
+    assert.ok(cancelled);
+    await repository.refresh();
+    const result = await importScanningFindings(
+      config,
+      repository,
+      "fossa",
+      FOSSA_SCOPE,
+      [ignored],
+      "finding",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    assert.strictEqual(result.outcomes[0].lifecycle.before, "cancelled");
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "cancelled");
+    assert.strictEqual(result.outcomes[0].lifecycle.action, "cancelled_unchanged");
+    assert.strictEqual(result.autoBacklogged, 0);
+    await repository.refresh();
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "cancelled");
+    assert.strictEqual(todo.folder, "code-scanning/fossa/dropped");
+  });
+
+  test("FOSSA todo auto-backlogs when all findings become ignored under a verified scan", async () => {
+    // First import: one finding with no disposition; the todo is created pending.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "finding", {
+      revision: "abc123def456",
+      scan: FOSSA_SCAN,
+    });
+    let todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending");
+
+    // Second import: the same finding is now explicitly ignored; no open or
+    // unknown findings remain, so the group auto-backlogs and the reason is
+    // recorded once.
+    const second = await importScanningFindings(
+      config,
+      repository,
+      "fossa",
+      FOSSA_SCOPE,
+      [{ ...TWO_FINDINGS[0], ignored: true }],
+      "finding",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    assert.strictEqual(second.outcomes[0].lifecycle.before, "pending");
+    assert.strictEqual(second.outcomes[0].lifecycle.after, "backlogged");
+    assert.strictEqual(second.outcomes[0].lifecycle.action, "auto_backlogged");
+    assert.strictEqual(second.autoBacklogged, 1);
+    await repository.refresh();
+    todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "backlogged");
+    assert.strictEqual(todo.folder, "code-scanning/fossa/later");
+    const content = await readText(todo.uri);
+    assert.match(content, /All outstanding findings have scanner-reported ignored disposition\./);
+  });
 });

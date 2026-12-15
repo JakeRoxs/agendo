@@ -1721,9 +1721,10 @@ function showScanningImportResult(
   },
   scanInfo: { ignored?: number; message?: string } = {},
 ): void {
+  const backloggedSummary = result.autoBacklogged ? `${result.autoBacklogged} auto-backlogged, ` : "";
   const parts = [
     `${source} refresh for ${todoId}:`,
-    `${result.created} created, ${result.updated} updated, ${result.refreshed} existing checked, ${result.autoBacklogged ? `${result.autoBacklogged} auto-backlogged, ` : ""}${result.autoCompleted} completed, ${result.reopened} reopened`,
+    `${result.created} created, ${result.updated} updated, ${result.refreshed} existing checked, ${backloggedSummary}${result.autoCompleted} completed, ${result.reopened} reopened`,
     `findings: ${result.changes.added} added, ${result.changes.changed} changed, ${result.changes.unchanged} unchanged, ${result.changes.notReturned} no longer returned, ${result.changes.uncompared} uncompared`,
   ];
   if (result.reviewRequired.length) {

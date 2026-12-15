@@ -1425,6 +1425,197 @@ function importLifecycleAction(
   return "refreshed";
 }
 
+// --- Shared import-group helpers -------------------------------------------------
+
+interface ImportLifecycleSignals {
+  evidenceOnlyHint: boolean;
+  clearedIdsChanged: boolean;
+  status: Todo["status"];
+  todoStatus: Todo["status"];
+  nextStepChanged: boolean;
+  reviewRequiredChanged: boolean;
+  groupChanged: boolean;
+  criteriaChanged: boolean;
+  findingsChecklistChanged: boolean;
+}
+
+/** True when the only snapshot change is scan evidence: no finding-level,
+ * clearance, status, next-step, review, group, or criteria change. The caller
+ * refines this hint against the computed lifecycle signals. */
+function isEvidenceOnlySuppression(signals: ImportLifecycleSignals): boolean {
+  return (
+    signals.evidenceOnlyHint &&
+    !signals.clearedIdsChanged &&
+    signals.status === signals.todoStatus &&
+    !signals.nextStepChanged &&
+    !signals.reviewRequiredChanged &&
+    !signals.groupChanged &&
+    !signals.criteriaChanged &&
+    !signals.findingsChecklistChanged
+  );
+}
+
+interface ImportCompletionState {
+  allResolved: boolean;
+  canComplete: boolean;
+}
+
+/** Completion eligibility derived from scanner disposition counts. Two gates:
+ * scan gate from findings, test gate from the user checkbox. */
+function computeCompletionState(
+  resolved: number,
+  cleared: number,
+  open: number,
+  remainingUnknown: number,
+  scanPending: boolean,
+  testPending: boolean,
+): ImportCompletionState {
+  const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
+  return { allResolved, canComplete: allResolved && !scanPending && !testPending };
+}
+
+/** Status the todo takes after reconciliation. Cancelled stays cancelled; an
+ * all-ignored group backlogs; otherwise delegate to the per-status rules. */
+function resolveImportStatus(
+  todoStatus: Todo["status"],
+  canComplete: boolean,
+  openCount: number,
+  allIgnored: boolean,
+): Todo["status"] {
+  if (todoStatus === "cancelled") return "cancelled";
+  if (allIgnored) return "backlogged";
+  return importStatusFor(todoStatus, canComplete, openCount);
+}
+
+/** Durable work-log reason recorded once when a scanner group auto-backlogs.
+ * Later refreshes of an already-backlogged todo must not duplicate it. */
+function computeBacklogReason(
+  allIgnored: boolean,
+  status: Todo["status"],
+  todoStatus: Todo["status"],
+  before: string,
+): string | undefined {
+  if (
+    allIgnored &&
+    status === "backlogged" &&
+    todoStatus !== "backlogged" &&
+    !before.includes(AUTO_BACKLOG_REASON)
+  ) {
+    return AUTO_BACKLOG_REASON;
+  }
+  return undefined;
+}
+
+interface ImportLifecycleFlags {
+  autoCompleted: boolean;
+  reopened: boolean;
+  autoBacklogged: boolean;
+}
+
+/** Lifecycle transitions derived from the reconciled status versus the todo's
+ * prior status. */
+function computeLifecycleFlags(
+  status: Todo["status"],
+  todoStatus: Todo["status"],
+): ImportLifecycleFlags {
+  return {
+    autoCompleted: status === "completed" && todoStatus !== status,
+    reopened: status === "in-progress" && (todoStatus === "completed" || todoStatus === "backlogged"),
+    autoBacklogged: status === "backlogged" && todoStatus !== status,
+  };
+}
+
+interface ClearanceGateInput {
+  source: ScanningSource;
+  incomplete: boolean | undefined;
+  previous: ScanningSnapshot | undefined;
+  todo: Todo | undefined;
+  scan: ScanEvidence | undefined;
+  revision: string | undefined;
+  priorScan: { scanId: string; scannedAt?: string } | undefined;
+}
+
+/** Decides the scan-freshness gate for an import group. The gate applies only
+ * to FOSSA; CodeQL and SonarQube imports always clear by absence. */
+function resolveClearanceGate(input: ClearanceGateInput): ClearanceGate {
+  if (input.source !== "fossa") return "open";
+  if (input.incomplete) return "closed";
+  if (!input.previous) {
+    return input.todo || !isScanEvidenceValid(input.scan, input.revision ?? "") ? "closed" : "open";
+  }
+  if (input.previous.revision !== undefined && input.previous.revision !== input.revision) {
+    return "open";
+  }
+  return scanClearanceGate(input.priorScan, input.scan, input.revision ?? "");
+}
+
+/** Finding IDs cleared by absence under an open gate; otherwise the prior
+ * clearance set is carried forward unchanged. */
+function deriveClearedIds(
+  gate: ClearanceGate,
+  reconciled: ScanningSnapshot,
+  priorCleared: Set<string>,
+): string[] {
+  if (gate !== "open") return [...priorCleared];
+  return reconciled.findings
+    .filter((finding) => !finding.returned && finding.rule !== DUPLICATION_RULE)
+    .map((finding) => finding.id);
+}
+
+/** True when the only snapshot change is scan evidence: no finding-level or
+ * clearance change. */
+function isEvidenceOnlyChange(
+  changed: boolean,
+  changes: FindingChanges,
+  clearedIdsChanged: boolean,
+): boolean {
+  return (
+    changed &&
+    changes.added === 0 &&
+    changes.changed === 0 &&
+    changes.notReturned === 0 &&
+    changes.uncompared === 0 &&
+    !clearedIdsChanged
+  );
+}
+
+/** Persists the reconciled snapshot, preserving the previous retrieval
+ * timestamp when the change is evidence-only or not material. */
+function persistSnapshot(
+  previous: ScanningSnapshot | undefined,
+  changed: boolean,
+  evidenceOnlyChange: boolean,
+  snapshot: ScanningSnapshot,
+): ScanningSnapshot {
+  if (previous && (!changed || evidenceOnlyChange)) {
+    return { ...snapshot, retrievedAt: previous.retrievedAt, analyzedAt: previous.analyzedAt };
+  }
+  return snapshot;
+}
+
+/** Auto-backlog requires every tracked finding to be explicitly ignored with
+ * none open or unknown. Cleared-by-absence and unknown dispositions never
+ * count as ignored. */
+function isAllIgnored(
+  incomplete: boolean | undefined,
+  ignored: number,
+  open: number,
+  unknown: number,
+): boolean {
+  return !incomplete && ignored > 0 && open + unknown === 0;
+}
+
+interface NewImportWriteParams {
+  context: ImportContext;
+  provenance: ScanningProvenance;
+  snapshot: ScanningSnapshot;
+  observations: ScanningFinding[];
+  alerts: ScanningFinding[];
+  id: string;
+  gate: ClearanceGate;
+  allIgnored: boolean;
+}
+
 /** Grouped inputs for an existing import group; `snapshot` is the persisted
  * snapshot and `outcomeSnapshot` the freshly reconciled one. */
 interface ExistingImportGroupParams {
@@ -1490,20 +1681,18 @@ function processExistingImportGroup({
     findingsChecklistChanged = reconciled.findingsChanged;
     return reconciled.content;
   });
-  const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
-  // Two gates: scan gate from findings, test gate from user checkbox.
-  const canComplete = allResolved && !scanPending && !testPending;
+  const { allResolved, canComplete } = computeCompletionState(
+    resolved,
+    cleared,
+    open,
+    remainingUnknown,
+    scanPending,
+    testPending,
+  );
   // Auto-backlog wins over completion: a group whose only remaining findings
   // are explicitly ignored has no actionable work, even for a completed todo.
   // A cancelled todo stays cancelled regardless of scanner disposition.
-  let status: Todo["status"];
-  if (todo.status === "cancelled") {
-    status = "cancelled";
-  } else if (allIgnored) {
-    status = "backlogged";
-  } else {
-    status = importStatusFor(todo.status, canComplete, open);
-  }
+  const status = resolveImportStatus(todo.status, canComplete, open, allIgnored);
   const review = !canComplete;
   const summary = importGroupSummary(resolved, ignored, open, remainingUnknown, cleared);
   const nextStep = importNextStep(status, allResolved, testPending, otherCriteriaPending, allIgnored);
@@ -1514,28 +1703,22 @@ function processExistingImportGroup({
   const reviewRequiredChanged = todo.frontmatter.scan_review_required !== review;
   // Record the backlog reason once per todo file; later refreshes of an
   // already-backlogged todo must not duplicate it.
-  let backlogReason: string | undefined;
-  if (
-    allIgnored &&
-    status === "backlogged" &&
-    todo.status !== "backlogged" &&
-    !before.includes(AUTO_BACKLOG_REASON)
-  ) {
-    backlogReason = AUTO_BACKLOG_REASON;
-  }
+  const backlogReason = computeBacklogReason(allIgnored, status, todo.status, before);
   // Evidence-only suppression is a hint from the caller; confirm nothing beyond
   // scan evidence changed before skipping Work Log and Resume-context rewrites.
   // A gate flip that establishes or changes clearance changes the derived
   // checklist, status, or next step, so it must not be suppressed.
-  const evidenceOnly =
-    evidenceOnlyHint &&
-    !clearedIdsChanged &&
-    status === todo.status &&
-    !nextStepChanged &&
-    !reviewRequiredChanged &&
-    !groupChanged &&
-    !criteriaChanged &&
-    !findingsChecklistChanged;
+  const evidenceOnly = isEvidenceOnlySuppression({
+    evidenceOnlyHint,
+    clearedIdsChanged,
+    status,
+    todoStatus: todo.status,
+    nextStepChanged,
+    reviewRequiredChanged,
+    groupChanged,
+    criteriaChanged,
+    findingsChecklistChanged,
+  });
   // When only scan evidence changed, skip Work Log and Resume-context rewrites
   // to avoid retrieval-timestamp-only churn. The rendered evidence block still
   // updates to show the new scan evidence.
@@ -1574,10 +1757,7 @@ function processExistingImportGroup({
         findingsChecklistChanged,
         reviewRequiredChanged,
       );
-  const autoCompleted = status === "completed" && todo.status !== status;
-  const reopened =
-    status === "in-progress" && (todo.status === "completed" || todo.status === "backlogged");
-  const autoBacklogged = status === "backlogged" && todo.status !== status;
+  const { autoCompleted, reopened, autoBacklogged } = computeLifecycleFlags(status, todo.status);
   const action = importLifecycleAction(todo.status, autoCompleted, reopened, autoBacklogged, materialChange);
   const transitionContent = transition?.newContent ?? content;
   return {
@@ -1691,20 +1871,15 @@ async function processImportGroup(
     priorScan = { scanId: recoveredId };
   }
 
-  let gate: ClearanceGate;
-  if (provenance.source !== "fossa") {
-    gate = "open";
-  } else if (context.incomplete) {
-    gate = "closed";
-  } else if (!previous) {
-    gate = todo || !isScanEvidenceValid(context.scan, provenance.revision ?? "")
-      ? "closed"
-      : "open";
-  } else if (previous.revision !== undefined && previous.revision !== provenance.revision) {
-    gate = "open";
-  } else {
-    gate = scanClearanceGate(priorScan, context.scan, provenance.revision ?? "");
-  }
+  const gate = resolveClearanceGate({
+    source: provenance.source,
+    incomplete: context.incomplete,
+    previous,
+    todo,
+    scan: context.scan,
+    revision: provenance.revision,
+    priorScan,
+  });
   // Established clearance is tracked explicitly in the snapshot so a repeat
   // of the same scan preserves it without re-deriving from absence alone.
   // Always persist the scan as baseline (even when the gate is closed) so a
@@ -1718,11 +1893,7 @@ async function processImportGroup(
     context.retrievedAt,
     { ...context.analysis, ...(context.scan ? { scan: context.scan } : {}) },
   );
-  const clearedIds = gate === "open"
-    ? reconciled.findings
-        .filter((finding) => !finding.returned && finding.rule !== DUPLICATION_RULE)
-        .map((finding) => finding.id)
-    : [...priorCleared];
+  const clearedIds = deriveClearedIds(gate, reconciled, priorCleared);
   const snapshot = clearedIds.length ? { ...reconciled, clearedIds } : reconciled;
   const changed =
     !previous ||
@@ -1745,16 +1916,8 @@ async function processImportGroup(
   // preserve the previous retrieval timestamp to avoid retrieval-timestamp-only
   // churn in the Resume context and Work Log. The scan evidence itself still
   // advances.
-  const evidenceOnlyChange =
-    changed &&
-    changes.added === 0 &&
-    changes.changed === 0 &&
-    changes.notReturned === 0 &&
-    changes.uncompared === 0 &&
-    !clearedIdsChanged;
-  const persistedSnapshot = previous && (!changed || evidenceOnlyChange)
-    ? { ...snapshot, retrievedAt: previous.retrievedAt, analyzedAt: previous.analyzedAt }
-    : snapshot;
+  const evidenceOnlyChange = isEvidenceOnlyChange(changed, changes, clearedIdsChanged);
+  const persistedSnapshot = persistSnapshot(previous, changed, evidenceOnlyChange, snapshot);
   const rules = new Map(snapshot.rules.map((rule) => [rule.id, rule]));
   const observations = snapshot.findings.map(({ returned: _returned, ...finding }) => ({
     ...finding,
@@ -1765,8 +1928,7 @@ async function processImportGroup(
   // none open or unknown. Cleared-by-absence and unknown dispositions never
   // count as ignored.
   const counts = importFindingCounts(snapshot, gate, priorCleared);
-  const allIgnored =
-    !context.incomplete && counts.ignored > 0 && counts.open + counts.unknown === 0;
+  const allIgnored = isAllIgnored(context.incomplete, counts.ignored, counts.open, counts.unknown);
 
   if (todo && before !== undefined) {
     return {
@@ -1793,7 +1955,7 @@ async function processImportGroup(
   }
   const id = `${SCANNING_ID_PREFIX[provenance.source]}-${String(nextId).padStart(3, "0")}`;
   return {
-    write: newImportWrite(context, provenance, snapshot, observations, alerts, id, gate, allIgnored),
+    write: newImportWrite({ context, provenance, snapshot, observations, alerts, id, gate, allIgnored }),
     changes,
     nextId: nextId + 1,
   };
@@ -1808,16 +1970,8 @@ function importTitle(grouping: ScanningGrouping, key: string, finding: ScanningF
   return `${finding.path || "Project"}${linePart} - ${finding.rule}`;
 }
 
-function newImportWrite(
-  context: ImportContext,
-  provenance: ScanningProvenance,
-  snapshot: ScanningSnapshot,
-  observations: ScanningFinding[],
-  alerts: ScanningFinding[],
-  id: string,
-  gate: ClearanceGate,
-  allIgnored: boolean,
-): ImportGroupWrite {
+function newImportWrite(params: NewImportWriteParams): ImportGroupWrite {
+  const { context, provenance, snapshot, observations, alerts, id, gate, allIgnored } = params;
   const { source, grouping, target: key } = provenance;
   const identity = scanningIdentity(provenance);
   const title = importTitle(grouping, key, alerts[0]);
