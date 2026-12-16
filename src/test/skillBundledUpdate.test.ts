@@ -244,6 +244,28 @@ suite("SkillManager ensureBundledInstalled", () => {
     assert.strictEqual(fs.readFileSync(path.join(installDir(), "private-note.md"), "utf8"), "not managed by the skill");
   });
 
+  test("uses the legacy payload list when no payload manifest exists", async () => {
+    writeInstalled({ version: "0.9.0" });
+    fs.rmSync(path.join(bundledDir, "subagent-workflow.md"));
+
+    assert.strictEqual(await manager().ensureBundledInstalled(), true);
+    assert.strictEqual(fs.existsSync(path.join(installDir(), "subagent-workflow.md")), false);
+  });
+
+  test("discovers symlinked file payloads", async function (this: Mocha.Context) {
+    if (process.platform === "win32") this.skip();
+    writeInstalled({ version: "0.9.0" });
+    const target = path.join(bundledDir, "references", "linked-guide.md");
+    fs.writeFileSync(target, "symlink target contents");
+    fs.symlinkSync(target, path.join(bundledDir, "references", "symlinked-guide.md"));
+
+    assert.strictEqual(await manager().ensureBundledInstalled(), true);
+    assert.strictEqual(
+      fs.readFileSync(path.join(installDir(), "references", "symlinked-guide.md"), "utf8"),
+      "symlink target contents",
+    );
+  });
+
   test("copies expected assets alongside the payload", async () => {
     writeInstalled({ version: "0.9.0" });
     assert.strictEqual(await manager().ensureBundledInstalled(), true);

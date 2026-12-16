@@ -56,7 +56,7 @@ async function listPayloadFiles(root: vscode.Uri): Promise<string[]> {
       const relative = prefix ? `${prefix}/${name}` : name;
       if (type === vscode.FileType.Directory) {
         await walk(vscode.Uri.joinPath(uri, name), relative, depth + 1);
-      } else if ((type & vscode.FileType.File) !== 0) {
+      } else if (isFileOrFileSymlink(type)) {
         found.push(relative);
       }
     }
@@ -314,45 +314,60 @@ export class SkillManager {
    * never permanently block updates.
    */
   private async pruneObsoletePayload(dir: vscode.Uri, currentPayload: string[]): Promise<void> {
-    let previousPayload: string[] = LEGACY_SKILL_FILES;
-    let manifestTrusted = true;
+    const previousPayload = await this.readPreviousPayload(dir);
+    if (!previousPayload) return;
+
+    const current = new Set(currentPayload);
+    for (const relative of previousPayload) {
+      if (current.has(relative)) continue;
+      await this.deleteObsoletePayloadFile(dir, relative);
+    }
+  }
+
+  /**
+   * Returns undefined when the manifest exists but cannot be trusted.
+   * Missing manifests retain the legacy pruning behavior.
+   */
+  private async readPreviousPayload(dir: vscode.Uri): Promise<string[] | undefined> {
     try {
       const parsed: unknown = JSON.parse(
         Buffer.from(
           await vscode.workspace.fs.readFile(vscode.Uri.joinPath(dir, SKILL_PAYLOAD_MANIFEST)),
         ).toString("utf8"),
       );
-      if (Array.isArray(parsed) && parsed.every(isSafePayloadPath)) {
-        previousPayload = parsed;
-      } else {
-        manifestTrusted = false;
-      }
+      return Array.isArray(parsed) && parsed.every(isSafePayloadPath) ? parsed : undefined;
     } catch (error) {
       if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") {
-        // No manifest yet: prune the legacy list as before.
-      } else {
-        // Corrupt or unreadable manifest: treat it as unknown.
-        manifestTrusted = false;
+        return LEGACY_SKILL_FILES;
       }
+      // Corrupt or unreadable manifest: treat it as unknown.
+      return undefined;
     }
-    if (!manifestTrusted) return;
+  }
 
-    const current = new Set(currentPayload);
-    for (const relative of previousPayload) {
-      if (!current.has(relative)) {
-        try {
-          await vscode.workspace.fs.delete(
-            vscode.Uri.joinPath(dir, ...relative.split("/")),
-            { useTrash: false },
-          );
-        } catch (error) {
-          if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") {
-            throw error;
-          }
-        }
+  private async deleteObsoletePayloadFile(dir: vscode.Uri, relative: string): Promise<void> {
+    try {
+      await vscode.workspace.fs.delete(
+        vscode.Uri.joinPath(dir, ...relative.split("/")),
+        { useTrash: false },
+      );
+    } catch (error) {
+      if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") {
+        throw error;
       }
     }
   }
+}
+
+/**
+ * FileType values may include the SymbolicLink flag. Compare both documented
+ * file values explicitly instead of using a bitwise test that looks accidental.
+ */
+function isFileOrFileSymlink(type: vscode.FileType): boolean {
+  return (
+    type === vscode.FileType.File ||
+    type === (vscode.FileType.File | vscode.FileType.SymbolicLink)
+  );
 }
 
 function isSafePayloadPath(value: unknown): value is string {
