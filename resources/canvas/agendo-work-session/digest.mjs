@@ -1,14 +1,20 @@
-import { readFileSync } from 'node:fs';
 import { renderNavigation } from './page.mjs';
+import { escapeHtml } from './markdown.mjs';
 
 export function renderDigestCanvas(scope, nav, nonce, csp) {
   if (!['todos', 'code-scanning'].includes(scope)) throw new Error('Invalid digest scope');
   const bootstrap = String.raw`
     (() => {
       // Minimal Markdown renderer: headings, paragraphs, bullet/numbered lists,
-      // fenced code, inline bold/italic styles.
+      // fenced code, inline bold/italic styles, and local todo asset images.
+      // Images only render when the server rewrote the destination to a
+      // validated /asset/<capability>/<todoId>/<name> URL; anything else stays literal text.
+      // Todo Markdown controls the alt text, so it is escaped here before it
+      // is interpolated into the img attribute.
+      const escapeHtml = ${escapeHtml.toString()};
       function inlineMarkdown(text) {
         return String(text)
+          .replace(/!\[([^\]]*)\]\((\/asset\/[0-9a-f]{32}\/[A-Za-z0-9._%\-]+\/[A-Za-z0-9._\-]+)\)/g, (match, alt, url) => '<img src="' + url + '" alt="' + escapeHtml(alt) + '" loading="lazy">')
           .replace(new RegExp('\\*\\*(.+?)\\*\\*', 'g'), '<strong>$1</strong>')
           .replace(new RegExp('(^|[^*\\w])\\*(?!\\s)([^*]+?)\\*(?!\\w)', 'g'), '$1<em>$2</em>');
       }

@@ -10,8 +10,12 @@ const STATUSES = [
 ];
 
 function selectSetting(label, action, value, options) {
+  const optionMarkup = options.map(([key, title]) => {
+    const selected = key === value ? ' selected' : '';
+    return `<option value="${escapeHtml(key)}"${selected}>${escapeHtml(title)}</option>`;
+  }).join('');
   return `<label class="settings-control"><span>${escapeHtml(label)}</span>
-    <select data-setting="${action}">${options.map(([key, title]) => `<option value="${escapeHtml(key)}"${key === value ? ' selected' : ''}>${escapeHtml(title)}</option>`).join('')}</select></label>`;
+    <select data-setting="${action}">${optionMarkup}</select></label>`;
 }
 
 function checkboxSetting(label, action, value, attributes = '') {
@@ -49,34 +53,16 @@ function boardSettings(boards) {
 function componentSection(name, title, status) {
   const known = Boolean(status) && status.known !== false;
   const installed = status?.installed === true;
-  const installedText = !known
-    ? 'unknown'
-    : installed
-      ? `v${status.installedVersion ?? '?'}`
-      : 'not installed';
+  let installedText = 'unknown';
+  if (known && installed) installedText = `v${status.installedVersion ?? '?'}`;
+  else if (known) installedText = 'not installed';
   const bundledText = status?.bundledVersion ? `v${status.bundledVersion}` : '?';
   const sourceText = status?.sourceVersion ? `v${status.sourceVersion}` : 'not checked';
   const sourceUrl = status?.sourceUrl || 'not configured';
   const sourceError = status?.sourceError || '';
 
-  const notes = [];
-  const actions = [
-    `<a href="#" data-action="check-source" data-component="${name}">Review versions</a>`,
-  ];
-  if (status?.bundledUpdateAvailable) {
-    notes.push(`Bundled ${bundledText} available`);
-  }
-  if (status?.sourceUpdateAvailable) {
-    notes.push(`Source ${status.sourceVersion ? `v${status.sourceVersion}` : '?'} available`);
-  }
-  if (status?.bundledVersion) {
-    const label = status.bundledUpdateAvailable ? 'Update to bundled' : 'Install bundled';
-    actions.push(`<a href="#" data-action="install-bundled" data-component="${name}">${label}</a>`);
-  }
-  if (status?.sourceUrl || status?.sourceUpdateAvailable) {
-    const label = status.sourceUpdateAvailable ? 'Update from source' : 'Install from source';
-    actions.push(`<a href="#" data-action="install-source" data-component="${name}">${label}</a>`);
-  }
+  const notes = componentNotes(status, bundledText);
+  const actions = componentActions(name, status);
 
   return `<section class="settings-component">
     <h3>${escapeHtml(title)}</h3>
@@ -86,9 +72,32 @@ function componentSection(name, title, status) {
       <dt>Configured source</dt><dd>${escapeHtml(sourceUrl)}</dd>
       <dt>Source version</dt><dd>${escapeHtml(sourceText)}${sourceError ? ` — ${escapeHtml(sourceError)}` : ''}</dd>
     </dl>
-    ${notes.length ? `<p class="settings-hint">${notes.map(escapeHtml).join('. ')}</p>` : ''}
+    ${notes.length ? `<p class="settings-hint">${notes.map(note => escapeHtml(note)).join('. ')}</p>` : ''}
     <div class="settings-actions">${actions.join('')}</div>
   </section>`;
+}
+
+function componentNotes(status, bundledText) {
+  const notes = [];
+  if (status?.bundledUpdateAvailable) notes.push(`Bundled ${bundledText} available`);
+  if (status?.sourceUpdateAvailable) {
+    const sourceVersion = status.sourceVersion ? `v${status.sourceVersion}` : '?';
+    notes.push(`Source ${sourceVersion} available`);
+  }
+  return notes;
+}
+
+function componentActions(name, status) {
+  const actions = [`<a href="#" data-action="check-source" data-component="${name}">Review versions</a>`];
+  if (status?.bundledVersion) {
+    const label = status.bundledUpdateAvailable ? 'Update to bundled' : 'Install bundled';
+    actions.push(`<a href="#" data-action="install-bundled" data-component="${name}">${label}</a>`);
+  }
+  if (status?.sourceUrl || status?.sourceUpdateAvailable) {
+    const label = status.sourceUpdateAvailable ? 'Update from source' : 'Install from source';
+    actions.push(`<a href="#" data-action="install-source" data-component="${name}">${label}</a>`);
+  }
+  return actions;
 }
 
 export function renderSettingsPage(info) {

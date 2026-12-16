@@ -74,23 +74,38 @@ and presents proposed updates for approval.
 
 Use **Agendo: Show MCP Configuration** or **Agendo: Show Kilo MCP Configuration** to get
 the server entry for your agent host. Once connected, the skill uses MCP first for supported
-operations. It creates todos and edits Markdown prose through the filesystem.
+operations, including todo creation and guarded lifecycle updates. It falls back to the standalone
+filesystem workflow only when MCP is unavailable or lacks the requested operation; rejected writes
+and validation errors are not bypassed.
 
 | Tool | Use it for |
 | --- | --- |
-| `get_todo_context` | Read the todo path and root, technical details, criteria progress, dependencies, resume context, recent work log, and scanner evidence |
+| `get_todo_context` | Read the todo path and root, technical details, criteria progress, dependency relations, resume context, recent work log, and scanner evidence |
 | `get_todo_file` | Find the file path when that is all you need |
-| `get_dependencies` | Inspect blockers and dependents, with paths for unambiguous todos |
+| `get_dependencies` | Inspect blockers and dependents without fetching full todo context |
 | `list_groups`, `list_group_members` | Inspect group status counts, paths, and member progress |
 | `set_status`, `set_priority`, `set_group`, `toggle_criterion` | Update lifecycle, priority, group, or a checklist item |
 
 `get_todo_context` returns the five newest work-log entries by default. Check
 `workLogTruncated` to see if there is more history. Set `workLogLimit` to a value from 0 to
 100, or set `includeMarkdown: true` for the complete file, including custom sections.
+Its `dependencies`, `blockedBy`, and `dependents` fields include the relationship details, so
+do not call `get_dependencies` immediately afterward for the same todo unless you need a fresh
+relationship check after state may have changed.
 
 For todo MCP calls, `workspaceFolder` accepts a registered workspace or manual root by name
 or absolute path. Use the absolute path when names collide. Always pass the full scanner todo
 ID, such as `sq-027` or `cql-001`.
+
+Keep supporting artifacts created for a todo (for example, screenshots, repro scripts, and logs)
+in the owning todo root's `assets/<full-todo-id>/` directory. Regular todos use
+`<todoRoot>/assets/<TODO_ID>/` (for example, `docs/todos/assets/042/`). Scanner todos use their
+source-specific root, such as `<todoRoot>/code-scanning/sonarqube/assets/sq-042/`. Leave the asset
+directory in place when the todo changes status. These are evidence and helper artifacts, not a
+substitute for normal source locations. Whether assets are tracked follows Git ignore rules; add
+local-only artifacts to the appropriate `.gitignore` rather than assuming the folder is ignored.
+Never store secrets there. The todo canvas and digest render local raster images; board cards remain
+text-only. Use the native Markdown preview or open the asset directly for unsupported formats.
 
 ### Check live VS Code diagnostics
 

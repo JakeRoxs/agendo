@@ -153,6 +153,42 @@ describe('resolveTodoRoot multi-root selection', () => {
     }
   });
 
+  it('requires an exact selector for duplicate labels and isolates todo 005 lookups and writes', async () => {
+    const parentA = await mkdtemp(join(tmpdir(), 'agendo-root-a-'));
+    const parentB = await mkdtemp(join(tmpdir(), 'agendo-root-b-'));
+    const rootA = join(parentA, 'shared');
+    const rootB = join(parentB, 'shared');
+    try {
+      await mkdir(rootA, { recursive: true });
+      await mkdir(rootB, { recursive: true });
+      await writeTodo(rootA, '005');
+      await writeTodo(rootB, '005');
+      const regA = registration(rootA);
+      const regB = registration(rootB);
+
+      await assert.rejects(
+        async () => resolveTodoRoot([regA, regB], { workspaceFolder: 'shared' }),
+        (error) => {
+          assert.ok(error.message.startsWith('ambiguous_root:'));
+          return true;
+        },
+      );
+      assert.equal(await resolveTodoRoot([regA, regB], { workspaceFolder: rootA }), rootA);
+      assert.equal(await resolveTodoRoot([regA, regB], { workspaceFolder: rootB }), rootB);
+
+      const todoA = await loadTodo('005', rootA);
+      const todoB = await loadTodo('005', rootB);
+      assert.ok(todoA && todoB);
+      assert.notEqual(todoA.filePath, todoB.filePath);
+      await setTodoStatus('005', 'in-progress', rootB);
+      assert.equal((await loadTodo('005', rootA)).status, 'pending');
+      assert.equal((await loadTodo('005', rootB)).status, 'in-progress');
+    } finally {
+      await rm(parentA, { recursive: true, force: true });
+      await rm(parentB, { recursive: true, force: true });
+    }
+  });
+
   it('workspace-file aliases are excluded; only real directories are roots', async () => {
     const rootA = await mkdtemp(join(tmpdir(), 'agendo-multiroot-a-'));
     try {

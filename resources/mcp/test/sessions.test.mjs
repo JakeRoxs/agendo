@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, mkdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { captureSession, getSession, listSessions } from '../sessions.mjs';
+import { archiveSessions, captureSession, getSession, listSessions } from '../sessions.mjs';
 
 describe('MCP session storage roots', () => {
   let workspace;
@@ -49,5 +49,62 @@ describe('MCP session storage roots', () => {
     await assert.rejects(stat(fallbackNote), { code: 'ENOENT' });
     assert.strictEqual((await getSession({ id: captured.id }, workspace, 'workspace')).id, captured.id);
     assert.strictEqual((await listSessions({}, workspace, 'workspace')).total, 1);
+  });
+
+  it('archives sessions, supports archived listing, and treats a repeated archive as already archived', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-archive-'));
+    await mkdir(join(workspace, 'todos'));
+    const captured = await captureSession({
+      title: 'Archive this session',
+      topic: 'review',
+      summary: 'Session content.',
+    }, workspace, 'workspace');
+
+    const first = await archiveSessions({ ids: [captured.id, captured.id] }, workspace, 'workspace');
+    assert.deepStrictEqual(first.results, [{ id: captured.id, status: 'archived' }]);
+    assert.strictEqual((await getSession({ id: captured.id }, workspace, 'workspace')).archived, true);
+    assert.strictEqual((await listSessions({}, workspace, 'workspace')).total, 0);
+
+    const second = await archiveSessions({ ids: [captured.id] }, workspace, 'workspace');
+    assert.deepStrictEqual(second.results, [{ id: captured.id, status: 'already-archived' }]);
+    const archived = await listSessions({ includeArchived: true }, workspace, 'workspace');
+    assert.strictEqual(archived.total, 1);
+    assert.strictEqual(archived.sessions[0].id, captured.id);
+    assert.strictEqual(archived.sessions[0].archived, true);
+  });
+
+  it('returns not-found for valid IDs when no session directory or matching note exists', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-missing-'));
+    const absentDirectory = await archiveSessions({ ids: ['2026-12-16-missing'] }, workspace, 'workspace');
+    assert.deepStrictEqual(absentDirectory.results, [{ id: '2026-12-16-missing', status: 'not-found' }]);
+
+    await mkdir(join(workspace, 'todos'));
+    const missingNote = await archiveSessions({ ids: ['2026-12-16-missing'] }, workspace, 'workspace');
+    assert.deepStrictEqual(missingNote.results, [{ id: '2026-12-16-missing', status: 'not-found' }]);
+  });
+
+  it('reports a conflict when the archive destination is a different file', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-conflict-'));
+    await mkdir(join(workspace, 'todos'));
+    const captured = await captureSession({
+      title: 'Conflicting session',
+      topic: 'review',
+      summary: 'Keep the original active note.',
+    }, workspace, 'workspace');
+    const archive = join(workspace, 'todos', 'sessions', 'archive');
+    await mkdir(archive);
+    await writeFile(join(archive, `${captured.id}.md`), 'A different archived note.');
+
+    const result = await archiveSessions({ ids: [captured.id] }, workspace, 'workspace');
+    assert.deepStrictEqual(result.results, [{ id: captured.id, status: 'conflict' }]);
+    assert.strictEqual((await getSession({ id: captured.id }, workspace, 'workspace')).archived, false);
+  });
+
+  it('rejects invalid session IDs before accessing storage', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-invalid-'));
+    await assert.rejects(
+      archiveSessions({ ids: ['../escape'] }, workspace, 'workspace'),
+      { message: 'Invalid session ID.' },
+    );
   });
 });

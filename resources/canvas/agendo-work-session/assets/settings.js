@@ -43,7 +43,7 @@
   document.querySelectorAll('form[data-setting]').forEach(form => {
     form.addEventListener('submit', event => {
       event.preventDefault();
-      perform(form, { action: form.dataset.setting, value: form.elements.value.value });
+      return perform(form, { action: form.dataset.setting, value: form.elements.value.value });
     });
   });
 

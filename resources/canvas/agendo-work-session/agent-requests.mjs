@@ -6,7 +6,7 @@ import { CanvasError } from './errors.mjs';
 // it reviews recorded evidence and rules, plans bounded remediation, and checks
 // recorded scan results for coverage, branch, and freshness — never requesting
 // re-scans, reproduction, exploitation, or command execution. Regular todos get
-// todo language; mixed selections use neutral wording. `report` stays fixed.
+// work-item language; mixed selections use neutral wording. `report` stays fixed.
 const INTENTS = {
   explain: {
     scanner: 'Explain the selected scanner finding: the rule that flagged it and the recorded evidence behind it. Use only the evidence below; do not re-run scans or reproduce the issue.',
@@ -74,14 +74,23 @@ export function selectionContext(todos) {
 // in the standalone Copilot canvas. Complex todo records use lists; criteria use tables.
 function encodePacket(packet) {
   const primitive = value => value === null || typeof value !== 'object';
-  const quote = text => '"' + text.replace(/[\\"\x00-\x1f]/g, char => ({
-    '\\': '\\\\', '"': '\\"', '\n': '\\n', '\r': '\\r', '\t': '\\t'
-  })[char] ?? '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')) + '"';
+  const quote = text => {
+    const escaped = [...text].map(char => {
+      const escapedChar = {
+        '\\': String.raw`\\`, '"': String.raw`\"`, '\n': String.raw`\n`, '\r': String.raw`\r`, '\t': String.raw`\t`
+      }[char];
+      if (escapedChar) return escapedChar;
+      const codePoint = char.codePointAt(0);
+      return codePoint <= 0x1f ? String.raw`\u` + codePoint.toString(16).padStart(4, '0') : char;
+    }).join('');
+    return `"${escaped}"`;
+  };
+  const hasControlCharacter = text => [...text].some(char => char.codePointAt(0) <= 0x1f);
   const scalar = value => {
     if (typeof value !== 'string') return String(value);
     const text = value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, part => part.length === 2 ? part : '\uFFFD');
-    return !text || /^[ \t]|[ \t]$|^[#-]|[,:"\\\[\]{}\x00-\x1f]/.test(text) ||
-      /^(?:true|false|null)$/.test(text) || /^[+-]?[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?$/i.test(text)
+    return !text || /^[ \t]|[ \t]$|^[#-]|[,:"\\[\]{}]/.test(text) || hasControlCharacter(text) ||
+      /^(?:true|false|null)$/.test(text) || /^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text)
       ? quote(text) : text;
   };
   const object = (value, depth) => Object.entries(value).filter(([, item]) => item !== undefined)
@@ -107,10 +116,10 @@ function encodePacket(packet) {
 function boundedText(value, limit) {
   const redacted = String(value ?? '')
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, '[REDACTED PRIVATE KEY]')
-    .replace(/\b(?:gh[pousr]_[a-zA-Z0-9_]+|github_pat_[a-zA-Z0-9_]+|sk-[a-zA-Z0-9_-]{16,})\b/g, '[REDACTED TOKEN]')
+    .replace(/\b(?:gh[pousr]_\w+|github_pat_\w+|sk-[\w-]{16,})\b/g, '[REDACTED TOKEN]')
     .replace(/\b(authorization\s*:\s*(?:bearer|basic)\s+)\S+/gi, '$1[REDACTED]')
     .replace(/\b((?:password|passwd|secret|api[_-]?key|access[_-]?token|token)["']?\s*[:=]\s*)[^\r\n,;]+/gi, '$1[REDACTED]')
-    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[REDACTED]@');
+    .replace(/(https?:\/\/)[^:/\s@]+:[^/\s@]*@/gi, '$1[REDACTED]@');
   return redacted.length > limit ? redacted.slice(0, limit) + '\n[truncated]' : redacted;
 }
 

@@ -86,7 +86,10 @@ function fakeElement(dataset = {}) {
   el.setAttribute = (k, v) => { el.attributes[k] = String(v); };
   el.removeAttribute = k => { delete el.attributes[k]; };
   el.getAttribute = k => el.attributes[k] ?? null;
-  el.addEventListener = (t, fn) => { (el.listeners[t] ||= []).push(fn); };
+  el.addEventListener = (t, fn) => {
+    if (!el.listeners[t]) el.listeners[t] = [];
+    el.listeners[t].push(fn);
+  };
   el.fire = (t, ev = {}) => {
     ev.target ??= el;
     ev.currentTarget ??= el;
@@ -130,7 +133,10 @@ function clientHarness(searchResponse = async () => [{ id: '001', title: 'Test t
     document: {
       body: { dataset: { todoId: '001', status: 'pending', percent: '0' } },
       getElementById: id => (id === 'status-message' ? message : null),
-      addEventListener: (t, fn) => { (docListeners[t] ||= []).push(fn); },
+      addEventListener: (t, fn) => {
+        if (!docListeners[t]) docListeners[t] = [];
+        docListeners[t].push(fn);
+      },
       querySelector: sel => {
         if (sel === '[data-omnibox-input]') return input;
         if (sel === '[data-omnibox-list]') return list;

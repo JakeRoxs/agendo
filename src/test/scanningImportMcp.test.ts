@@ -89,6 +89,8 @@ suite("MCP scanner import headless path", () => {
 
   test("runs saved CodeQL configuration for the selected non-active root without UI", async () => {
     const [first, second] = registry.getRoots();
+    const secondFolder = second.folder;
+    assert.ok(secondFolder, "workspace roots have a folder");
     registry.setActiveRoot(first.id);
     const secondKey = `agendo.codeScanningImportBySource.${encodeURIComponent(second.id)}.codeql`;
     await memento.update(secondKey, {
@@ -128,11 +130,11 @@ suite("MCP scanner import headless path", () => {
 
     const result = await runScanningImportForMcp(context, registry, {
       source: "codeql",
-      workspaceRoot: second.folder!.uri.fsPath,
+      workspaceRoot: secondFolder.uri.fsPath,
       rootMode: "workspace",
     });
 
-    assert.equal(fetchedWorkspace, second.folder!.uri.fsPath);
+    assert.equal(fetchedWorkspace, secondFolder.uri.fsPath);
     assert.ok(importedConfig);
     assert.ok(importedRepository);
     assert.equal(result.source, "codeql");
@@ -148,10 +150,12 @@ suite("MCP scanner import headless path", () => {
 
   test("returns a stable missing-config error without invoking scanner tools", async () => {
     const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder, "workspace roots have a folder");
     await assert.rejects(
       runScanningImportForMcp(context, registry, {
         source: "codeql",
-        workspaceRoot: descriptor.folder!.uri.fsPath,
+        workspaceRoot: folder.uri.fsPath,
         rootMode: "workspace",
       }),
       (error: unknown) =>
@@ -162,10 +166,12 @@ suite("MCP scanner import headless path", () => {
 
   test("rejects invalid sources and manual roots before dispatch", async () => {
     const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder, "workspace roots have a folder");
     await assert.rejects(
       runScanningImportForMcp(context, registry, {
         source: "invalid" as "codeql",
-        workspaceRoot: descriptor.folder!.uri.fsPath,
+        workspaceRoot: folder.uri.fsPath,
         rootMode: "workspace",
       }),
       (error: unknown) =>
@@ -186,6 +192,8 @@ suite("MCP scanner import headless path", () => {
 
   test("fails closed when saved FOSSA configuration has no SecretStorage credential", async () => {
     const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder, "workspace roots have a folder");
     const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.fossa`;
     await memento.update(key, {
       source: "fossa",
@@ -195,7 +203,7 @@ suite("MCP scanner import headless path", () => {
     await assert.rejects(
       runScanningImportForMcp(context, registry, {
         source: "fossa",
-        workspaceRoot: descriptor.folder!.uri.fsPath,
+        workspaceRoot: folder.uri.fsPath,
         rootMode: "workspace",
       }),
       (error: unknown) =>
@@ -206,11 +214,13 @@ suite("MCP scanner import headless path", () => {
 
   test("rejects imports from untrusted workspaces", async () => {
     const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder, "workspace roots have a folder");
     mock(vscode.workspace, "isTrusted", false, restore);
     await assert.rejects(
       runScanningImportForMcp(context, registry, {
         source: "codeql",
-        workspaceRoot: descriptor.folder!.uri.fsPath,
+        workspaceRoot: folder.uri.fsPath,
         rootMode: "workspace",
       }),
       (error: unknown) =>

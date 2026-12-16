@@ -25,7 +25,10 @@ class FakeElement {
   setAttribute(name, value) { this.attributes[name] = String(value); }
   removeAttribute(name) { delete this.attributes[name]; }
   getAttribute(name) { return this.attributes[name] ?? null; }
-  addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); }
+  addEventListener(type, handler) {
+    if (!this.listeners[type]) this.listeners[type] = [];
+    this.listeners[type].push(handler);
+  }
   fire(type, event = {}) {
     event.target ??= this;
     event.currentTarget ??= this;

@@ -34,6 +34,7 @@ import {
   importScanningInputSchema,
 } from './ipc.mjs';
 import {
+  createTodo,
   loadTodo,
   getRelations,
   getTodoRevision,
@@ -235,6 +236,7 @@ const CONTEXT_SECTION_KEYS = {
   resume: ['resumeContext'],
   scannerEvidence: ['scannerEvidence'],
   workLogs: ['workLog', 'workLogTotal', 'workLogTruncated'],
+  dependencies: ['dependencies', 'blockedBy', 'dependents'],
 };
 
 function getTodoContextHandler(args, workspaceRoot, rootMode) {
@@ -552,12 +554,12 @@ registerRootTool(server, 'archive_sessions', {
 
 registerRootTool(server, 'get_todo_context',
   {
-    description: 'Get todo details including file path, acceptance criteria and progress, technical details, dependencies, recent work log, resume context, and scanner evidence. Set includeMarkdown for the complete source file, including custom sections. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path.',
+    description: 'Get todo details including file path, acceptance criteria and progress, technical details, full dependency relations (dependencies, blockers, and dependents), recent work log, resume context, and scanner evidence. These relations are also returned here, so do not call get_dependencies immediately afterward for the same todo unless you need a fresh relationship check. Set includeMarkdown for the complete source file, including custom sections. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path.',
     inputSchema: {
       todoId: z.string().describe('Todo ID, e.g. "001" or "sq-123"'),
       includeMarkdown: z.boolean().optional().describe('Include the complete Markdown file, including frontmatter. Default false.'),
       workLogLimit: z.number().int().min(0).max(100).optional().describe('Newest work log entries to return. Defaults to 5. Use 0 to omit entries.'),
-      sections: z.array(z.enum(['criteria', 'resume', 'scannerEvidence', 'workLogs'])).max(4).optional()
+      sections: z.array(z.enum(['criteria', 'resume', 'scannerEvidence', 'workLogs', 'dependencies'])).max(5).optional()
         .describe('Return only these sections (plus todo identity). Omit to keep the full default response.'),
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
     },
@@ -712,7 +714,7 @@ registerRootTool(server, 'list_group_members',
 
 registerRootTool(server, 'get_dependencies',
   {
-    description: 'Get what blocks a todo and what it blocks. `workspaceFolder` selects a registered todo root by name or path.',
+    description: 'Get only what blocks a todo and what it blocks, without full todo context. `get_todo_context` already includes these relations; use this tool when you only need the relationship graph or need to re-check it after state may have changed. `workspaceFolder` selects a registered todo root by name or path.',
     inputSchema: {
       todoId: z.string().describe('Todo ID'),
       workspaceFolder: z.string().optional().describe('Registered todo root name or path'),
@@ -785,6 +787,43 @@ registerRootTool(server, 'get_todo_file',
     },
   },
   getTodoFileHandler
+);
+
+// ---------------------------------------------------------------------------
+// create_todo: root-scoped creation of regular (non-scanner) todos
+// (issue 094).
+//
+// The server owns the ID, status, and filename; the caller supplies content
+// fields only. Allocation scans every todo location inside the selected root
+// (active and archive folders alike) and never unrelated registered roots.
+// Publication is atomic without overwriting: a temp file is written with
+// exclusive creation and hard-linked to the final path, so a concurrent
+// creator fails with EEXIST and the operation retries with a fresh ID.
+// Idempotency persists only SHA-256 hashes of the caller's key and canonical
+// payload in reserved frontmatter fields; raw values are never stored.
+// ---------------------------------------------------------------------------
+
+function createTodoHandler(args, workspaceRoot, rootMode) {
+  return createTodo(args, workspaceRoot, rootMode);
+}
+
+registerRootTool(server, 'create_todo',
+  {
+    description: 'Create a regular (non-scanner) todo in the selected root. The server allocates the next bare numeric ID by scanning every todo location in the selected root (active and archive folders), always creates it as `pending`, and writes it atomically without overwriting existing files. Concurrent creates reserve IDs atomically and skip IDs already claimed by other requests. Claims remain permanent to preserve uniqueness; if a creator crashes before publishing, that ID remains blocked until an operator inspects and clears the abandoned claim. Idempotent: an omitted idempotencyKey makes identical normalized requests retries that return the existing todo with `created: false`; supply a distinct key to intentionally create identical content more than once. A reused key with a different payload fails with `idempotency_conflict`. Dependencies must resolve uniquely in the selected root; unknown or ambiguous IDs fail with `invalid_dependency`. Returns `{ id, filePath, title, status, priority, created, revision }`; the revision is immediately usable by update_todos. `workspaceFolder` selects a registered todo root by name or path. Stable codes: invalid_input, invalid_dependency, idempotency_conflict, create_in_progress, create_failed.',
+    inputSchema: {
+      title: z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/).describe('Single-line todo title'),
+      problemStatement: z.string().trim().min(1).max(8000).describe('Problem statement (multiline allowed)'),
+      acceptanceCriteria: z.array(z.string().trim().min(1).max(500).regex(/^[^\r\n]+$/)).min(1).max(50).describe('Single-line acceptance criteria'),
+      priority: z.enum(['p1', 'p2', 'p3']).optional().describe('Priority. Defaults to p2.'),
+      tags: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)).max(20).optional().describe('Lowercase slug tags, unique'),
+      dependencies: z.array(z.string().regex(/^(?:sq-|cql-|fossa-)?\d{3,}$/)).max(50).optional().describe('Todo IDs that must resolve uniquely in the selected root'),
+      group: z.string().max(200).regex(/^[^\r\n]+$/).optional().describe('Single-line group name'),
+      key: z.string().max(100).regex(/^[^\r\n]+$/).optional().describe('External tracking key (Jira, GitHub, etc.)'),
+      idempotencyKey: z.string().min(8).max(100).optional().describe('Caller-supplied key; only its SHA-256 hash is persisted'),
+      workspaceFolder: sessionWorkspace,
+    },
+  },
+  withStableCodes(createTodoHandler)
 );
 
 server.registerTool(

@@ -276,6 +276,20 @@ describe('buildAgentPrompt', () => {
     assert.match(prompt, /https:\/\/\[REDACTED\]@example\.com/);
   });
 
+  it('redacts URL credentials with colons in the password', () => {
+    const prompt = buildAgentPrompt({
+      intent: 'explain',
+      todos: [{
+        id: 'sq-001', title: 'Test', status: 'pending', priority: 'p2',
+        description: 'Visit https://user:pass:with:colons@example.com/api',
+        scannerEvidence: null, resumeContext: null, criteria: [], dependencies: [], validation: []
+      }],
+      selection: {}
+    });
+    assert.ok(!prompt.includes('user:pass:with:colons@'));
+    assert.match(prompt, /https:\/\/\[REDACTED\]@example\.com/);
+  });
+
   it('truncates long titles to 200 chars', () => {
     const longTitle = 'T'.repeat(500);
     const todos = [{

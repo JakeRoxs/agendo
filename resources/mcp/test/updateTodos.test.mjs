@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -171,13 +171,30 @@ test('update_todos isolates per-item failures in a mixed batch', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agendo-mcp-update-'));
   const { call, close } = await makeClient([root]);
   try {
+    const simulateUpdateFailure = process.platform === 'linux';
     for (const n of ['001', '002', '003']) {
       await writeTodo(root, 'docs/todos', `${n}-pending-p2-sample.md`);
     }
-    const [c1, c2, c3] = await Promise.all([
+    if (simulateUpdateFailure) {
+      await writeTodo(root, 'docs/todos', '004-ready-p2-completion.md', {
+        status: 'ready',
+        body: '# Ready\n\n## Acceptance Criteria\n\n- [x] Verified\n',
+      });
+    }
+    await writeFile(
+      join(root, 'docs/todos', '.agendo-config.json'),
+      JSON.stringify({ completedFolder: simulateUpdateFailure ? 'closed' : 'completed' }),
+    );
+    // On Linux, /proc is readable for inventory but rejects writes, exercising
+    // the per-item update_failed response without relying on chmod under root.
+    if (simulateUpdateFailure) {
+      await symlink('/proc', join(root, 'docs/todos', 'closed'), 'dir');
+    }
+    const [c1, c2, c3, c4] = await Promise.all([
       call('get_todo_context', { todoId: '001' }),
       call('get_todo_context', { todoId: '002' }),
       call('get_todo_context', { todoId: '003' }),
+      ...(simulateUpdateFailure ? [call('get_todo_context', { todoId: '004' })] : []),
     ]);
 
     const result = await call('update_todos', {
@@ -185,6 +202,7 @@ test('update_todos isolates per-item failures in a mixed batch', async () => {
         { todoId: '001', expectedRevision: revisionOf(c1), criteria: [{ criterionIndex: 0, met: true }], workLog: { key: 'key-cccccccc', summary: 'Shared entry' } },
         { todoId: '002', expectedRevision: { content: 'f'.repeat(64), path: c2.revision.path }, criteria: [{ criterionIndex: 0, met: true }] },
         { todoId: '003', expectedRevision: revisionOf(c3), criteria: [{ criterionIndex: 99, met: true }] },
+        ...(simulateUpdateFailure ? [{ todoId: '004', expectedRevision: revisionOf(c4), complete: true }] : []),
       ],
     });
 
@@ -194,17 +212,26 @@ test('update_todos isolates per-item failures in a mixed batch', async () => {
     assert.equal(byId['002'].code, 'stale_revision');
     assert.equal(byId['003'].outcome, 'failed');
     assert.equal(byId['003'].code, 'invalid_index');
+    if (simulateUpdateFailure) {
+      assert.equal(byId['004'].outcome, 'failed');
+      assert.equal(byId['004'].code, 'update_failed');
+    }
 
-    const [f1, f2, f3] = await Promise.all([
+    const [f1, f2, f3, f4] = await Promise.all([
       readFile(join(root, 'docs/todos', '001-pending-p2-sample.md'), 'utf8'),
       readFile(join(root, 'docs/todos', '002-pending-p2-sample.md'), 'utf8'),
       readFile(join(root, 'docs/todos', '003-pending-p2-sample.md'), 'utf8'),
+      ...(simulateUpdateFailure ? [readFile(join(root, 'docs/todos', '004-ready-p2-completion.md'), 'utf8')] : []),
     ]);
     assert.match(f1, /- \[x\] One/);
     assert.ok(f1.includes('req:key-cccccccc'));
     assert.match(f2, /- \[ \] One/);
     assert.ok(!f2.includes('req:'));
     assert.match(f3, /- \[ \] One/);
+    if (simulateUpdateFailure) {
+      assert.match(f4, /status: ready/);
+      assert.match(f4, /- \[x\] Verified/);
+    }
   } finally {
     await close();
     await rm(root, { recursive: true, force: true });

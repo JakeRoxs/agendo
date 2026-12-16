@@ -176,14 +176,14 @@ function collectScannerEvidence(markdown) {
   return state;
 }
 
-function renderScannerEvidence(markdown, expanded) {
+function renderScannerEvidence(markdown, expanded, resolveImage) {
   const { files, context, rules, ruleIds, severities, count } = collectScannerEvidence(markdown);
-  if (!files.size) return renderMarkdown(markdown);
+  if (!files.size) return renderMarkdown(markdown, resolveImage);
 
   const fileSections = [...files].sort(([a], [b]) => a.localeCompare(b)).map(([path, findings]) => {
     const id = `scanner-file-${encodeURIComponent(path)}`;
     const label = `${findings.length} ${findings.length === 1 ? 'finding' : 'findings'}`;
-    const content = findings.sort((a, b) => a.line.localeCompare(b.line, undefined, { numeric: true })).map(finding => `<article class="scanner-finding"><h4>Line ${escapeHtml(finding.line)}</h4><div class="box">${renderMarkdown(finding.body)}</div></article>`).join('');
+    const content = findings.sort((a, b) => a.line.localeCompare(b.line, undefined, { numeric: true })).map(finding => `<article class="scanner-finding"><h4>Line ${escapeHtml(finding.line)}</h4><div class="box">${renderMarkdown(finding.body, resolveImage)}</div></article>`).join('');
     return { id, title: path, label, html: collapsible(id, escapeHtml(path), content, { open: expanded, level: 3, hint: label }) };
   });
   const jumpLinks = sections => sections.map(section => {
@@ -194,7 +194,7 @@ function renderScannerEvidence(markdown, expanded) {
   const multipleRules = ruleIds.size > 1 || rules.length > 1;
   const contextGroup = (sections, prefix, level) => sections.map((section, index) => {
     const id = `${prefix}${index}`;
-    return { id, title: section.title, html: collapsible(id, escapeHtml(section.title), `<div class="box">${renderMarkdown(section.body)}</div>`, { open: false, level }) };
+    return { id, title: section.title, html: collapsible(id, escapeHtml(section.title), `<div class="box">${renderMarkdown(section.body, resolveImage)}</div>`, { open: false, level }) };
   });
   let contextHtml;
   let contextLinks;
@@ -324,6 +324,57 @@ function renderProposalApproval(approval) {
   return `<p class="approval-result"><strong>${modeLabel}: ${escapeHtml(approval.outcome)}</strong> ${escapeHtml(approval.message)}${manualAction}</p>`;
 }
 
+// The importer wraps scanner-managed status in `<!-- agendo:scan-resume:start -->`
+// ... `<!-- agendo:scan-resume:end -->`. Render that block as a labeled card so
+// Current state and Next step read distinctly from user-authored resume context.
+// Anything malformed (missing end marker, stray markers) falls back to generic
+// markdown rendering with the comment lines hidden, never losing content.
+const SCAN_RESUME_MARKER_RE = /^[ \t]*<!--\s*agendo:scan-resume:(start|end)\s*-->[ \t]*$/;
+const SCAN_RESUME_LABELS = { 'Current state': /^\*\*Current state:\*\*[ \t]*/, 'Next step': /^\*\*Next step:\*\*[ \t]*/ };
+
+function renderScanResumeBlock(blockLines, resolveImage) {
+  const fields = {};
+  const unknown = [];
+  for (const line of blockLines) {
+    if (!line.trim()) continue;
+    let matched = false;
+    for (const [label, prefix] of Object.entries(SCAN_RESUME_LABELS)) {
+      if (prefix.test(line)) {
+        fields[label] = line.replace(prefix, '').trim();
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) unknown.push(line);
+  }
+  const fieldHtml = (label, value) => value
+    ? `<div class="scan-resume-field"><span class="scan-resume-label">${escapeHtml(label)}</span><div class="scan-resume-value">${renderMarkdown(value, resolveImage)}</div></div>`
+    : '';
+  const fieldHtmls = Object.entries(SCAN_RESUME_LABELS).map(([label]) => fieldHtml(label, fields[label]));
+  const unknownHtml = unknown.length
+    ? `<div class="scan-resume-extra">${renderMarkdown(unknown.join('\n'), resolveImage)}</div>`
+    : '';
+  return `<div class="scan-resume"><p class="scan-resume-title">Scanner-managed status</p>${fieldHtmls.join('')}${unknownHtml}</div>`;
+}
+
+function renderResumeContext(text, resolveImage) {
+  const lines = String(text).split(/\r?\n/);
+  const markers = lines
+    .map((line, index) => ({ match: SCAN_RESUME_MARKER_RE.exec(line), index }))
+    .filter(({ match }) => match);
+  const isMarker = line => SCAN_RESUME_MARKER_RE.test(line);
+  if (markers.length !== 2 || markers[0].match[1] !== 'start' || markers[1].match[1] !== 'end') {
+    // Malformed: keep the content but hide any marker comment lines so they
+    // do not render as visible text.
+    return renderMarkdown(lines.filter(line => !isMarker(line)).join('\n'), resolveImage);
+  }
+  const [start, end] = markers.map(({ index }) => index);
+  const before = renderMarkdown(lines.slice(0, start).join('\n'), resolveImage);
+  const block = renderScanResumeBlock(lines.slice(start + 1, end), resolveImage);
+  const after = renderMarkdown(lines.slice(end + 1).join('\n'), resolveImage);
+  return [before, block, after].filter(segment => segment.trim()).join('');
+}
+
 function renderWorkLogToggle(show, count) {
   if (!show) return '';
   const label = `Show all ${count} entries`;
@@ -335,32 +386,35 @@ function renderSelectOption(value, selected) {
   return `<option value="${escapeHtml(value)}"${selectedAttribute}>${escapeHtml(value)}</option>`;
 }
 
-function renderTodoSections(todo, relations, profile, order, done, total, percent) {
+// `progress` bundles the criteria tally so the section renderer takes a
+// coherent unit rather than a spread of related scalars.
+function renderTodoSections(todo, relations, profile, order, progress, resolveImage) {
+  const { done, total, percent } = progress;
   const isOpen = id => profile.open.includes(id);
   const criteriaHtml = total > 0 ? collapsible('criteria', 'Acceptance Criteria', `
       <div class="progress-bar" role="progressbar" aria-label="Acceptance criteria progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div class="progress-fill" style="width:${percent}%"></div></div>
       <p class="progress-text">${done}/${total} complete</p>
       <ul class="criteria-list">
-        ${todo.criteria.map((criterion, index) => `<li class="${criterion.met ? 'met' : ''}"><label><input type="checkbox" ${criterion.met ? 'checked' : ''} data-index="${index}"><span>${inlineMarkdown(criterion.text)}</span></label></li>`).join('')}
+        ${todo.criteria.map((criterion, index) => `<li class="${criterion.met ? 'met' : ''}"><label><input type="checkbox" ${criterion.met ? 'checked' : ''} data-index="${index}"><span>${inlineMarkdown(criterion.text, resolveImage)}</span></label></li>`).join('')}
       </ul>`, { open: isOpen('criteria'), hint: `${done}/${total}`, reorder: true }) : '';
   const descriptionHtml = todo.description
-    ? collapsible('description', 'Description', `<div class="box">${renderMarkdown(todo.description)}</div>`, { open: isOpen('description'), reorder: true })
+    ? collapsible('description', 'Description', `<div class="box">${renderMarkdown(todo.description, resolveImage)}</div>`, { open: isOpen('description'), reorder: true })
     : '';
   const scannerHtml = todo.scannerEvidence
-    ? collapsible('scanner', 'Scanner Problem & Evidence', `<div class="scanner-evidence">${renderScannerEvidence(todo.scannerEvidence, isOpen('scanner'))}</div>`, { open: isOpen('scanner'), reorder: true })
+    ? collapsible('scanner', 'Scanner Problem & Evidence', `<div class="scanner-evidence">${renderScannerEvidence(todo.scannerEvidence, isOpen('scanner'), resolveImage)}</div>`, { open: isOpen('scanner'), reorder: true })
     : '';
   const terminal = todo.status === 'completed' || todo.status === 'cancelled';
   const depsHtml = relations ? renderRelations(relations, terminal, isOpen('deps')) : '';
   const triageHtml = todo.triage.length
-    ? collapsible('triage', 'Triage', todo.triage.map(item => `<h3>${escapeHtml(item.heading)}</h3><div class="box">${renderMarkdown(item.text)}</div>`).join(''), { open: isOpen('triage'), hint: todo.triage.map(item => item.heading).join(' · '), reorder: true })
+    ? collapsible('triage', 'Triage', todo.triage.map(item => `<h3>${escapeHtml(item.heading)}</h3><div class="box">${renderMarkdown(item.text, resolveImage)}</div>`).join(''), { open: isOpen('triage'), hint: todo.triage.map(item => item.heading).join(' · '), reorder: true })
     : '';
   const resumeHtml = todo.resumeContext
-    ? collapsible('resume', 'Resume Context', `<div class="box">${renderMarkdown(todo.resumeContext)}</div>`, { open: isOpen('resume'), reorder: true })
+    ? collapsible('resume', 'Resume Context', `<div class="box">${renderResumeContext(todo.resumeContext, resolveImage)}</div>`, { open: isOpen('resume'), reorder: true })
     : '';
   const hasExtra = todo.workLog.length > VISIBLE_LOG_ENTRIES;
   const workLogHtml = todo.workLog.length
     ? collapsible('work-log', 'Work Log', `<div id="work-log-entries">
-      ${todo.workLog.map((entry, index) => `<article class="log-entry box${index >= VISIBLE_LOG_ENTRIES ? ' extra' : ''}"><h3>${escapeHtml(entry.date)}</h3>${renderMarkdown(entry.content)}</article>`).join('')}
+      ${todo.workLog.map((entry, index) => `<article class="log-entry box${index >= VISIBLE_LOG_ENTRIES ? ' extra' : ''}"><h3>${escapeHtml(entry.date)}</h3>${renderMarkdown(entry.content, resolveImage)}</article>`).join('')}
       ${renderWorkLogToggle(hasExtra, todo.workLog.length)}
       </div>`, { open: isOpen('work-log'), hint: String(todo.workLog.length), reorder: true })
     : '';
@@ -368,7 +422,10 @@ function renderTodoSections(todo, relations, profile, order, done, total, percen
   return order.map(id => byId[id]).join('');
 }
 
-export function renderCanvas(todo, relations, nav, actions = {}, groups = [], proposals = [], policy = {}, savedOrders = {}) {
+// Optional render configuration travels in `options` so the exported surface
+// stays small; each key keeps its previous default when omitted.
+export function renderCanvas(todo, relations, nav, actions = {}, options = {}) {
+  const { groups = [], proposals = [], policy = {}, savedOrders = {}, resolveImage = null } = options ?? {};
   if (!todo) {
     return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Agendo Work Session</title>
     <link rel="stylesheet" href="/page.css"></head>
@@ -382,7 +439,7 @@ export function renderCanvas(todo, relations, nav, actions = {}, groups = [], pr
   const done = todo.criteria.filter(c => c.met).length;
   const total = todo.criteria.length;
   const percent = total ? Math.round((done / total) * 100) : 0;
-  const sections = renderTodoSections(todo, relations, profile, order, done, total, percent);
+  const sections = renderTodoSections(todo, relations, profile, order, { done, total, percent }, resolveImage);
 
   const statusPill = `<label class="badge-select"><span class="visually-hidden">Change status</span><select data-status-select class="badge status-${escapeHtml(todo.status)}" aria-label="Change status">${STATUS_OPTIONS.map(s => renderSelectOption(s, s === todo.status)).join('')}</select></label>`;
 

@@ -3,7 +3,7 @@
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
   "description": "Agendo — view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "publisher": "jakemorgeson",
   "license": "MIT",
   "repository": {
@@ -906,7 +906,10 @@
         "agendo.mcp.resultFormat": {
           "type": "string",
           "scope": "application",
-          "enum": ["toon", "json"],
+          "enum": [
+            "toon",
+            "json"
+          ],
           "default": "toon",
           "description": "Text format for Agendo MCP tool results. Restart the Agendo MCP server after changing this setting. Structured results are unchanged."
         }
@@ -939,8 +942,8 @@
     "bundle": "esbuild out/extension.js --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=out/extension.bundle.js && node -e \"require('node:fs').copyFileSync('out/extension.bundle.js','out/extension.js')\" && npm run mcp:compile",
     "test": "node ./out/test/runTest.js",
     "test:canvas": "node --test resources/canvas/agendo-work-session/test/*.test.mjs",
-    "test:e2e": "node --test test/e2e/*.test.mjs",
-    "test:coverage": "npm run compile && c8 --reporter=lcov --report-dir=coverage node ./out/test/runTest.js",
+    "test:e2e": "node --test --test-timeout=120000 --test-force-exit test/e2e/*.test.mjs",
+    "test:coverage": "npm run compile && c8 --clean=true --reporter=lcov --report-dir=coverage node scripts/run-native-tests.mjs && c8 --clean=false --reporter=lcov --report-dir=coverage node ./out/test/runTest.js",
     "package:vsix": "node -e \"const fs=require('fs'); fs.mkdirSync('.artifacts', { recursive: true });\" && npx @vscode/vsce package --out .artifacts/agendo-${npm_package_version}.vsix",
     "mcp": "node resources/mcp/server.mjs",
     "mcp:compile": "esbuild resources/mcp/server.mjs --bundle --platform=node --format=esm --target=node18 --outfile=resources/mcp/server.bundle.mjs"

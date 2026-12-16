@@ -1,9 +1,9 @@
 <h1><img src="resources/images/agendo-icon.png" alt="A" width="44" height="44" align="absmiddle">gendo</h1>
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
-![Extension Version](https://img.shields.io/badge/extension-0.3.7-blue.svg)
-![Skill Version](https://img.shields.io/badge/skill-1.10.0-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.24-purple.svg)
+![Extension Version](https://img.shields.io/badge/extension-0.3.8-blue.svg)
+![Skill Version](https://img.shields.io/badge/skill-1.11.1-orange.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.25-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_shield)
 
@@ -17,7 +17,7 @@ code-scanning imports provide a workflow around them.
 - Status and priority stay synchronized across filenames, frontmatter, and lifecycle folders
 - Tree and board views support filtering, grouping, dependencies, and focused work
 - Digests summarize next actions, blockers, and recent changes; duplicate IDs are surfaced instead of guessed
-- Optional CodeQL and SonarQube imports bring findings into the same workflow
+- Optional CodeQL, SonarQube, and FOSSA imports bring findings into the same workflow
 
 ## Install and get started
 
@@ -145,8 +145,10 @@ Regular todos and each scanner source use independent ID sequences (`003`, `cql-
 
 ### Agendo skill
 
-The bundled Agendo skill helps compatible agent hosts create todos, resume interrupted work, keep
-work logs, and review todos against the current codebase. Open **Agendo: Open Settings and About**
+The bundled Agendo skill (**1.11.1**) helps compatible agent hosts create todos, resume interrupted
+work, keep work logs, and review todos against the current codebase. It uses available Agendo MCP
+operations first and retains standalone filesystem workflows when MCP is unavailable or lacks an
+operation. Open **Agendo: Open Settings and About**
 from the Command Palette or the gear in the Todos toolbar, then choose **Install bundled** under
 Skill in **Components**. Component management also works in a window without a workspace. Invoke
 the skill with requests such as `/agendo triage` or `/agendo what's next`. Once installed, the skill
@@ -196,9 +198,9 @@ Clients that send only `structuredContent` to the model won't see a token reduct
 
 ## Code Scanning
 
-Code scanning is optional. Run **Agendo: Import Code-Scanning Todos...** from the Command Palette or the **Code Scanning** view. Imports are manual; activation, normal refresh, and opening a canvas do not contact GitHub or SonarQube.
+Code scanning is optional. Run **Agendo: Import Code-Scanning Todos...** from the Command Palette or the **Code Scanning** view. Imports are manual; activation, normal refresh, and opening a canvas do not contact scanner services.
 
-Choose CodeQL or SonarQube first. **Use last configuration** repeats that scanner’s last successful import for the active todo root, including the branch, grouping, and SonarQube project when applicable.
+Choose CodeQL, SonarQube, or FOSSA first. **Use last configuration** repeats that scanner’s last successful import for the active todo root, including the branch and grouping, plus the SonarQube project when applicable.
 
 ### Choose source and branch
 
@@ -207,6 +209,8 @@ Choose CodeQL or SonarQube first. **Use last configuration** repeats that scanne
 - Both sources offer the default branch and available branches. A todo records its selected branch, and targeted refreshes query that same branch
 
 SonarQube authentication can use the active `sonar` CLI connection or a direct user token. The CLI path reuses `sonar auth login` without reading its stored token. Direct tokens are stored in VS Code SecretStorage, not todo files or settings. SonarQube imports unresolved issues as new work and uses closed issues to reconcile existing todos. Security Hotspots are outside this import. The server must use HTTPS except for loopback.
+
+FOSSA imports licensing, vulnerability, and quality findings pinned to the selected project revision. Ignored findings remain visible for review.
 
 ### Choose grouping
 
@@ -233,9 +237,10 @@ docs/todos/
   code-scanning/
     codeql/cql-001-pending-p1-src-example-ts.md
     sonarqube/sq-001-pending-p2-src-example-ts.md
+    fossa/fossa-001-pending-p2-package-example.md
 ```
 
-The **Code Scanning** view and board have separate search, filters, digest, date sorting, and layout. Scanner todos still share dependencies with regular todos and can be opened in the work-session canvas. Re-import updates only the marked **Scanner Evidence** section, which includes affected locations, source links, and rule context.
+CodeQL, SonarQube, and FOSSA todos have independent `cql-`, `sq-`, and `fossa-` ID sequences under the configured todo root. The **Code Scanning** view and board have separate search, filters, digest, date sorting, and layout. Scanner todos still share dependencies with regular todos and can be opened in the work-session canvas. Re-import updates only the marked **Scanner Evidence** section, which includes affected locations, source links, and rule context.
 
 ## Development and packaging
 

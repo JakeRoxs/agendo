@@ -60,6 +60,67 @@ describe('Backlogged folder naming', () => {
   });
 });
 
+describe('Completion and reopening preserve todo identity and assets', () => {
+  it('moves regular and scanner todos without appending duplicate filename tokens', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agendo-completion-reopen-'));
+    const todosRoot = join(root, 'docs', 'todos');
+    try {
+      const regularPath = join(todosRoot, '007-ready-p2-verify-login.md');
+      const scannerPath = join(todosRoot, 'code-scanning', 'sonarqube', 'sq-007-ready-p1-rule.md');
+      const regularAsset = join(todosRoot, 'assets', '007', 'evidence.txt');
+      const scannerAsset = join(todosRoot, 'code-scanning', 'sonarqube', 'assets', 'sq-007', 'evidence.txt');
+      mkdirSync(join(todosRoot, 'code-scanning', 'sonarqube'), { recursive: true });
+      mkdirSync(join(regularAsset, '..'), { recursive: true });
+      mkdirSync(join(scannerAsset, '..'), { recursive: true });
+      writeFileSync(regularAsset, 'regular evidence');
+      writeFileSync(scannerAsset, 'scanner evidence');
+      writeFileSync(
+        regularPath,
+        '---\nstatus: ready\npriority: p2\nissue_id: "007"\n---\n# Verify login\n\n## Acceptance Criteria\n\n- [x] Verified\n',
+      );
+      writeFileSync(
+        scannerPath,
+        '---\nstatus: ready\npriority: p1\nissue_id: "sq-007"\nscan_source: sonarqube\nscan_scope: org/repo\n---\n# Rule finding\n\n## Acceptance Criteria\n\n- [x] Reviewed\n',
+      );
+
+      setTodoStatus('007', 'completed', root);
+      setTodoStatus('sq-007', 'completed', root);
+      const regularCompleted = join(todosRoot, 'completed', '007-completed-p2-verify-login.md');
+      const scannerCompleted = join(
+        todosRoot,
+        'code-scanning',
+        'sonarqube',
+        'completed',
+        'sq-007-completed-p1-rule.md',
+      );
+      assert.ok(existsSync(regularCompleted));
+      assert.ok(existsSync(scannerCompleted));
+      assert.match(readFileSync(regularCompleted, 'utf8'), /status: completed/);
+      assert.match(readFileSync(scannerCompleted, 'utf8'), /scan_source: sonarqube/);
+      assert.ok(existsSync(regularAsset));
+      assert.ok(existsSync(scannerAsset));
+
+      setTodoStatus('007', 'in-progress', root);
+      setTodoStatus('sq-007', 'in-progress', root);
+      const regularReopened = join(todosRoot, '007-in-progress-p2-verify-login.md');
+      const scannerReopened = join(
+        todosRoot,
+        'code-scanning',
+        'sonarqube',
+        'sq-007-in-progress-p1-rule.md',
+      );
+      assert.ok(existsSync(regularReopened));
+      assert.ok(existsSync(scannerReopened));
+      assert.match(readFileSync(regularReopened, 'utf8'), /status: in-progress/);
+      assert.match(readFileSync(scannerReopened, 'utf8'), /scan_source: sonarqube/);
+      assert.ok(existsSync(regularAsset));
+      assert.ok(existsSync(scannerAsset));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('Canvas todo loading with group and scan fields', () => {
   it('loads group field from frontmatter', () => {
     const path = createTodoFile(
@@ -130,44 +191,44 @@ describe('Canvas page rendering with group and import pills', () => {
 
   it('renders group pill when group is set', () => {
     const todo = { ...baseTodo, group: 'scanner-workflow' };
-    const html = renderCanvas(todo, null, null, {}, ['scanner-workflow']);
+    const html = renderCanvas(todo, null, null, {}, { groups: ['scanner-workflow'] });
     assert.ok(html.includes('scanner-workflow'), 'Should render group pill');
     assert.ok(html.includes('data-group-select'), 'Should use group selector');
   });
 
   it('renders group selector with no group option when group is empty', () => {
     const todo = { ...baseTodo, group: '' };
-    const html = renderCanvas(todo, null, null, {}, ['scanner-workflow']);
+    const html = renderCanvas(todo, null, null, {}, { groups: ['scanner-workflow'] });
     assert.ok(html.includes('data-group-select'), 'Should render group selector');
     assert.ok(html.includes('no group'), 'Should have no group option');
   });
 
   it('renders group selector when group is undefined', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, ['scanner-workflow']);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: ['scanner-workflow'] });
     assert.ok(html.includes('data-group-select'), 'Should render group selector');
   });
 
   it('renders file import pill', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'file' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('File import'), 'Should render file import pill');
     assert.ok(html.includes('badge-import'), 'Should use import pill class');
   });
 
   it('renders rule import pill', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'rule' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Rule import'), 'Should render rule import pill');
   });
 
   it('renders issue import pill', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'finding' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Issue import'), 'Should render issue import pill');
   });
 
   it('does not render import pill when grouping is missing', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('badge-import'), 'Should not render import pill');
   });
 
@@ -176,14 +237,14 @@ describe('Canvas page rendering with group and import pills', () => {
       ...baseTodo,
       scan: { source: 'sonarqube', scope: 'owner/repo', grouping: 'rule', target: 'rule-id', refreshedAt: null, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('scope: owner/repo'), 'Should include scope in tooltip');
     assert.ok(html.includes('target: rule-id'), 'Should include target in tooltip');
   });
 
   it('renders the fossa source badge and strips the scanner title prefix', () => {
     const todo = { ...baseTodo, id: 'fossa-001', title: 'FOSSA: Missing license file' };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('source-fossa'), 'Should render the fossa badge class');
     assert.ok(html.includes('>fossa<'), 'Should render the fossa badge label');
     assert.ok(html.includes('#001'), 'Should display the numeric id without the prefix');
@@ -192,13 +253,13 @@ describe('Canvas page rendering with group and import pills', () => {
 
   it('includes review required in tooltip', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'file', reviewRequired: true } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('review required'), 'Should include review required in tooltip');
   });
 
   it('pill order: source, status, priority, group, import', () => {
     const todo = { ...baseTodo, group: 'scanner-workflow', scan: { ...baseTodo.scan, grouping: 'file' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     const sourceIdx = html.indexOf('badge-source');
     const statusIdx = html.indexOf('data-status-select');
     const priorityIdx = html.indexOf('badge-priority');
@@ -233,40 +294,40 @@ describe('Status lifecycle help', () => {
   it('renders status help for all six states', () => {
     for (const status of statuses) {
       const todo = { ...baseTodo, status };
-      const html = renderCanvas(todo, null, null, {}, []);
+      const html = renderCanvas(todo, null, null, {}, { groups: [] });
       assert.ok(html.includes('status-help'), `Should render status help for ${status}`);
       assert.ok(html.includes('Lifecycle help for ' + status), `Should have accessible label for ${status}`);
     }
   });
 
   it('shows pending meaning and next step', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Not started'), 'Should show pending meaning');
     assert.ok(html.includes('Review the scope and evidence'), 'Should show pending next step');
   });
 
   it('shows ready meaning and next step', () => {
     const todo = { ...baseTodo, status: 'ready' };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Implementation is believed finished'), 'Should show ready meaning');
     assert.ok(html.includes('Check criteria, tests'), 'Should show ready next step');
   });
 
   it('does not show persistent Needs triage banner', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('Needs triage'), 'Should not have Needs triage banner');
     assert.ok(!html.includes('triage-guide'), 'Should not have triage-guide class');
   });
 
   it('does not show empty triage instructional content for pending', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('No triage notes yet'), 'Should not show empty triage instruction');
   });
 });
 
 describe('Empty todo renders correctly', () => {
   it('renders empty page with no todo', () => {
-    const html = renderCanvas(null, null, null, {}, []);
+    const html = renderCanvas(null, null, null, {}, { groups: [] });
     assert.ok(html.includes('No todo selected'));
   });
 });
@@ -390,7 +451,7 @@ describe('Settings button and page', () => {
       dependencies: [],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, { edit: true }, []);
+    const html = renderCanvas(todo, null, null, { edit: true }, { groups: [] });
     assert.ok(html.includes('data-settings'), 'Should render settings button');
     assert.ok(html.includes('Settings'), 'Should have Settings label');
     assert.ok(html.includes('<button type="button" class="edit-button" data-settings'), 'Should be a button element');
@@ -514,7 +575,7 @@ describe('Settings button and page', () => {
       dependencies: [],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, { edit: true }, []);
+    const html = renderCanvas(todo, null, null, { edit: true }, { groups: [] });
     assert.ok(html.includes('aria-label="Settings and About"'), 'Should have aria-label');
     assert.match(html, /data-edit title="Edit todo file" aria-label="Edit todo file"/);
     assert.ok(html.includes('<button type="button"'), 'Should be a button for keyboard navigation');
@@ -834,7 +895,7 @@ describe('Todo validation warnings', () => {
       validation: ['status mismatch: filename says "pending" but frontmatter says "in-progress"'],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('validation-warning'), 'Should render validation warning');
     assert.ok(html.includes('status mismatch'), 'Should show mismatch message');
   });
@@ -855,8 +916,101 @@ describe('Todo validation warnings', () => {
       validation: [],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('validation-warning'), 'Should not render validation warning');
+  });
+});
+
+describe('Resume context scan block rendering', () => {
+  const baseTodo = {
+    id: '001',
+    title: 'Test Todo',
+    status: 'pending',
+    priority: 'p3',
+    criteria: [],
+    workLog: [],
+    description: '',
+    scannerEvidence: null,
+    resumeContext: null,
+    triage: [],
+    dependencies: [],
+    scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
+  };
+  const wellFormedBlock = [
+    '<!-- agendo:scan-resume:start -->',
+    '**Current state:** Scanner results retrieved at 2026-12-14T09:58:29.991Z. Scanner findings: 0 resolved, 0 open, 1 unknown.',
+    '**Next step:** Verify the remaining findings against the scanner before completing this todo.',
+    '<!-- agendo:scan-resume:end -->'
+  ].join('\n');
+
+  it('renders a well-formed scan block with labeled Current state and Next step', () => {
+    const todo = { ...baseTodo, resumeContext: wellFormedBlock };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('scan-resume'), 'Should use the dedicated scan-resume styling');
+    assert.match(html, /<div class="scan-resume">/, 'The scan block must render as HTML, not escaped markup');
+    assert.ok(html.includes('Scanner-managed status'), 'Should show the block heading');
+    assert.ok(html.includes('Current state'), 'Should show the Current state label');
+    assert.ok(html.includes('Next step'), 'Should show the Next step label');
+    assert.ok(html.includes('Verify the remaining findings'), 'Should render the next step content');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Marker comments must not be visible');
+  });
+
+  it('renders user-authored context alongside the scan block', () => {
+    const todo = { ...baseTodo, resumeContext: `Picked up after review.\n\n${wellFormedBlock}\n\nNext: ask for sign-off.` };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Picked up after review'), 'User text before the block must render');
+    assert.ok(html.includes('ask for sign-off'), 'User text after the block must render');
+    assert.ok(html.includes('scan-resume'), 'Block still renders specially');
+  });
+
+  it('keeps unknown block lines readable', () => {
+    const todo = { ...baseTodo, resumeContext: [
+      '<!-- agendo:scan-resume:start -->',
+      '**Current state:** Some state.',
+      'Unrecognized note line that the importer added.',
+      '<!-- agendo:scan-resume:end -->'
+    ].join('\n') };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Unrecognized note line that the importer added.'), 'Unknown lines must remain readable');
+  });
+
+  it('falls back to generic rendering when the block is unclosed', () => {
+    const todo = { ...baseTodo, resumeContext: 'User note.\n\n<!-- agendo:scan-resume:start -->\n**Current state:** State without close.\n**Next step:** Next step text.' };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(!html.includes('scan-resume'), 'Malformed block must not use special styling');
+    assert.ok(html.includes('User note'), 'Content must not be lost');
+    assert.ok(html.includes('State without close'), 'Current state text must remain readable');
+    assert.ok(html.includes('Next step text'), 'Next step text must remain readable');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Marker comments must not be visible in the fallback');
+  });
+
+  it('falls back to generic rendering when only an end marker exists', () => {
+    const todo = { ...baseTodo, resumeContext: 'Orphaned block.\n<!-- agendo:scan-resume:end -->\nMore text.' };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Orphaned block') && html.includes('More text'), 'Both segments must remain readable');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Stray end marker must not be visible');
+  });
+
+  it('falls back to generic rendering when marker pairs are duplicated', () => {
+    const todo = { ...baseTodo, resumeContext: [
+      '<!-- agendo:scan-resume:start -->',
+      'First block.',
+      '<!-- agendo:scan-resume:start -->',
+      'Second block.',
+      '<!-- agendo:scan-resume:end -->'
+    ].join('\n') };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(!html.includes('scan-resume'), 'Malformed duplicate markers must not use special styling');
+    assert.ok(html.includes('First block') && html.includes('Second block'), 'All block content must remain readable');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Marker comments must not be visible');
+  });
+
+  it('renders plain resume context unchanged', () => {
+    const todo = { ...baseTodo, resumeContext: 'Plain user context.\n\n- Bullet point' };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Plain user context'), 'Plain context renders');
+    assert.ok(html.includes('<ul>'), 'Markdown still renders');
+    assert.ok(!html.includes('scan-resume'), 'No special styling without markers');
   });
 });
 

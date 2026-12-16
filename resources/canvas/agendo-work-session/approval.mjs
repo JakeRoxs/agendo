@@ -25,6 +25,86 @@ function makeOutcome(mode, outcome, scope, reason, message, manualAction) {
   return meta;
 }
 
+function validatePolicyObject(input) {
+  if (!isPlainObject(input)) {
+    throw new CanvasError('invalid_input', 'input must be an object');
+  }
+  const allowedKeys = new Set(['mode', 'scope']);
+  for (const key of Object.keys(input)) {
+    if (!allowedKeys.has(key)) {
+      throw new CanvasError('invalid_input', `unknown field "${key}"`);
+    }
+  }
+}
+
+function validateAutomaticPolicy(input, isSupported, currentView) {
+  if (input.scope !== SCOPE_TODO && input.scope !== SCOPE_WORKSPACE) {
+    throw new CanvasError('invalid_input', 'auto mode requires scope "todo" or "workspace"');
+  }
+  if (!isSupported()) {
+    throw new CanvasError('unsupported', 'auto approval requires native assertWritable');
+  }
+  const view = currentView();
+  if (view?.kind !== 'todo') {
+    throw new CanvasError('invalid_input', 'auto approval requires current todo selection');
+  }
+  assertTodoId(view.todoId);
+  return {
+    requestedMode: AUTO,
+    scope: input.scope,
+    todoId: input.scope === SCOPE_TODO ? view.todoId : null
+  };
+}
+
+function validateManualPolicy(input) {
+  if (input.scope !== undefined) {
+    throw new CanvasError('invalid_input', 'manual mode has no automatic scope');
+  }
+  return { requestedMode: MANUAL, scope: null, todoId: null };
+}
+
+function validatePolicyInput(input, isSupported, currentView) {
+  validatePolicyObject(input);
+  if (input.mode !== MANUAL && input.mode !== AUTO) {
+    throw new CanvasError('invalid_input', 'mode must be "manual" or "auto"');
+  }
+  return input.mode === AUTO
+    ? validateAutomaticPolicy(input, isSupported, currentView)
+    : validateManualPolicy(input);
+}
+
+function normalizeCreateInput(input) {
+  if (!isPlainObject(input)) {
+    throw new CanvasError('invalid_input', 'input must be an object');
+  }
+
+  const allowedKeys = new Set(['todoId', 'changes', 'requestId']);
+  for (const key of Object.keys(input)) {
+    if (!allowedKeys.has(key)) {
+      throw new CanvasError('invalid_input', `unknown field "${key}"`);
+    }
+  }
+
+  const todoId = assertTodoId(input.todoId);
+  const { requestId } = input;
+  if (!Array.isArray(input.changes) || input.changes.length === 0 || input.changes.length > 20) {
+    throw new CanvasError('invalid_input', 'changes must be a non-empty array of at most 20 items');
+  }
+  const keys = ['criterionIndex', 'met', 'rationale', 'evidence'];
+  const changes = Array.from(input.changes, change => {
+    const changeKeys = isPlainObject(change) ? Object.keys(change) : [];
+    if (changeKeys.length !== keys.length || changeKeys.some(key => !keys.includes(key))) {
+      throw new CanvasError('invalid_input', 'Each change requires only criterionIndex, met, rationale, and evidence');
+    }
+    return Object.fromEntries(keys.map(key => [key, change[key]]));
+  });
+  if (requestId !== undefined &&
+      (typeof requestId !== 'string' || !requestId.trim() || requestId.length > MAX_REQUEST_ID)) {
+    throw new CanvasError('invalid_input', `requestId must be a non-empty string of at most ${MAX_REQUEST_ID} characters`);
+  }
+  return { todoId, requestId, changes };
+}
+
 export function createApprovalController({ proposals, workspaceRoot, getView, assertWritable }) {
   if (!proposals || typeof proposals.create !== 'function' ||
       typeof proposals.list !== 'function' || typeof proposals.apply !== 'function') {
@@ -79,46 +159,10 @@ export function createApprovalController({ proposals, workspaceRoot, getView, as
     if (disposed) {
       throw new CanvasError('disposed', 'Approval controller is disposed');
     }
-    if (!isPlainObject(input)) {
-      throw new CanvasError('invalid_input', 'input must be an object');
-    }
-
-    const allowedKeys = new Set(['mode', 'scope']);
-    for (const key of Object.keys(input)) {
-      if (!allowedKeys.has(key)) {
-        throw new CanvasError('invalid_input', `unknown field "${key}"`);
-      }
-    }
-
-    const requestedMode = input.mode;
-    if (requestedMode !== MANUAL && requestedMode !== AUTO) {
-      throw new CanvasError('invalid_input', 'mode must be "manual" or "auto"');
-    }
-
-    if (requestedMode === AUTO) {
-      if (input.scope !== SCOPE_TODO && input.scope !== SCOPE_WORKSPACE) {
-        throw new CanvasError('invalid_input', 'auto mode requires scope "todo" or "workspace"');
-      }
-      if (!isSupported()) {
-        throw new CanvasError('unsupported', 'auto approval requires native assertWritable');
-      }
-      const view = currentView();
-      if (view?.kind !== 'todo') {
-        throw new CanvasError('invalid_input', 'auto approval requires current todo selection');
-      }
-      assertTodoId(view.todoId);
-    } else if (input.scope !== undefined) {
-      throw new CanvasError('invalid_input', 'manual mode has no automatic scope');
-    }
-
-    let requestedTodoId = null;
-    if (requestedMode === AUTO && input.scope === SCOPE_TODO) {
-      requestedTodoId = currentView().todoId;
-    }
-
-    mode = requestedMode;
-    scope = requestedMode === AUTO ? input.scope : null;
-    policyTodoId = requestedTodoId;
+    const policy = validatePolicyInput(input, isSupported, currentView);
+    mode = policy.requestedMode;
+    scope = policy.scope;
+    policyTodoId = policy.todoId;
     generation++;
     return getPolicy();
   }
@@ -133,7 +177,7 @@ export function createApprovalController({ proposals, workspaceRoot, getView, as
     const stored = outcomeIndex.get(proposal.id);
     if (stored) return { ...stored };
     const changeStates = proposal.changes.map(c => c.state);
-    const hasPending = changeStates.some(s => s === 'pending');
+    const hasPending = changeStates.includes('pending');
     const allApplied = changeStates.every(s => s === 'applied');
     const allRejected = changeStates.every(s => s === 'rejected');
     let outcome;
@@ -148,35 +192,8 @@ export function createApprovalController({ proposals, workspaceRoot, getView, as
     if (disposed) {
       throw new CanvasError('disposed', 'Approval controller is disposed');
     }
-    if (!isPlainObject(input)) {
-      throw new CanvasError('invalid_input', 'input must be an object');
-    }
-
-    const allowedKeys = new Set(['todoId', 'changes', 'requestId']);
-    for (const key of Object.keys(input)) {
-      if (!allowedKeys.has(key)) {
-        throw new CanvasError('invalid_input', `unknown field "${key}"`);
-      }
-    }
-
-    const todoId = assertTodoId(input.todoId);
-    const requestId = input.requestId;
-
-    if (!Array.isArray(input.changes) || input.changes.length === 0 || input.changes.length > 20) {
-      throw new CanvasError('invalid_input', 'changes must be a non-empty array of at most 20 items');
-    }
     // Copy the submission before asynchronous admission, preserving canonical field order.
-    const keys = ['criterionIndex', 'met', 'rationale', 'evidence'];
-    const changes = Array.from(input.changes, change => {
-      if (!isPlainObject(change) || Object.keys(change).length !== keys.length || Object.keys(change).some(key => !keys.includes(key))) {
-        throw new CanvasError('invalid_input', 'Each change requires only criterionIndex, met, rationale, and evidence');
-      }
-      return Object.fromEntries(keys.map(key => [key, change[key]]));
-    });
-
-    if (requestId !== undefined && (typeof requestId !== 'string' || !requestId.trim() || requestId.length > MAX_REQUEST_ID)) {
-      throw new CanvasError('invalid_input', `requestId must be a non-empty string of at most ${MAX_REQUEST_ID} characters`);
-    }
+    const { todoId, requestId, changes } = normalizeCreateInput(input);
     const payloadKey = canonicalPayload(todoId, changes);
     const previous = requestId === undefined ? undefined : requestIndex.get(requestId);
     if (previous) {
@@ -195,16 +212,18 @@ export function createApprovalController({ proposals, workspaceRoot, getView, as
     if (requestId !== undefined) requestIndex.set(requestId, record);
     // Register replay protection before the operation can enter a native asynchronous guard.
     record.promise = Promise.resolve().then(() => executeCreate(todoId, changes, requestId, record, admission));
-    try {
-      const result = await record.promise;
-      const current = proposals.list(todoId).find(proposal => proposal.id === record.proposalId);
-      return current ? { ...current, approval: deriveOutcome(current) } : structuredClone(result);
-    } catch (err) {
-      record.error = err;
-      throw err;
-    } finally {
-      record.promise = null;
-    }
+    return record.promise
+      .then(result => {
+        const current = proposals.list(todoId).find(proposal => proposal.id === record.proposalId);
+        return current ? { ...current, approval: deriveOutcome(current) } : structuredClone(result);
+      })
+      .catch(err => {
+        record.error = err;
+        throw err;
+      })
+      .finally(() => {
+        record.promise = null;
+      });
   }
 
   async function executeCreate(todoId, changes, requestId, record, admission) {

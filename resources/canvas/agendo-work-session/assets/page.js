@@ -1,5 +1,13 @@
-(() => {
+{
   const message = document.getElementById('status-message');
+  const parentOrigin = (() => {
+    try {
+      const origin = new URL(document.referrer).origin;
+      return origin === 'null' ? null : origin;
+    } catch {
+      return null;
+    }
+  })();
   const post = (path, payload) => fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Agendo-Canvas': '1' },
@@ -12,8 +20,8 @@
     const url = new URL(link.href, location.href);
     if (url.protocol !== 'https:') return;
     event.preventDefault();
-    if (window.parent !== window) {
-      window.parent.postMessage({ type: 'agendo:openExternal', url: url.href }, '*');
+    if (window.parent !== window && parentOrigin) {
+      window.parent.postMessage({ type: 'agendo:openExternal', url: url.href }, parentOrigin);
     } else {
       window.open(url.href, '_blank', 'noopener,noreferrer');
     }
@@ -49,9 +57,14 @@
 
   document.querySelector('[data-open-select]')?.addEventListener('change', async e => {
     try {
-      const groupName = e.target.selectedOptions[0]?.dataset.groupName;
-      const scope = e.target.selectedOptions[0]?.dataset.boardScope;
-      const res = await post('/open', scope ? { view: { kind: 'board', scope } } : groupName !== undefined ? { view: { kind: 'group', groupName } } : { todoId: e.target.value });
+      const selected = e.target.selectedOptions[0];
+      const groupName = selected?.dataset.groupName;
+      const scope = selected?.dataset.boardScope;
+      let payload;
+      if (scope) payload = { view: { kind: 'board', scope } };
+      else if (groupName !== undefined) payload = { view: { kind: 'group', groupName } };
+      else payload = { todoId: e.target.value };
+      const res = await post('/open', payload);
       if (!res.ok) throw new Error(await res.text());
       location.reload();
     } catch (err) {
@@ -183,8 +196,9 @@
   });
 
   let clipboardResolve = null;
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  if (parentOrigin && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('message', (event) => {
+      if (event.source !== window.parent || event.origin !== parentOrigin) return;
       if (event.data?.type === 'clipboardResult') {
         clipboardResolve?.(event.data.success);
         clipboardResolve = null;
@@ -194,11 +208,11 @@
 
   async function copyText(text) {
     // Try VS Code extension host clipboard first (reliable in webviews)
-    if (typeof window !== 'undefined' && window.parent) {
+    if (typeof window !== 'undefined' && window.parent && parentOrigin) {
       try {
         const success = await new Promise((resolve) => {
           clipboardResolve = resolve;
-          window.parent.postMessage({ type: 'agendo:copyToClipboard', text }, '*');
+          window.parent.postMessage({ type: 'agendo:copyToClipboard', text }, parentOrigin);
           // Fallback timer: if no response in 500ms, assume unsupported
           setTimeout(() => { resolve(false); }, 500);
         });
@@ -214,21 +228,9 @@
       // Webviews can deny the async clipboard API; try the legacy path next.
     }
 
-    // Legacy execCommand fallback
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    try {
-      return document.execCommand('copy');
-    } catch {
-      return false;
-    } finally {
-      area.remove();
-    }
+    // The caller exposes a selected, visible copy field when browser clipboard
+    // access is unavailable; avoid the deprecated execCommand API.
+    return false;
   }
 
   function showManualCopy(text) {
@@ -236,7 +238,7 @@
     let area = document.querySelector('[data-manual-copy]');
     if (!area) {
       area = document.createElement('textarea');
-      area.setAttribute('data-manual-copy', '');
+      area.dataset.manualCopy = '';
       area.setAttribute('readonly', '');
       area.setAttribute('aria-label', 'Context to copy');
       area.rows = 12;
@@ -258,14 +260,14 @@
       const data = await res.json();
       const text = [
         `# ${data.id}: ${data.title}`,
-        `Status: ${data.status} | Priority: ${data.priority}${data.group ? ` | Group: ${data.group}` : ''}`,
+        `Status: ${data.status} | Priority: ${data.priority}${formatGroup(data.group)}`,
         '',
         data.description ? `## Description\n${data.description}` : '',
         '',
         data.criteria?.length ? `## Acceptance Criteria (${data.criteria.filter(c => c.met).length}/${data.criteria.length} met)` : '',
         ...(data.criteria || []).map((c, i) => `- [${c.met ? 'x' : ' '}] ${c.text}`),
         '',
-        data.dependencies?.length ? `## Dependencies\n${data.dependencies.map(d => `- ${d.id}: ${d.title} (${d.status})`).join('\n')}` : '',
+        formatDependencies(data.dependencies),
         '',
         data.resumeContext ? `## Resume Context\n${data.resumeContext}` : '',
         '',
@@ -283,6 +285,16 @@
       button.disabled = false;
     }
   });
+
+  function formatGroup(group) {
+    return group ? ` | Group: ${group}` : '';
+  }
+
+  function formatDependencies(dependencies) {
+    if (!dependencies?.length) return '';
+    const entries = dependencies.map(dependency => `- ${dependency.id}: ${dependency.title} (${dependency.status})`);
+    return `## Dependencies\n${entries.join('\n')}`;
+  }
 
   const agentDialog = document.querySelector('[data-agent-dialog]');
   const agentMessage = document.querySelector('[data-agent-message]');
@@ -418,7 +430,7 @@
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        const choice = button.hasAttribute('data-approval-pause') ? 'manual' : document.querySelector('[data-approval-choice]').value;
+        const choice = button.dataset.approvalPause !== undefined ? 'manual' : document.querySelector('[data-approval-choice]').value;
         await setApproval(choice === 'manual' ? { mode: 'manual' } : { mode: 'auto', scope: choice === 'auto-todo' ? 'todo' : 'workspace' });
       } catch (err) {
         message.textContent = 'Could not change approval mode: ' + err.message;
@@ -520,13 +532,18 @@
   // with DOM APIs only, so untrusted titles never pass through innerHTML.
   const omniboxInput = document.querySelector('[data-omnibox-input]');
   const omniboxList = document.querySelector('[data-omnibox-list]');
+  const openCanvasView = async view => {
+    const res = await post('/open', { view });
+    if (!res.ok) throw new Error(await res.text());
+    location.reload();
+  };
   const OMNIBOX_COMMANDS = [
     { label: 'Open Settings', run: () => { location.href = '/settings'; } },
     { label: 'Open extension settings', run: () => requestJson('/settings/action', { action: 'open-extension-settings' }) },
-    { label: 'Open Todos Board', run: async () => { const res = await post('/open', { view: { kind: 'board', scope: 'todos' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
-    { label: 'Open Code Scanning Board', run: async () => { const res = await post('/open', { view: { kind: 'board', scope: 'code-scanning' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
-    { label: 'Open Task Digest', run: async () => { const res = await post('/open', { view: { kind: 'digest', scope: 'todos' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
-    { label: 'Open Code Scanning Digest', run: async () => { const res = await post('/open', { view: { kind: 'digest', scope: 'code-scanning' } }); if (!res.ok) throw new Error(await res.text()); location.reload(); } },
+    { label: 'Open Todos Board', run: () => openCanvasView({ kind: 'board', scope: 'todos' }) },
+    { label: 'Open Code Scanning Board', run: () => openCanvasView({ kind: 'board', scope: 'code-scanning' }) },
+    { label: 'Open Task Digest', run: () => openCanvasView({ kind: 'digest', scope: 'todos' }) },
+    { label: 'Open Code Scanning Digest', run: () => openCanvasView({ kind: 'digest', scope: 'code-scanning' }) },
   ];
   let omniboxItems = [];
   let omniboxActive = -1;
@@ -638,9 +655,13 @@
       const results = list.map(item => {
         const id = item.todoId ?? item.id;
         return {
-          label: id ? `#${id} ${item.title ?? ''}`.trim() : (item.title ?? ''),
+          label: id ? formatSearchLabel(id, item.title) : (item.title ?? ''),
           detail: item.status ?? '',
-          run: async () => { const opened = await post('/open', { todoId: id }); if (!opened.ok) throw new Error(await opened.text()); location.reload(); },
+          run: async () => {
+            const opened = await post('/open', { todoId: id });
+            if (!opened.ok) throw new Error(await opened.text());
+            location.reload();
+          },
         };
       });
       omniboxRender(results);
@@ -648,6 +669,10 @@
       if (err.name !== 'AbortError' && seq === omniboxRequestSeq) message.textContent = 'Search failed: ' + err.message;
     }
   };
+
+  function formatSearchLabel(id, title) {
+    return `#${id} ${title ?? ''}`.trim();
+  }
 
   omniboxInput?.addEventListener('input', () => {
     const query = omniboxInput.value;
@@ -758,7 +783,7 @@
 
   // Section reordering: drag a handle, or focus one and press arrow up/down.
   // The resulting order is saved per status in workspace settings, so every
-  // todo in that status shares it and other statuses keep independent orders.
+  // work item in that status shares it and other statuses keep independent orders.
   // A failed save restores the previous arrangement.
   const sectionHandles = [...document.querySelectorAll('[data-section-handle]')];
   if (sectionHandles.length) {
@@ -1049,4 +1074,4 @@
       // Server is gone; the host will reopen the canvas
     }
   }, 3000);
-})();
+}

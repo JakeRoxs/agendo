@@ -19,6 +19,7 @@ jobs:
   build-test-package:
     name: Build, test, and package
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       package_version: ${{ steps.package.outputs.version }}
 

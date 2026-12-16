@@ -1,6 +1,7 @@
 import { CanvasError } from './errors.mjs';
 import {
   FILENAME_RE,
+  buildFileName,
   isReadyBlocked,
   isValidStatus,
   planTransition,
@@ -8,7 +9,7 @@ import {
   STATUSES,
   TERMINAL_STATUSES,
 } from './statusLifecycle.js';
-import { existsSync, mkdirSync, openSync, closeSync, fchmodSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, closeSync, fchmodSync, linkSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, parse, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -967,7 +968,7 @@ function parseScannerSnapshot(content) {
   } catch {
     return undefined;
   }
-  if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.findings)) return undefined;
+  if (snapshot?.version !== 1 || !Array.isArray(snapshot.findings)) return undefined;
   if (typeof snapshot.retrievedAt !== 'string' || !Number.isFinite(Date.parse(snapshot.retrievedAt))) return undefined;
   return snapshot;
 }
@@ -1033,47 +1034,50 @@ function establishedClearance(snapshot) {
 export function listTodoRecords(workspaceRoot, rootMode = "workspace") {
   const byId = new Map();
   const dupes = new Set();
-  for (const filePath of todoFiles(workspaceRoot, rootMode).sort()) {
+  for (const filePath of todoFiles(workspaceRoot, rootMode).sort((a, b) => a.localeCompare(b))) {
     const nameMatch = basename(filePath).match(FILENAME_RE);
     if (!nameMatch) continue;
     if (byId.has(nameMatch[1])) {
       dupes.add(nameMatch[1]);
       continue;
     }
-    let content;
-    try {
-      content = readFileSync(filePath, 'utf-8');
-    } catch {
-      continue;
-    }
-    const { frontmatter, body } = parseFrontmatter(content);
-    // Scanner evidence blocks carry generated checkboxes; strip them so
-    // criteria progress reflects user-owned criteria only.
-    const scannerBlock = body.match(/<!-- agendo:scan-evidence:start -->([\s\S]*?)<!-- agendo:scan-evidence:end -->/);
-    const userBody = scannerBlock ? body.replace(scannerBlock[0], '') : body;
-    const criteria = parseHumanCriteria(userBody.split(/\r?\n/));
-    const scanSource = resolveScanSource(nameMatch[1], frontmatter);
-    byId.set(nameMatch[1], {
-      id: nameMatch[1],
-      filePath,
-      title: frontmatter.title || body.match(/^#\s+(\S.*)$/m)?.[1].trim() || `Todo ${nameMatch[1]}`,
-      status: nameMatch[2],
-      priority: nameMatch[3],
-      group: typeof frontmatter.group === 'string' && frontmatter.group.trim() ? frontmatter.group.trim() : undefined,
-      tags: frontmatterList(frontmatter.tags),
-      dependencies: normalizeDependencies(frontmatter.dependencies),
-      criteriaProgress: { met: criteria.filter((c) => c.met).length, total: criteria.length },
-      firstUnmetCriterion: criteria.find((c) => !c.met)?.text,
-      scanSource,
-      scanner: SCANNER_SOURCES.includes(scanSource) ? summarizeScannerSnapshot(content) : undefined,
-      ambiguous: false,
-    });
+    const record = readTodoRecord(filePath, nameMatch);
+    if (record) byId.set(nameMatch[1], record);
   }
   for (const id of dupes) {
     const existing = byId.get(id);
     if (existing) existing.ambiguous = true;
   }
   return byId;
+}
+
+function readTodoRecord(filePath, nameMatch) {
+  let content;
+  try {
+    content = readFileSync(filePath, 'utf-8');
+  } catch {
+    return undefined;
+  }
+  const { frontmatter, body } = parseFrontmatter(content);
+  const scannerBlock = body.match(/<!-- agendo:scan-evidence:start -->([\s\S]*?)<!-- agendo:scan-evidence:end -->/);
+  const userBody = scannerBlock ? body.replace(scannerBlock[0], '') : body;
+  const criteria = parseHumanCriteria(userBody.split(/\r?\n/));
+  const scanSource = resolveScanSource(nameMatch[1], frontmatter);
+  return {
+    id: nameMatch[1],
+    filePath,
+    title: frontmatter.title || body.match(/^#\s+(\S.*)$/m)?.[1].trim() || `Todo ${nameMatch[1]}`,
+    status: nameMatch[2],
+    priority: nameMatch[3],
+    group: typeof frontmatter.group === 'string' && frontmatter.group.trim() ? frontmatter.group.trim() : undefined,
+    tags: frontmatterList(frontmatter.tags),
+    dependencies: normalizeDependencies(frontmatter.dependencies),
+    criteriaProgress: { met: criteria.filter((c) => c.met).length, total: criteria.length },
+    firstUnmetCriterion: criteria.find((c) => !c.met)?.text,
+    scanSource,
+    scanner: SCANNER_SOURCES.includes(scanSource) ? summarizeScannerSnapshot(content) : undefined,
+    ambiguous: false,
+  };
 }
 
 function matchesFilters(record, filters) {
@@ -1092,21 +1096,7 @@ function matchesFilters(record, filters) {
  * all pages and `count` is the current page size.
  */
 export function queryTodos(workspaceRoot, rootMode = "workspace", { filters = {}, offset = 0, limit = 20 } = {}) {
-  for (const [name, value] of Object.entries(filters)) {
-    if (value === undefined) continue;
-    if (name === 'source' && !SCANNER_SOURCES.includes(value)) {
-      throw new CanvasError('invalid_input', `source must be one of: ${SCANNER_SOURCES.join(', ')}`);
-    }
-    if (name === 'status' && !STATUSES.includes(value)) {
-      throw new CanvasError('invalid_input', `status must be one of: ${STATUSES.join(', ')}`);
-    }
-    if (name === 'priority' && !PRIORITIES.includes(value)) {
-      throw new CanvasError('invalid_input', `priority must be one of: ${PRIORITIES.join(', ')}`);
-    }
-    if (name === 'group' && (typeof value !== 'string' || !value.trim() || value.length > 200)) {
-      throw new CanvasError('invalid_input', 'group must be a non-empty string of at most 200 characters');
-    }
-  }
+  validateTodoFilters(filters);
   const records = [...listTodoRecords(workspaceRoot, rootMode).values()]
     .filter((record) => matchesFilters(record, filters))
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -1114,6 +1104,24 @@ export function queryTodos(workspaceRoot, rootMode = "workspace", { filters = {}
   const start = Math.max(0, Math.min(Number.isFinite(offset) ? offset : 0, total));
   const end = Math.min(start + Math.max(1, limit), total);
   return { items: records.slice(start, end), total, count: end - start };
+}
+
+function validateTodoFilters(filters) {
+  const enumFilters = [
+    ['source', SCANNER_SOURCES],
+    ['status', STATUSES],
+    ['priority', PRIORITIES],
+  ];
+  for (const [name, values] of enumFilters) {
+    const value = filters[name];
+    if (value !== undefined && !values.includes(value)) {
+      throw new CanvasError('invalid_input', `${name} must be one of: ${values.join(', ')}`);
+    }
+  }
+  const group = filters.group;
+  if (group !== undefined && (typeof group !== 'string' || !group.trim() || group.length > 200)) {
+    throw new CanvasError('invalid_input', 'group must be a non-empty string of at most 200 characters');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1280,6 +1288,673 @@ function writeTodoFileAtomically(sourcePath, finalPath, content, mode) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Root-scoped todo creation (issue 094).
+//
+// Creation is server-owned: the caller supplies content fields only; the ID,
+// status, and filename are derived here. Allocation scans every todo location
+// inside the selected root (never unrelated registered roots) for bare numeric
+// IDs. Each ID is reserved via an atomic claim file carrying the idempotency
+// identity (canonical payload hash + key hash), published by exclusive temp
+// write + hard link so it is never partially visible. A concurrent creator
+// with the same identity polls for the winner's todo and fails closed with
+// `create_in_progress` if it does not appear; a different identity advances to
+// the next ID. Publication is atomic without overwriting: a temp file is
+// written with exclusive `wx` creation and hard-linked to the final path, so
+// an existing destination fails with EEXIST instead of being replaced. The
+// winner releases its claim once the published todo reserves the ID.
+// An abandoned claim (crashed creator) blocks its ID until
+// manually cleared — there is no TTL-based automatic reclamation, because
+// safe reclaim requires fencing that the filesystem primitives cannot
+// provide. Idempotency persists only
+// SHA-256 hashes of the caller's key and canonical payload, never raw values.
+// ---------------------------------------------------------------------------
+
+const CREATE_MAX_RETRIES = 5;
+const CREATE_BARE_ID_RE = /^\d{3,}$/;
+const TAG_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const CREATE_LOCK_DIR = '.agendo-create-locks';
+
+function sha256(value) {
+  return createHash('sha256').update(value, 'utf-8').digest('hex');
+}
+
+/**
+ * Idempotency identity: the canonical payload hash plus the key mode. Two
+ * requests share an identity when both hashes match, including null vs null
+ * for unkeyed requests. Distinct explicit keys produce distinct identities so
+ * intentional duplicates are never confused with retries.
+ */
+function createIdentity(input) {
+  return {
+    payloadHash: sha256(canonicalCreatePayload(input)),
+    keyHash: input.idempotencyKey !== undefined ? sha256(input.idempotencyKey) : null,
+  };
+}
+
+function identityMatches(a, b) {
+  return a.payloadHash === b.payloadHash && a.keyHash === b.keyHash;
+}
+
+function invalidCreate(message) {
+  throw new CanvasError('invalid_input', message);
+}
+
+function normalizeTags(tags) {
+  if (tags === undefined) return [];
+  if (!Array.isArray(tags)) invalidCreate('tags must be an array');
+  if (tags.length > 20) invalidCreate('at most 20 tags');
+  const seen = new Set();
+  tags.forEach((tag) => {
+    addNormalizedTag(seen, tag);
+  });
+  return [...seen];
+}
+
+function addNormalizedTag(seen, tag) {
+  if (typeof tag !== 'string' || !TAG_SLUG_RE.test(tag)) {
+    invalidCreate('tags must be lowercase slugs like "mcp" or "todo-creation"');
+  }
+  if (seen.has(tag)) invalidCreate(`duplicate tag "${tag}"`);
+  seen.add(tag);
+}
+
+function normalizeDependenciesList(dependencies, workspaceRoot, rootMode) {
+  if (dependencies === undefined) return [];
+  if (!Array.isArray(dependencies)) invalidCreate('dependencies must be an array');
+  if (dependencies.length > 50) invalidCreate('at most 50 dependencies');
+  const seen = new Set();
+  for (const dep of dependencies) {
+    if (typeof dep !== 'string' || !TODO_ID_RE.test(dep)) {
+      invalidCreate('dependencies must be Agendo IDs like "033" or "cql-001"');
+    }
+    if (seen.has(dep)) invalidCreate(`duplicate dependency "${dep}"`);
+    seen.add(dep);
+  }
+  // Resolve each dependency inside the selected root only. Unknown or
+  // ambiguous IDs fail closed with a stable code instead of being dropped.
+  for (const dep of seen) validateDependencyExists(dep, workspaceRoot, rootMode);
+  return [...seen];
+}
+
+function validateDependencyExists(dep, workspaceRoot, rootMode) {
+  let filePath;
+  try {
+    filePath = findTodoFile(dep, workspaceRoot, rootMode);
+  } catch (error) {
+    if (error instanceof CanvasError && error.code === 'invalid_input') {
+      throw new CanvasError('invalid_dependency', `Dependency ${dep} is ambiguous in the selected root`);
+    }
+    throw error;
+  }
+  if (!filePath) {
+    throw new CanvasError('invalid_dependency', `Dependency ${dep} does not exist in the selected root`);
+  }
+}
+
+function normalizeRequiredText(value, errorMessage, maxLength) {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > maxLength) {
+    invalidCreate(errorMessage);
+  }
+  return value.trim();
+}
+
+function normalizeCriteria(criteria) {
+  if (!Array.isArray(criteria) || criteria.length === 0 || criteria.length > 50) {
+    invalidCreate('acceptanceCriteria is required with 1-50 items');
+  }
+  return criteria.map((criterion) => {
+    const normalized = normalizeRequiredText(criterion, 'each acceptance criterion must be 1-500 characters', 500);
+    if (/[\r\n]/.test(criterion)) invalidCreate('each acceptance criterion must be a single line');
+    return normalized;
+  });
+}
+
+function normalizeOptionalLine(value, maxLength, maxMessage, lineMessage) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > maxLength) invalidCreate(maxMessage);
+  if (/[\r\n\0]/.test(value)) invalidCreate(lineMessage);
+  return value.trim() || undefined;
+}
+
+function normalizeIdempotencyKey(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length < 8 || value.length > 100) {
+    invalidCreate('idempotencyKey must be 8-100 characters');
+  }
+  return value;
+}
+
+function normalizeCreateInput(input, workspaceRoot, rootMode) {
+  if (!input || typeof input !== 'object') invalidCreate('input must be an object');
+  const normalizedTitle = normalizeRequiredText(input.title, 'title is required and must be 1-200 characters', 200);
+  if (/[\r\n]/.test(input.title)) invalidCreate('title must be a single line');
+  const normalizedProblemStatement = normalizeRequiredText(input.problemStatement, 'problemStatement is required and must be 1-8000 characters', 8000);
+  const normalizedCriteria = normalizeCriteria(input.acceptanceCriteria);
+  const normalizedPriority = input.priority === undefined ? 'p2' : input.priority;
+  if (!PRIORITIES.includes(normalizedPriority)) {
+    invalidCreate(`priority must be one of: ${PRIORITIES.join(', ')}`);
+  }
+  return {
+    title: normalizedTitle,
+    problemStatement: normalizedProblemStatement,
+    acceptanceCriteria: normalizedCriteria,
+    priority: normalizedPriority,
+    tags: normalizeTags(input.tags),
+    dependencies: normalizeDependenciesList(input.dependencies, workspaceRoot, rootMode),
+    group: normalizeOptionalLine(input.group, 200, 'group must be at most 200 characters', 'group must be a single line'),
+    key: normalizeOptionalLine(input.key, 100, 'key must be at most 100 characters', 'key must be a single line'),
+    idempotencyKey: normalizeIdempotencyKey(input.idempotencyKey),
+  };
+}
+
+/** Canonical request payload for idempotency hashing (caller key excluded). */
+function canonicalCreatePayload(input) {
+  const canonical = {
+    title: input.title,
+    problemStatement: input.problemStatement,
+    acceptanceCriteria: input.acceptanceCriteria,
+    priority: input.priority,
+    tags: input.tags,
+    dependencies: input.dependencies,
+    group: input.group ?? null,
+    key: input.key ?? null,
+  };
+  return JSON.stringify(canonical, Object.keys(canonical).sort((a, b) => a.localeCompare(b, 'en')));
+}
+
+/** Bare numeric IDs currently in use anywhere inside the selected root. */
+function collectBareIds(workspaceRoot, rootMode) {
+  const ids = new Set();
+  for (const filePath of todoFiles(workspaceRoot, rootMode)) {
+    const id = basename(filePath).split('-')[0];
+    if (CREATE_BARE_ID_RE.test(id)) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * Atomic per-ID reservation carrying the idempotency identity. The record is
+ * written to a unique temp file and hard-linked into place so it is never
+ * partially visible. Returns the claim path on success, null when a claim
+ * already exists (caller reads the record to decide). Any extant claim blocks
+ * re-claiming; it is never removed or replaced by a contender.
+ */
+function createLockPath(targetDir, id) {
+  return join(targetDir, CREATE_LOCK_DIR, `${id}.claim`);
+}
+
+function ensureLockDir(targetDir) {
+  const dir = join(targetDir, CREATE_LOCK_DIR);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function writeClaimAtomically(targetDir, id, record) {
+  const locksDir = ensureLockDir(targetDir);
+  const claimPath = createLockPath(targetDir, id);
+  const tempPath = join(locksDir, `${id}.claim.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  let fd = null;
+  try {
+    fd = openSync(tempPath, 'wx');
+    writeFileSync(fd, JSON.stringify(record), 'utf-8');
+    closeSync(fd);
+    fd = null;
+    linkSync(tempPath, claimPath);
+    return claimPath;
+  } finally {
+    if (fd !== null) { try { closeSync(fd); } catch { /* ignore */ } }
+    try { unlinkSync(tempPath); } catch { /* already gone */ }
+  }
+}
+
+/**
+ * Read a claim record. Returns 'missing' when the file does not exist,
+ * 'corrupt' when it exists but cannot be parsed as a valid identity record,
+ * or the parsed record otherwise.
+ */
+function readClaim(targetDir, id) {
+  const path = createLockPath(targetDir, id);
+  let content;
+  try {
+    content = readFileSync(path, 'utf-8');
+  } catch (error) {
+    return error.code === 'ENOENT' ? 'missing' : 'corrupt';
+  }
+  try {
+    const record = JSON.parse(content);
+    if (typeof record !== 'object' || record === null) return 'corrupt';
+    if (typeof record.payload_hash !== 'string' || record.payload_hash.length !== 64) return 'corrupt';
+    if (record.key_hash !== null && typeof record.key_hash !== 'string') return 'corrupt';
+    return record;
+  } catch {
+    return 'corrupt';
+  }
+}
+
+function claimBareId(targetDir, id, identity) {
+  const path = createLockPath(targetDir, id);
+  ensureLockDir(targetDir);
+  try {
+    writeClaimAtomically(targetDir, id, {
+      v: 1,
+      payload_hash: identity.payloadHash,
+      key_hash: identity.keyHash,
+      claimed_at: Date.now(),
+    });
+    return path;
+  } catch (error) {
+    // Any extant claim is a reservation, regardless of age. The caller
+    // reads the record and decides: same identity polls or fails closed;
+    // different identity excludes the ID and retries the next.
+    if (error && error.code !== 'EEXIST') throw error;
+    return null;
+  }
+}
+
+function releaseBareIdClaim(targetDir, id) {
+  try { unlinkSync(createLockPath(targetDir, id)); } catch { /* already released */ }
+}
+
+/** Stable, path-free error for a same-identity claim whose winner has not published. */
+function createInProgress() {
+  throw new CanvasError(
+    'create_in_progress',
+    'A create_todo reservation blocks this ID; retry if its creator is active, or ask an operator to inspect an abandoned claim',
+  );
+}
+
+/**
+ * Bounded synchronous sleep for the post-claim-failure poll. No timers are
+ * available in this sync context; Atomics.wait blocks the thread cleanly.
+ */
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * After losing a same-identity claim, poll for the winner's file to appear.
+ * Bounded so a crashed winner cannot block forever; if the winner never
+ * appears the caller fails closed with create_in_progress rather than
+ * advancing to a different ID.
+ */
+function waitForConcurrentCreation(workspaceRoot, rootMode, normalized, maxPollMs = 250) {
+  const deadline = Date.now() + maxPollMs;
+  while (Date.now() < deadline) {
+    const found = findIdempotentCreation(workspaceRoot, rootMode, normalized);
+    if (found) return found;
+    sleepMs(25);
+  }
+  return null;
+}
+
+function nextBareId(workspaceRoot, rootMode, exclude = new Set()) {
+  const all = [...collectBareIds(workspaceRoot, rootMode)]
+    .map(Number)
+    .filter((n) => Number.isSafeInteger(n) && n > 0);
+  let candidate = (all.length ? Math.max(...all) : 0) + 1;
+  // Advance past locally excluded IDs so a claim conflict never re-picks the
+  // same ID within the retry loop (the winner may not have published yet).
+  while (exclude.has(candidate)) candidate++;
+  return String(candidate).padStart(3, '0');
+}
+
+/**
+ * Reserved frontmatter fields carrying only SHA-256 hashes of the caller's
+ * idempotency key and canonical payload. Raw values are never persisted.
+ */
+function createIdempotencyFields(input) {
+  const fields = { create_payload_hash: sha256(canonicalCreatePayload(input)) };
+  if (input.idempotencyKey !== undefined) {
+    fields.create_key_hash = sha256(input.idempotencyKey);
+  }
+  return fields;
+}
+
+/**
+ * Scan the selected root for a prior creation with the same idempotency key
+ * and canonical payload hash. Returns the existing todo's file path when the
+ * key matches; returns null when the key is absent or unmatched.
+ */
+function findIdempotentCreation(workspaceRoot, rootMode, input) {
+  const payloadHash = sha256(canonicalCreatePayload(input));
+  const keyHash = input.idempotencyKey !== undefined ? sha256(input.idempotencyKey) : undefined;
+  for (const filePath of todoFiles(workspaceRoot, rootMode)) {
+    let content;
+    try {
+      content = readFileSync(filePath, 'utf-8');
+    } catch {
+      continue;
+    }
+    const { frontmatter } = parseFrontmatter(content);
+    if (frontmatter.create_payload_hash !== payloadHash) continue;
+    if (keyHash === undefined) {
+      if (frontmatter.create_key_hash === undefined) return filePath;
+      continue;
+    }
+    if (frontmatter.create_key_hash === keyHash) return filePath;
+    // Same payload hash but a different idempotency key: the caller
+    // intentionally requested a second identical todo.
+  }
+  return null;
+}
+
+/**
+ * Scan the selected root's primary todo directory for canonical claim files
+ * (`NNN.claim`) and account for them before the retry loop. Valid different-
+ * identity claims are added to the exclusion set in one pass; a same-identity
+ * or corrupt claim triggers fail-closed (`create_in_progress`) so the caller
+ * cannot silently duplicate. Claims created after this pre-scan still use the
+ * existing per-ID collision handling inside the retry loop.
+ */
+function scanExistingClaims(workspaceRoot, rootMode, identity, normalized) {
+  const targetDir = primaryTodoRoot(workspaceRoot, rootMode);
+  const locksDir = join(targetDir, CREATE_LOCK_DIR);
+  if (!existsSync(locksDir)) return new Set();
+  const excluded = new Set();
+  for (const name of readdirSync(locksDir)) {
+    if (!CREATE_BARE_ID_RE.test(name.replace(/\.claim$/, ''))) continue;
+    if (!name.endsWith('.claim')) continue;
+    const id = name.slice(0, -'.claim'.length);
+    const claim = readClaim(targetDir, id);
+    // The owner may have finished since readdirSync.
+    if (claim === 'missing') continue;
+    if (claim === 'corrupt') {
+      // Cannot determine the holder's identity: fail closed rather than risk
+      // duplicating a same-identity creator.
+      createInProgress();
+    }
+    if (identityMatches(identity, { payloadHash: claim.payload_hash, keyHash: claim.key_hash })) {
+      // Same identity: the winner may still be publishing. Poll for the
+      // published todo; fail closed if it never appears.
+      const winner = waitForConcurrentCreation(workspaceRoot, rootMode, normalized);
+      if (winner) {
+        const winnerId = basename(winner).split('-')[0];
+        const winnerContent = readFileSync(winner, 'utf-8');
+        return { returnExisting: { id: winnerId, filePath: winner, content: winnerContent } };
+      }
+      createInProgress();
+    }
+    // Different identity: exclude in one pass so the retry loop does not
+    // consume attempts on it.
+    excluded.add(Number(id));
+  }
+  return excluded;
+}
+
+/** True when a stored creation carries a different payload hash for the same key. */
+function findIdempotencyConflict(workspaceRoot, rootMode, input) {
+  if (input.idempotencyKey === undefined) return false;
+  const keyHash = sha256(input.idempotencyKey);
+  const payloadHash = sha256(canonicalCreatePayload(input));
+  for (const filePath of todoFiles(workspaceRoot, rootMode)) {
+    let content;
+    try {
+      content = readFileSync(filePath, 'utf-8');
+    } catch {
+      continue;
+    }
+    const { frontmatter } = parseFrontmatter(content);
+    if (frontmatter.create_key_hash !== keyHash) continue;
+    return frontmatter.create_payload_hash !== payloadHash;
+  }
+  return false;
+}
+
+function renderCreatedTodoContent(input, id, idempotencyFields) {
+  const frontmatterLines = [
+    'status: pending',
+    `priority: ${input.priority}`,
+    `issue_id: "${id}"`,
+    `tags: [${input.tags.map((tag) => yamlScalar(tag)).join(', ')}]`,
+    `dependencies: [${input.dependencies.map((dep) => yamlScalar(dep)).join(', ')}]`,
+    ...Object.entries(idempotencyFields).map(([key, value]) => `${key}: ${value}`),
+  ];
+  if (input.group !== undefined) frontmatterLines.push(`group: ${yamlScalar(input.group)}`);
+  if (input.key !== undefined) frontmatterLines.push(`key: ${yamlScalar(input.key)}`);
+
+  const lines = [
+    '---',
+    ...frontmatterLines,
+    '---',
+    '',
+    `# ${input.title}`,
+    '',
+    '## Problem Statement',
+    '',
+    input.problemStatement,
+    '',
+    '## Acceptance Criteria',
+    '',
+    ...input.acceptanceCriteria.map((criterion) => `- [ ] ${criterion}`),
+    '',
+    '## Resume Context',
+    '',
+    `**Current state:** Created via the Agendo MCP create_todo tool; no work started.`,
+    '',
+    `**Next step:** Triage the todo and select the first concrete action.`,
+    '',
+    '## Work Log',
+    '',
+    `### ${new Date().toISOString().slice(0, 10)} - Todo Created`,
+    '',
+    '**By:** Agendo MCP create_todo',
+    '',
+    '**Actions:**',
+    '',
+    `- Created todo ${id} through the MCP create_todo operation`,
+    '',
+  ];
+  return `${lines.join('\n')}\n`;
+}
+
+/** Converge on an already-published todo with the same idempotency identity. */
+function convergeOnExisting(filePath, normalized) {
+  const content = readFileSync(filePath, 'utf-8');
+  return {
+    id: basename(filePath).split('-')[0],
+    filePath,
+    title: normalized.title,
+    status: 'pending',
+    priority: normalized.priority,
+    created: false,
+    revision: { content: sha256(content), path: filePath },
+  };
+}
+
+/** Outcome of one creation attempt: a converged result or a retry error. */
+function retryAttempt(lastError) {
+  return { kind: 'retry', lastError };
+}
+
+function createOutcome(result) {
+  return { kind: 'result', result };
+}
+
+/**
+ * Inspect a claim held by another creator. Same identity means the winner is
+ * still publishing (poll for the todo, or fail closed with create_in_progress);
+ * different identity means we can safely advance to the next ID.
+ */
+function resolveClaimConflict(targetDir, id, identity, normalized, workspaceRoot, rootMode, excludedIds) {
+  const claim = readClaim(targetDir, id);
+  if (claim === 'corrupt') {
+    // Fail closed: cannot determine the holder's identity, so we cannot
+    // rule out a same-identity duplicate. Do not advance.
+    createInProgress();
+  }
+  if (claim === 'missing') {
+    // The owner finished between EEXIST and this read. Re-scan published todos.
+    return retryAttempt(undefined);
+  }
+  const claimIdentity = { payloadHash: claim.payload_hash, keyHash: claim.key_hash };
+  if (identityMatches(identity, claimIdentity)) {
+    // Same idempotency identity: the winner is still working. Poll for
+    // the published todo; if it never appears, fail closed rather than
+    // allocate a duplicate.
+    const winner = waitForConcurrentCreation(workspaceRoot, rootMode, normalized);
+    if (winner) return createOutcome(convergeOnExisting(winner, normalized));
+    createInProgress();
+  }
+  // Different identity: the holder is creating a different todo. Advance.
+  excludedIds.add(Number(id));
+  return retryAttempt(new Error(`id ${id} is claimed by a concurrent creator`));
+}
+
+/** Classify a failed creation attempt for the retry loop or the final error. */
+function mapCreateError(error) {
+  if (error?.code === 'EEXIST') return retryAttempt(error);
+  if (error instanceof CanvasError) throw error;
+  // Operational failures (EACCES, ENOSPC, malformed content) are not
+  // domain errors. Only the strict node error code is echoed, never the
+  // message or path.
+  const code = typeof error?.code === 'string' && /^E[A-Z]{2,}$/.test(error.code) ? ` (${error.code})` : '';
+  throw new CanvasError('create_failed', `Operational failure while creating the todo; retry the request.${code}`);
+}
+
+/**
+ * One bounded attempt at creating the todo: re-check idempotency, allocate an
+ * ID, reserve it, publish atomically, and map any failure back to the retry
+ * loop. Returns either `{ kind: 'result', result }` or `{ kind: 'retry', lastError }`.
+ */
+function attemptCreateAttempt(workspaceRoot, rootMode, normalized, identity, excludedIds) {
+  // Re-scan idempotency and free IDs on every attempt: a concurrent creator
+  // may have landed between the initial scan and this attempt's publish.
+  const concurrent = findIdempotentCreation(workspaceRoot, rootMode, normalized);
+  if (concurrent) return createOutcome(convergeOnExisting(concurrent, normalized));
+  const id = nextBareId(workspaceRoot, rootMode, excludedIds);
+  const description = normalized.title;
+  const fileName = buildFileName(id, 'pending', normalized.priority, description);
+  const targetDir = primaryTodoRoot(workspaceRoot, rootMode);
+  const finalPath = join(targetDir, fileName);
+  const idempotencyFields = createIdempotencyFields(normalized);
+  const content = renderCreatedTodoContent(normalized, id, idempotencyFields);
+  const mode = 0o644;
+
+  const temp = join(targetDir, `.${fileName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  let fd = null;
+  let claimed = null;
+  try {
+    // Atomic per-ID reservation carrying the idempotency identity. A live
+    // claim held by another creator is inspected: same identity means the
+    // winner is still publishing (poll for the todo, or fail closed with
+    // create_in_progress); different identity means we can safely advance.
+    claimed = claimBareId(targetDir, id, identity);
+    if (!claimed) {
+      return resolveClaimConflict(targetDir, id, identity, normalized, workspaceRoot, rootMode, excludedIds);
+    }
+    // A previous owner may have published and released this ID between
+    // selection and acquisition. Different titles have different final paths,
+    // so the no-overwrite link alone cannot detect an occupied numeric ID.
+    const published = findIdempotentCreation(workspaceRoot, rootMode, normalized);
+    if (published) return createOutcome(convergeOnExisting(published, normalized));
+    if (collectBareIds(workspaceRoot, rootMode).has(id)) return retryAttempt(undefined);
+    fd = openSync(temp, 'wx', mode);
+    try {
+      fchmodSync(fd, mode);
+      writeFileSync(fd, content, 'utf-8');
+    } finally {
+      closeSync(fd);
+      fd = null;
+    }
+    // Atomic no-overwrite publish: hard link fails with EEXIST when the
+    // destination already exists, so a concurrent creator is never
+    // overwritten. The temp file is then unlinked.
+    linkSync(temp, finalPath);
+    unlinkSync(temp);
+    // Revision is computed from the content we wrote, not re-read from
+    // disk, so a stale or ambiguous lookup can never leak into it.
+    return createOutcome({
+      id,
+      filePath: finalPath,
+      title: normalized.title,
+      status: 'pending',
+      priority: normalized.priority,
+      created: true,
+      revision: { content: sha256(content), path: finalPath },
+    });
+  } catch (error) {
+    if (fd !== null) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+    try { unlinkSync(temp); } catch { /* already gone */ }
+    return mapCreateError(error);
+  } finally {
+    if (claimed !== null) releaseBareIdClaim(targetDir, id);
+  }
+}
+
+/**
+ * Create a regular (non-scanner) todo in the selected root. The server owns
+ * the ID, status, and filename; the caller supplies content fields only.
+ *
+ * Returns `{ id, filePath, title, status, priority, created, revision }`.
+ * `created` is false when an idempotent retry matched a prior creation.
+ * `revision` is the exact content hash + path of the file and is immediately
+ * usable by `update_todos`.
+ */
+export function createTodo(input, workspaceRoot, rootMode = "workspace") {
+  const normalized = normalizeCreateInput(input, workspaceRoot, rootMode);
+
+  // Idempotency: a repeated key+payload returns the existing todo; a repeated
+  // key with a different payload fails closed with a stable code.
+  const existing = findIdempotentCreation(workspaceRoot, rootMode, normalized);
+  if (existing) {
+    const content = readFileSync(existing, 'utf-8');
+    const { frontmatter } = parseFrontmatter(content);
+    return {
+      id: basename(existing).split('-')[0],
+      filePath: existing,
+      title: frontmatter.title ?? normalized.title,
+      status: 'pending',
+      priority: normalized.priority,
+      created: false,
+      revision: { content: sha256(content), path: existing },
+    };
+  }
+  if (findIdempotencyConflict(workspaceRoot, rootMode, normalized)) {
+    throw new CanvasError(
+      'idempotency_conflict',
+      'This idempotencyKey was already used for a different create_todo payload',
+    );
+  }
+
+  // Pre-scan existing claims in the primary todo directory so accumulated
+  // reservations from crashed creators are excluded in one pass rather than
+  // consuming the bounded retry budget. Same-identity or corrupt claims
+  // fail closed here; claims created after the scan still use per-ID collision
+  // handling inside the loop.
+  const identity = createIdentity(normalized);
+  const preScanned = scanExistingClaims(workspaceRoot, rootMode, identity, normalized);
+  if (preScanned?.returnExisting) {
+    const { filePath, content } = preScanned.returnExisting;
+    return {
+      id: basename(filePath).split('-')[0],
+      filePath,
+      title: normalized.title,
+      status: 'pending',
+      priority: normalized.priority,
+      created: false,
+      revision: { content: sha256(content), path: filePath },
+    };
+  }
+  const excludedIds = preScanned instanceof Set ? preScanned : new Set();
+  let lastError;
+  for (let attempt = 0; attempt < CREATE_MAX_RETRIES; attempt++) {
+    const outcome = attemptCreateAttempt(workspaceRoot, rootMode, normalized, identity, excludedIds);
+    if (outcome.kind === 'retry') {
+      lastError = outcome.lastError;
+      continue;
+    }
+    return outcome.result;
+  }
+  lastError = lastError ?? new Error('create retries exhausted');
+  // Exhausted retries are operational: only the strict node code is echoed,
+  // never the message or path.
+  const code = typeof lastError?.code === 'string' && /^E[A-Z]{2,}$/.test(lastError.code) ? ` (${lastError.code})` : '';
+  throw new CanvasError('create_failed', `Failed to create todo after ${CREATE_MAX_RETRIES} attempts.${code}`);
+}
+
 function replaceSection(lines, heading, text) {
   const range = findSection(lines, heading);
   if (range) {
@@ -1287,6 +1962,59 @@ function replaceSection(lines, heading, text) {
   } else {
     lines.push('', `## ${heading}`, '', text, '');
   }
+}
+
+function applyCriteriaUpdates(lines, updates) {
+  const criterionLines = criterionLineIndices(lines);
+  const changes = updates.criteria ?? [];
+  validateDesiredCriteria(changes, criterionLines.length);
+  for (const change of changes) {
+    const index = criterionLines[change.criterionIndex];
+    if (isScannerManagedCriterion(lines, index)) {
+      throw new CanvasError('invalid_index', `criterion index ${change.criterionIndex} is scanner-managed`);
+    }
+    lines[index] = lines[index].replace(CRITERION_RE, `$1${change.met ? 'x' : ' '}$3$4`);
+  }
+  return { changes, criteriaAfter: parseHumanCriteria(lines) };
+}
+
+function appendRequestedWorkLog(lines, workLogUpdate) {
+  if (!workLogUpdate) return false;
+  if (workLogHasToken(lines, `req:${workLogUpdate.key}`)) return true;
+  appendWorkLogEntry(lines, workLogUpdate);
+  return false;
+}
+
+function planCompletionTransition({ complete, todoId, status, priority, description, frontmatter, raw, editedContent, criteriaAfter, folders }) {
+  if (!complete) return { blockers: [], transition: null };
+  const blockers = completionBlockers(todoId, {
+    status,
+    scanSource: resolveScanSource(todoId, frontmatter),
+    scanner: parseScannerSnapshot(raw),
+  }, criteriaAfter);
+  const transition = blockers.length === 0
+    ? planTransition({ content: editedContent, id: todoId, status, priority, description, newStatus: 'completed', folders })
+    : null;
+  return { blockers, transition };
+}
+
+function persistTodoUpdate({ todoId, filePath, baseline, transition, editedContent, location, status, workLogSkipped }) {
+  const current = readFileSync(filePath, 'utf-8');
+  if (createHash('sha256').update(current, 'utf-8').digest('hex') !== baseline.content) {
+    throw new CanvasError('stale_revision', `Todo ${todoId} changed during apply`);
+  }
+  const finalContent = transition ? transition.newContent : editedContent;
+  const targetDir = transition ? join(location.base, transition.targetFolder ?? '') : dirname(filePath);
+  const finalPath = transition ? join(targetDir, transition.fileName) : filePath;
+  const mode = statSync(filePath).mode & 0o777;
+  writeTodoFileAtomically(filePath, finalPath, finalContent, mode);
+  return {
+    todoId,
+    outcome: 'applied',
+    revision: { content: createHash('sha256').update(finalContent, 'utf-8').digest('hex'), path: finalPath },
+    workLogSkipped,
+    ...(transition ? { completion: { from: status, to: 'completed' } } : {}),
+  };
 }
 
 const SCAN_RESUME_START = '<!-- agendo:scan-resume:start -->';
@@ -1360,26 +2088,9 @@ export function updateTodo(todoId, updates, workspaceRoot, expectedRevision, roo
   const { frontmatter } = parseFrontmatter(raw);
 
   const lines = raw.split(/\r?\n/);
-  const criterionLines = criterionLineIndices(lines);
-  const criteriaChanges = updates.criteria ?? [];
-  validateDesiredCriteria(criteriaChanges, criterionLines.length);
-
-  for (const change of criteriaChanges) {
-    const index = criterionLines[change.criterionIndex];
-    if (isScannerManagedCriterion(lines, index)) {
-      throw new CanvasError('invalid_index', `criterion index ${change.criterionIndex} is scanner-managed`);
-    }
-    lines[index] = lines[index].replace(CRITERION_RE, `$1${change.met ? 'x' : ' '}$3$4`);
-  }
-  const criteriaAfter = parseHumanCriteria(lines);
-
-  let workLogSkipped = false;
   const workLogUpdate = updates.workLog;
-  if (workLogUpdate && !workLogHasToken(lines, `req:${workLogUpdate.key}`)) {
-    appendWorkLogEntry(lines, workLogUpdate);
-  } else if (workLogUpdate) {
-    workLogSkipped = true;
-  }
+  const { changes: criteriaChanges, criteriaAfter } = applyCriteriaUpdates(lines, updates);
+  const workLogSkipped = appendRequestedWorkLog(lines, workLogUpdate);
 
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   if (updates.resumeContext !== undefined) {
@@ -1387,28 +2098,19 @@ export function updateTodo(todoId, updates, workspaceRoot, expectedRevision, roo
   }
 
   const editedContent = lines.join(eol);
-  const complete = updates.complete === true;
   const { location, folders } = resolveTodoLocation(filePath, workspaceRoot, rootMode);
-  let transition = null;
-  let blockers = [];
-  if (complete) {
-    blockers = completionBlockers(todoId, {
-      status,
-      scanSource: resolveScanSource(todoId, frontmatter),
-      scanner: parseScannerSnapshot(raw),
-    }, criteriaAfter);
-    if (blockers.length === 0) {
-      transition = planTransition({
-        content: editedContent,
-        id: todoId,
-        status,
-        priority,
-        description,
-        newStatus: 'completed',
-        folders,
-      });
-    }
-  }
+  const { blockers, transition } = planCompletionTransition({
+    complete: updates.complete === true,
+    todoId,
+    status,
+    priority,
+    description,
+    frontmatter,
+    raw,
+    editedContent,
+    criteriaAfter,
+    folders,
+  });
 
   const proposed = {
     criteria: criteriaChanges,
@@ -1432,23 +2134,14 @@ export function updateTodo(todoId, updates, workspaceRoot, expectedRevision, roo
     return { todoId, outcome: 'proposed', revision: baseline, workLogSkipped, proposed };
   }
 
-  // Optimistic final recheck: read the file again and compare BEFORE renaming
-  // the temp over it, mirroring applyCriteriaChanges.
-  const current = readFileSync(filePath, 'utf-8');
-  if (createHash('sha256').update(current, 'utf-8').digest('hex') !== baseline.content) {
-    throw new CanvasError('stale_revision', `Todo ${todoId} changed during apply`);
-  }
-
-  const finalContent = transition ? transition.newContent : editedContent;
-  const targetDir = transition ? join(location.base, transition.targetFolder ?? '') : dirname(filePath);
-  const finalPath = transition ? join(targetDir, transition.fileName) : filePath;
-  const mode = statSync(filePath).mode & 0o777;
-  writeTodoFileAtomically(filePath, finalPath, finalContent, mode);
-  return {
+  return persistTodoUpdate({
     todoId,
-    outcome: 'applied',
-    revision: { content: createHash('sha256').update(finalContent, 'utf-8').digest('hex'), path: finalPath },
+    filePath,
+    baseline,
+    transition,
+    editedContent,
+    location,
+    status,
     workLogSkipped,
-    ...(transition ? { completion: { from: status, to: 'completed' } } : {}),
-  };
+  });
 }

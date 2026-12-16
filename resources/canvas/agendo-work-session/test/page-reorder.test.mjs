@@ -28,7 +28,10 @@ function harness({ saveOk = true, gate } = {}) {
         classList: { add: value => classes.add(value), remove: value => classes.delete(value) },
         contains: node => node?.sectionId === id,
         getBoundingClientRect: () => ({ top: 0, height: 10 }),
-        addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); },
+        addEventListener: (t, fn) => {
+          if (!listeners[t]) listeners[t] = [];
+          listeners[t].push(fn);
+        },
         fire: (t, ev) => { for (const fn of listeners[t] || []) fn(ev); },
         parentElement: {
           insertBefore: (node, ref) => {
@@ -57,7 +60,10 @@ function harness({ saveOk = true, gate } = {}) {
         closest: sel => (sel === 'section' ? section : null),
         focus: () => { focused = id; },
         _listeners: {},
-        addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); },
+        addEventListener(t, fn) {
+          if (!this._listeners[t]) this._listeners[t] = [];
+          this._listeners[t].push(fn);
+        },
         fire(t, ev) { for (const fn of this._listeners[t] || []) fn(ev); },
       };
       section.handle = handle;

@@ -531,7 +531,7 @@ suite("native code scanning", () => {
     const parent = {
       postMessage: (message: unknown, targetOrigin: string) => {
         openedUrl = message;
-        assert.strictEqual(targetOrigin, "*");
+        assert.strictEqual(targetOrigin, "https://webview.example");
       },
     };
     class LinkTarget {
@@ -548,6 +548,7 @@ suite("native code scanning", () => {
         addEventListener: (event: string, callback: (event: { target: unknown; preventDefault: () => void }) => void) => {
           if (event === "click") clickHandlers.push(callback);
         },
+        referrer: "https://webview.example/workbench.html",
         body: { dataset: { todoId: "cql-001", status: "pending", percent: "0" } },
         getElementById: (id: string) => (id === "status-message" ? { textContent: "" } : null),
         querySelector: () => null,

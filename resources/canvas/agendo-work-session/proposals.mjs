@@ -37,6 +37,39 @@ function defensiveCopyProposal(p) {
   };
 }
 
+function updateState(proposal) {
+  const states = new Set(proposal.changes.map(change => change.state));
+  if (states.has('pending')) {
+    proposal.state = 'pending';
+  } else if (states.size > 1) {
+    proposal.state = 'resolved';
+  } else {
+    proposal.state = [...states][0];
+  }
+}
+
+function findPendingChanges(proposal, changeIds) {
+  if (!Array.isArray(changeIds) || changeIds.length === 0) {
+    throw new CanvasError('invalid_input', 'changeIds must be a non-empty array');
+  }
+  const ids = new Set(changeIds);
+  if (ids.size !== changeIds.length) {
+    throw new CanvasError('invalid_input', 'changeIds contains duplicates');
+  }
+  const found = [];
+  for (const id of changeIds) {
+    const change = proposal.changes.find(item => item.id === id);
+    if (!change) {
+      throw new CanvasError('change_not_found', `Change ${id} not found in proposal`);
+    }
+    if (change.state !== 'pending') {
+      throw new CanvasError('change_not_pending', `Change ${id} is not pending`);
+    }
+    found.push(change);
+  }
+  return found;
+}
+
 export function createProposalStore(workspaceRoot) {
   const proposals = new Map();
   let locked = false;
@@ -57,39 +90,12 @@ export function createProposalStore(workspaceRoot) {
     }
   }
 
-  function updateState(proposal) {
-    const states = new Set(proposal.changes.map(change => change.state));
-    proposal.state = states.has('pending') ? 'pending' : states.size > 1 ? 'resolved' : [...states][0];
-  }
-
   function getProposal(id) {
     const p = proposals.get(id);
     if (!p) {
       throw new CanvasError('proposal_not_found', `Proposal ${id} not found`);
     }
     return p;
-  }
-
-  function findPendingChanges(proposal, changeIds) {
-    if (!Array.isArray(changeIds) || changeIds.length === 0) {
-      throw new CanvasError('invalid_input', 'changeIds must be a non-empty array');
-    }
-    const ids = new Set(changeIds);
-    if (ids.size !== changeIds.length) {
-      throw new CanvasError('invalid_input', 'changeIds contains duplicates');
-    }
-    const found = [];
-    for (const id of changeIds) {
-      const c = proposal.changes.find(ch => ch.id === id);
-      if (!c) {
-        throw new CanvasError('change_not_found', `Change ${id} not found in proposal`);
-      }
-      if (c.state !== 'pending') {
-        throw new CanvasError('change_not_pending', `Change ${id} is not pending`);
-      }
-      found.push(c);
-    }
-    return found;
   }
 
   return {

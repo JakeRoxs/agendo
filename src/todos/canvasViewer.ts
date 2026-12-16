@@ -412,7 +412,7 @@ export class CanvasViewer implements vscode.Disposable {
 const vscode = acquireVsCodeApi();
 const frame = document.querySelector('iframe');
 window.addEventListener('message', event => {
-  if (event.source !== frame.contentWindow) return;
+  if (event.source !== frame.contentWindow || event.origin !== origin) return;
   if (event.data?.type === 'agendo:openExternal') {
     try {
       const url = new URL(event.data.url);
