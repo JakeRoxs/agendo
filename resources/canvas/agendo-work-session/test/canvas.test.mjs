@@ -60,6 +60,67 @@ describe('Backlogged folder naming', () => {
   });
 });
 
+describe('Completion and reopening preserve todo identity and assets', () => {
+  it('moves regular and scanner todos without appending duplicate filename tokens', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agendo-completion-reopen-'));
+    const todosRoot = join(root, 'docs', 'todos');
+    try {
+      const regularPath = join(todosRoot, '007-ready-p2-verify-login.md');
+      const scannerPath = join(todosRoot, 'code-scanning', 'sonarqube', 'sq-007-ready-p1-rule.md');
+      const regularAsset = join(todosRoot, 'assets', '007', 'evidence.txt');
+      const scannerAsset = join(todosRoot, 'code-scanning', 'sonarqube', 'assets', 'sq-007', 'evidence.txt');
+      mkdirSync(join(todosRoot, 'code-scanning', 'sonarqube'), { recursive: true });
+      mkdirSync(join(regularAsset, '..'), { recursive: true });
+      mkdirSync(join(scannerAsset, '..'), { recursive: true });
+      writeFileSync(regularAsset, 'regular evidence');
+      writeFileSync(scannerAsset, 'scanner evidence');
+      writeFileSync(
+        regularPath,
+        '---\nstatus: ready\npriority: p2\nissue_id: "007"\n---\n# Verify login\n\n## Acceptance Criteria\n\n- [x] Verified\n',
+      );
+      writeFileSync(
+        scannerPath,
+        '---\nstatus: ready\npriority: p1\nissue_id: "sq-007"\nscan_source: sonarqube\nscan_scope: org/repo\n---\n# Rule finding\n\n## Acceptance Criteria\n\n- [x] Reviewed\n',
+      );
+
+      setTodoStatus('007', 'completed', root);
+      setTodoStatus('sq-007', 'completed', root);
+      const regularCompleted = join(todosRoot, 'completed', '007-completed-p2-verify-login.md');
+      const scannerCompleted = join(
+        todosRoot,
+        'code-scanning',
+        'sonarqube',
+        'completed',
+        'sq-007-completed-p1-rule.md',
+      );
+      assert.ok(existsSync(regularCompleted));
+      assert.ok(existsSync(scannerCompleted));
+      assert.match(readFileSync(regularCompleted, 'utf8'), /status: completed/);
+      assert.match(readFileSync(scannerCompleted, 'utf8'), /scan_source: sonarqube/);
+      assert.ok(existsSync(regularAsset));
+      assert.ok(existsSync(scannerAsset));
+
+      setTodoStatus('007', 'in-progress', root);
+      setTodoStatus('sq-007', 'in-progress', root);
+      const regularReopened = join(todosRoot, '007-in-progress-p2-verify-login.md');
+      const scannerReopened = join(
+        todosRoot,
+        'code-scanning',
+        'sonarqube',
+        'sq-007-in-progress-p1-rule.md',
+      );
+      assert.ok(existsSync(regularReopened));
+      assert.ok(existsSync(scannerReopened));
+      assert.match(readFileSync(regularReopened, 'utf8'), /status: in-progress/);
+      assert.match(readFileSync(scannerReopened, 'utf8'), /scan_source: sonarqube/);
+      assert.ok(existsSync(regularAsset));
+      assert.ok(existsSync(scannerAsset));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('Canvas todo loading with group and scan fields', () => {
   it('loads group field from frontmatter', () => {
     const path = createTodoFile(

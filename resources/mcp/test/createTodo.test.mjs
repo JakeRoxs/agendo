@@ -223,6 +223,7 @@ test('createTodo converges on one winner for identical payloads', async () => {
   const files = await readdir(todosDir);
   const todoFiles = files.filter((f) => f.endsWith('.md'));
   assert.equal(todoFiles.length, 1, 'exactly one todo file after the race');
+  assert.deepEqual(await readdir(join(todosDir, '.agendo-create-locks')), []);
   assert.ok(!files.some((f) => f.includes('.tmp')), 'no temp file remnants');
 });
 
@@ -259,6 +260,7 @@ test('createTodo concurrent distinct payloads get distinct ids without livelock'
   const files = await readdir(todosDir);
   const todoFiles = files.filter((f) => f.endsWith('.md'));
   assert.equal(todoFiles.length, 2, 'exactly two todos after the race');
+  assert.deepEqual(await readdir(join(todosDir, '.agendo-create-locks')), []);
   assert.ok(!files.some((f) => f.includes('.tmp')), 'no temp file remnants');
 });
 
@@ -471,8 +473,8 @@ test('createTodo concurrent creation does not duplicate ids when a stale claim b
   const todosDir = join(root, 'docs', 'todos');
   await mkdir(todosDir, { recursive: true });
 
-  // Seed a stale claim for ID 001 with a distinct identity. Claims are
-  // permanent reservations; no creator may steal or remove it. All six
+  // Seed a stale claim for ID 001 with a distinct identity.
+  // No other creator may steal or remove it. All six
   // concurrent creators exclude 001 and allocate subsequent IDs.
   const claimDir = join(todosDir, '.agendo-create-locks');
   await mkdir(claimDir, { recursive: true });
@@ -514,8 +516,7 @@ test('createTodo concurrent creation does not duplicate ids when a stale claim b
   assert.ok(!files.some((f) => f.includes('.tmp')), 'no temp file remnants');
 
   const lockFiles = await readdir(claimDir);
-  assert.ok(lockFiles.includes('001.claim'), 'stale claim must persist as a permanent reservation');
-  assert.ok(!lockFiles.some((f) => f.includes('.tmp')), 'no claim temp file remnants');
+  assert.deepEqual(lockFiles, ['001.claim'], 'only the pre-existing claim should remain');
 });
 
 // ---------------------------------------------------------------------------

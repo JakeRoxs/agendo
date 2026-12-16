@@ -300,6 +300,77 @@ test('get_work_queue summarizes active todos with blockers and scoped status cou
   }
 });
 
+test('mixed scanner and regular inventory paginates with custom state folders and complete queue counts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agendo-mcp-mixed-query-'));
+  const { call, close } = await makeClient([root]);
+  try {
+    const todos = join(root, 'docs', 'todos');
+    await mkdir(todos, { recursive: true });
+    await writeFile(
+      join(todos, '.agendo-config.json'),
+      JSON.stringify({
+        gitignored: false,
+        backloggedFolder: 'parked',
+        completedFolder: 'closed',
+        cancelledFolder: 'stopped',
+      }),
+    );
+    await writeTodo(root, 'docs/todos', '001-pending-p2-regular.md');
+    await writeTodo(root, 'docs/todos', '002-in-progress-p2-regular.md', { status: 'in-progress' });
+    await writeTodo(root, 'docs/todos', '003-ready-p2-regular.md', { status: 'ready' });
+    await writeTodo(root, 'docs/todos/parked', '004-backlogged-p3-regular.md', { status: 'backlogged' });
+    await writeTodo(root, 'docs/todos/closed', '005-completed-p2-regular.md', { status: 'completed' });
+    await writeTodo(root, 'docs/todos/stopped', '006-cancelled-p2-regular.md', { status: 'cancelled' });
+    await writeTodo(root, 'docs/todos/code-scanning/codeql', 'cql-001-pending-p1-rule.md', {
+      frontmatter: 'scan_source: codeql\n',
+    });
+    await writeTodo(root, 'docs/todos/code-scanning/sonarqube', 'sq-001-in-progress-p1-issue.md', {
+      status: 'in-progress',
+      frontmatter: 'scan_source: sonarqube\n',
+    });
+    await writeTodo(root, 'docs/todos/code-scanning/fossa', 'fossa-001-ready-p1-license.md', {
+      status: 'ready',
+      frontmatter: 'scan_source: fossa\n',
+    });
+
+    const listed = [];
+    let listCursor;
+    do {
+      const page = await call('list_todos', { limit: 2, ...(listCursor ? { cursor: listCursor } : {}) });
+      listed.push(...page.items);
+      assert.equal(page.total, 9);
+      assert.equal(page.count, page.items.length);
+      listCursor = page.nextCursor;
+    } while (listCursor);
+    assert.equal(listed.length, 9);
+    assert.deepEqual(
+      listed.map((item) => item.id),
+      ['001', '002', '003', '004', '005', '006', 'cql-001', 'fossa-001', 'sq-001'],
+    );
+
+    const queued = [];
+    let queueCursor;
+    do {
+      const page = await call('get_work_queue', { limit: 2, ...(queueCursor ? { cursor: queueCursor } : {}) });
+      queued.push(...page.items);
+      assert.equal(page.filteredTotal, 9);
+      assert.equal(page.activeTotal, 6);
+      assert.equal(page.statusCounts.pending, 2);
+      assert.equal(page.statusCounts['in-progress'], 2);
+      assert.equal(page.statusCounts.ready, 2);
+      assert.equal(page.statusCounts.backlogged, 1);
+      assert.equal(page.statusCounts.completed, 1);
+      assert.equal(page.statusCounts.cancelled, 1);
+      queueCursor = page.nextCursor;
+    } while (queueCursor);
+    assert.equal(queued.length, 6);
+    assert.ok(queued.every((item) => ['pending', 'in-progress', 'ready'].includes(item.status)));
+  } finally {
+    await close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('get_todo_context returns only requested sections and keeps the legacy response when omitted', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agendo-mcp-query-'));
   const { raw, call, close } = await makeClient([root]);

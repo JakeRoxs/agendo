@@ -1302,8 +1302,8 @@ function writeTodoFileAtomically(sourcePath, finalPath, content, mode) {
 // the next ID. Publication is atomic without overwriting: a temp file is
 // written with exclusive `wx` creation and hard-linked to the final path, so
 // an existing destination fails with EEXIST instead of being replaced. The
-// winner does not release its claim on success; claims are permanent
-// reservations. An abandoned claim (crashed creator) blocks its ID until
+// winner releases its claim once the published todo reserves the ID.
+// An abandoned claim (crashed creator) blocks its ID until
 // manually cleared — there is no TTL-based automatic reclamation, because
 // safe reclaim requires fencing that the filesystem primitives cannot
 // provide. Idempotency persists only
@@ -1501,12 +1501,10 @@ function writeClaimAtomically(targetDir, id, record) {
     closeSync(fd);
     fd = null;
     linkSync(tempPath, claimPath);
-    unlinkSync(tempPath);
     return claimPath;
-  } catch (error) {
+  } finally {
     if (fd !== null) { try { closeSync(fd); } catch { /* ignore */ } }
     try { unlinkSync(tempPath); } catch { /* already gone */ }
-    throw error;
   }
 }
 
@@ -1520,8 +1518,8 @@ function readClaim(targetDir, id) {
   let content;
   try {
     content = readFileSync(path, 'utf-8');
-  } catch {
-    return 'missing';
+  } catch (error) {
+    return error.code === 'ENOENT' ? 'missing' : 'corrupt';
   }
   try {
     const record = JSON.parse(content);
@@ -1659,7 +1657,9 @@ function scanExistingClaims(workspaceRoot, rootMode, identity, normalized) {
     if (!name.endsWith('.claim')) continue;
     const id = name.slice(0, -'.claim'.length);
     const claim = readClaim(targetDir, id);
-    if (claim === 'missing' || claim === 'corrupt') {
+    // The owner may have finished since readdirSync.
+    if (claim === 'missing') continue;
+    if (claim === 'corrupt') {
       // Cannot determine the holder's identity: fail closed rather than risk
       // duplicating a same-identity creator.
       createInProgress();
@@ -1784,10 +1784,8 @@ function resolveClaimConflict(targetDir, id, identity, normalized, workspaceRoot
     createInProgress();
   }
   if (claim === 'missing') {
-    // Claim vanished between our EEXIST and this read (external
-    // cleanup or race); advance to the next ID.
-    excludedIds.add(Number(id));
-    return retryAttempt(new Error(`id ${id} is claimed by a concurrent creator`));
+    // The owner finished between EEXIST and this read. Re-scan published todos.
+    return retryAttempt(undefined);
   }
   const claimIdentity = { payloadHash: claim.payload_hash, keyHash: claim.key_hash };
   if (identityMatches(identity, claimIdentity)) {
@@ -1814,12 +1812,6 @@ function mapCreateError(error) {
   throw new CanvasError('create_failed', `Operational failure while creating the todo; retry the request.${code}`);
 }
 
-/** Clean up a failed attempt's temp file and reservation. */
-function cleanupFailedAttempt(tempPath, targetDir, id, claimed) {
-  try { unlinkSync(tempPath); } catch { /* already gone */ }
-  if (claimed !== null) releaseBareIdClaim(targetDir, id);
-}
-
 /**
  * One bounded attempt at creating the todo: re-check idempotency, allocate an
  * ID, reserve it, publish atomically, and map any failure back to the retry
@@ -1831,21 +1823,6 @@ function attemptCreateAttempt(workspaceRoot, rootMode, normalized, identity, exc
   const concurrent = findIdempotentCreation(workspaceRoot, rootMode, normalized);
   if (concurrent) return createOutcome(convergeOnExisting(concurrent, normalized));
   const id = nextBareId(workspaceRoot, rootMode, excludedIds);
-  // The winner may have published between our top-of-loop idempotency scan
-  // and now. Re-check before proceeding; if the winner's todo is visible,
-  // converge on it instead of allocating a duplicate under a new ID.
-  const latecomer = findIdempotentCreation(workspaceRoot, rootMode, normalized);
-  if (latecomer) return createOutcome(convergeOnExisting(latecomer, normalized));
-  // Defense in depth: if another process already published this ID, the
-  // winner may have landed between our top-of-loop idempotency scan and
-  // now. Re-check idempotency before advancing; if the winner's todo is
-  // visible, converge on it instead of allocating a duplicate.
-  if ([...collectBareIds(workspaceRoot, rootMode)].includes(id)) {
-    const latecomer2 = findIdempotentCreation(workspaceRoot, rootMode, normalized);
-    if (latecomer2) return createOutcome(convergeOnExisting(latecomer2, normalized));
-    excludedIds.add(Number(id));
-    return retryAttempt(undefined);
-  }
   const description = normalized.title;
   const fileName = buildFileName(id, 'pending', normalized.priority, description);
   const targetDir = primaryTodoRoot(workspaceRoot, rootMode);
@@ -1866,7 +1843,12 @@ function attemptCreateAttempt(workspaceRoot, rootMode, normalized, identity, exc
     if (!claimed) {
       return resolveClaimConflict(targetDir, id, identity, normalized, workspaceRoot, rootMode, excludedIds);
     }
-    if (!existsSync(targetDir)) mkdirSync(targetDir, { recursive: true });
+    // A previous owner may have published and released this ID between
+    // selection and acquisition. Different titles have different final paths,
+    // so the no-overwrite link alone cannot detect an occupied numeric ID.
+    const published = findIdempotentCreation(workspaceRoot, rootMode, normalized);
+    if (published) return createOutcome(convergeOnExisting(published, normalized));
+    if (collectBareIds(workspaceRoot, rootMode).has(id)) return retryAttempt(undefined);
     fd = openSync(temp, 'wx', mode);
     try {
       fchmodSync(fd, mode);
@@ -1880,10 +1862,6 @@ function attemptCreateAttempt(workspaceRoot, rootMode, normalized, identity, exc
     // overwritten. The temp file is then unlinked.
     linkSync(temp, finalPath);
     unlinkSync(temp);
-    // Do NOT release the claim on success: it is a permanent reservation
-    // so a concurrent creator cannot re-claim the same ID. An abandoned
-    // claim blocks its ID until manually cleared.
-    claimed = null;
     // Revision is computed from the content we wrote, not re-read from
     // disk, so a stale or ambiguous lookup can never leak into it.
     return createOutcome({
@@ -1899,8 +1877,10 @@ function attemptCreateAttempt(workspaceRoot, rootMode, normalized, identity, exc
     if (fd !== null) {
       try { closeSync(fd); } catch { /* ignore */ }
     }
-    cleanupFailedAttempt(temp, targetDir, id, claimed);
+    try { unlinkSync(temp); } catch { /* already gone */ }
     return mapCreateError(error);
+  } finally {
+    if (claimed !== null) releaseBareIdClaim(targetDir, id);
   }
 }
 

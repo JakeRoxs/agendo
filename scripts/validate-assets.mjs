@@ -7,7 +7,17 @@ import JSZip from 'jszip';
 const skill = 'resources/skill';
 const canvas = 'resources/canvas/agendo-work-session';
 const required = [
-  ...['.skill-meta.json', 'SKILL.md', 'reconcile.md', 'subagent-workflow.md', 'assets/todo-template.md']
+  ...[
+    '.skill-meta.json',
+    'SKILL.md',
+    'reconcile.md',
+    'subagent-workflow.md',
+    'assets/todo-template.md',
+    'references/standalone-workflows.md',
+    'references/scanner-workflows.md',
+    'references/diagnostics.md',
+    'references/sessions-and-canvas.md',
+  ]
     .map(file => `${skill}/${file}`),
   ...[
     '.canvas-meta.json', 'copilot-extension.json', 'extension.mjs', 'server.mjs',
@@ -58,6 +68,19 @@ function validateSources() {
     const value = entries[0]?.slice(field.length + 1).trim();
     if (entries.length !== 1 || value !== skillMeta[field]) {
       throw new Error(`${skill}/SKILL.md: expected one ${field} matching .skill-meta.json ("${skillMeta[field]}"), found "${value}"`);
+    }
+  }
+
+  for (const file of required.filter(file => file.startsWith(`${skill}/`) && file.endsWith('.md'))) {
+    const markdown = read(file);
+    for (const [, target] of markdown.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+      if (/^(?:https?:|mailto:|#)/i.test(target)) continue;
+      const relativeTarget = target.split('#', 1)[0];
+      if (!relativeTarget) continue;
+      const resolved = new URL(relativeTarget, new URL(`../${file}`, import.meta.url));
+      if (!statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`${file}: broken relative Markdown link "${target}"`);
+      }
     }
   }
 }

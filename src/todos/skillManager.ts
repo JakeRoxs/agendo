@@ -3,21 +3,67 @@ import * as os from "node:os";
 import * as vscode from "vscode";
 import { get, Settings } from "../configuration";
 import { out } from "../output";
-import { checkSourceVersion, shouldInstallBundled, type SourceVersion } from "./componentVersions";
+import {
+  checkSourceVersion,
+  isValidComponentVersion,
+  shouldInstallBundled,
+  type SourceVersion,
+} from "./componentVersions";
 import { readText } from "./fileSystem";
 
 export { compareVersions } from "./componentVersions";
 
 const SKILL_META_FILE = ".skill-meta.json";
-
-/** Write metadata last so an incomplete write does not advertise the new version. */
-const SKILL_FILES = [
+const SKILL_PAYLOAD_MANIFEST = ".skill-payload.json";
+const LEGACY_SKILL_FILES = [
   "SKILL.md",
   "reconcile.md",
   "subagent-workflow.md",
   "assets/todo-template.md",
-  SKILL_META_FILE,
 ];
+
+/**
+ * The skill entry point. A bundle without it is corrupt, not merely partial,
+ * so the copy is refused rather than silently skipped.
+ */
+const SKILL_ENTRY_POINT = "SKILL.md";
+
+/** Bounds so a damaged or hostile payload cannot loop or exhaust memory. */
+const PAYLOAD_MAX_DEPTH = 6;
+const PAYLOAD_MAX_FILES = 512;
+
+/**
+ * Discover the bundled payload recursively.
+ *
+ * A static allowlist silently drops reference files added after it was written
+ * (for example a new `references/*.md`), leaving an installed skill whose
+ * relative links point at nothing. Enumerating the bundle keeps the installer
+ * in sync with whatever actually ships. Dotfiles are extension metadata, not
+ * payload, and are written separately.
+ */
+async function listPayloadFiles(root: vscode.Uri): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (uri: vscode.Uri, prefix: string, depth: number): Promise<void> => {
+    if (depth > PAYLOAD_MAX_DEPTH) {
+      throw new Error(`Bundled skill payload exceeds maximum depth ${PAYLOAD_MAX_DEPTH}`);
+    }
+    const entries = await vscode.workspace.fs.readDirectory(uri);
+    for (const [name, type] of entries) {
+      if (name.startsWith(".")) continue;
+      if (found.length >= PAYLOAD_MAX_FILES) {
+        throw new Error(`Bundled skill payload exceeds maximum file count ${PAYLOAD_MAX_FILES}`);
+      }
+      const relative = prefix ? `${prefix}/${name}` : name;
+      if (type === vscode.FileType.Directory) {
+        await walk(vscode.Uri.joinPath(uri, name), relative, depth + 1);
+      } else if ((type & vscode.FileType.File) !== 0) {
+        found.push(relative);
+      }
+    }
+  };
+  await walk(root, "", 0);
+  return found;
+}
 
 /** Result of comparing the bundled skill against the installed one. */
 export interface SkillStatus extends SourceVersion {
@@ -34,7 +80,10 @@ export interface SkillStatus extends SourceVersion {
  */
 export class SkillManager {
   private sourceStatus?: SourceVersion;
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly fetchSourceText: typeof fetchText = fetchText,
+  ) {}
 
   /** URI of the skill assets bundled inside the extension. */
   private get bundledDir(): vscode.Uri {
@@ -116,41 +165,65 @@ export class SkillManager {
     const sourceUrl = (get<string>(Settings.SkillUpdateSource) || "").trim();
     if (checkSource)
       this.sourceStatus = await checkSourceVersion(sourceUrl, SKILL_META_FILE, fetchText);
+    // A bundle missing its entry point cannot be installed, so it must not be
+    // advertised as an available update even when its metadata looks newer.
+    const bundledEntryPointPresent = await this.hasBundledEntryPoint();
     return {
       installed,
       installedVersion,
       bundledVersion,
-      updateAvailable: shouldInstallBundled({
-        bundledVersion,
-        installedVersion,
-        hasCopy: installed,
-        installMissing: false,
-      }),
+      updateAvailable:
+        bundledEntryPointPresent &&
+        shouldInstallBundled({
+          bundledVersion,
+          installedVersion,
+          hasCopy: installed,
+          installMissing: false,
+        }),
       ...(this.sourceStatus?.sourceUrl === sourceUrl ? this.sourceStatus : { sourceUrl }),
     };
   }
 
   /**
+   * True when the bundle still carries its entry point. `install` refuses a
+   * bundle without it, so `getStatus` must not advertise such a bundle as an
+   * available update.
+   */
+  private async hasBundledEntryPoint(): Promise<boolean> {
+    try {
+      await vscode.workspace.fs.stat(vscode.Uri.joinPath(this.bundledDir, SKILL_ENTRY_POINT));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Copy the bundled skill files into the install directory. The payload is
-   * written first and `.skill-meta.json` last so a partially failed update is
-   * never recorded as a successful version.
+   * discovered recursively from the bundle so newly added reference files are
+   * never silently omitted. `.skill-meta.json` is written last so a partially
+   * failed update is never recorded as a successful version.
    */
   async install(): Promise<void> {
+    const payload = await this.payload();
     await vscode.workspace.fs.createDirectory(this.installDir);
-    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(this.installDir, "assets"));
-    for (const relative of SKILL_FILES) {
-      const source = vscode.Uri.joinPath(this.bundledDir, ...relative.split("/"));
-      const target = vscode.Uri.joinPath(this.installDir, ...relative.split("/"));
-      const bytes = await vscode.workspace.fs.readFile(source);
-      await vscode.workspace.fs.writeFile(target, bytes);
+    for (const relative of payload) {
+      await this.copyInto(this.installDir, relative);
     }
+    await this.pruneObsoletePayload(this.installDir, payload);
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(this.installDir, SKILL_PAYLOAD_MANIFEST),
+      Buffer.from(JSON.stringify(payload, null, 2), "utf8"),
+    );
+    await this.copyInto(this.installDir, SKILL_META_FILE);
     out`Installed agendo skill to ${this.installDir.fsPath}`;
   }
 
   /**
    * Refresh the installed skill from the configured GitHub raw source. The
-   * source is expected to be a raw base URL under which `SKILL.md`,
-   * `reconcile.md`, and `assets/todo-template.md` live.
+   * source is expected to mirror the bundled payload under a raw base URL;
+   * the file list is discovered from the local bundle rather than hardcoded,
+   * so a reference added after the last release still installs.
    */
   async updateFromSource(): Promise<void> {
     const base = (get<string>(Settings.SkillUpdateSource) || "").trim();
@@ -158,21 +231,137 @@ export class SkillManager {
       throw new Error("No skill update source configured (agendo.skillUpdateSource).");
     }
     const baseUrl = stripTrailingSlashes(base);
+    const bundledMetaText = await readText(vscode.Uri.joinPath(this.bundledDir, SKILL_META_FILE));
+    const bundledMeta = JSON.parse(bundledMetaText);
+    const sourceMetaText = await this.fetchSourceText(`${baseUrl}/${SKILL_META_FILE}`);
+    const sourceMeta = JSON.parse(sourceMetaText);
+    // Both sides must be well-formed component versions before equality is
+    // meaningful; raw string equality would let two malformed versions pass.
+    if (
+      !isValidComponentVersion(bundledMeta.version) ||
+      !isValidComponentVersion(sourceMeta.version) ||
+      sourceMeta.version !== bundledMeta.version
+    ) {
+      throw new Error(
+        `Skill source version ${String(sourceMeta.version)} does not match bundled version ${String(bundledMeta.version)}; refusing a partial or mismatched update.`,
+      );
+    }
+    const payload = await this.payload();
     const files = await Promise.all(
-      SKILL_FILES.map(async (relative) => ({
+      payload.map(async (relative) => ({
         relative,
-        body: await fetchText(`${baseUrl}/${relative}`),
+        body: await this.fetchSourceText(`${baseUrl}/${relative}`),
       })),
     );
     const dir = this.installDir;
     await vscode.workspace.fs.createDirectory(dir);
-    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(dir, "assets"));
     for (const { relative, body } of files) {
-      const target = vscode.Uri.joinPath(dir, ...relative.split("/"));
-      await vscode.workspace.fs.writeFile(target, Buffer.from(body, "utf8"));
+      const parts = relative.split("/");
+      if (parts.length > 1) {
+        await vscode.workspace.fs.createDirectory(
+          vscode.Uri.joinPath(dir, ...parts.slice(0, -1)),
+        );
+      }
+      await vscode.workspace.fs.writeFile(
+        vscode.Uri.joinPath(dir, ...parts),
+        Buffer.from(body, "utf8"),
+      );
     }
+    await this.pruneObsoletePayload(dir, payload);
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(dir, SKILL_PAYLOAD_MANIFEST),
+      Buffer.from(JSON.stringify(payload, null, 2), "utf8"),
+    );
+    // Write the bundle's own metadata bytes rather than the mirror's raw
+    // serialization, so the installed copy stays byte-identical to the
+    // extension release even if the mirror re-serializes differently.
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(dir, SKILL_META_FILE),
+      Buffer.from(bundledMetaText, "utf8"),
+    );
     out`Updated agendo skill from ${baseUrl}`;
   }
+
+  /**
+   * Relative payload paths shipped by the bundle, excluding the metadata file.
+   * Rejects a bundle missing its entry point so a corrupt copy is never
+   * advertised as a successful install.
+   */
+  private async payload(): Promise<string[]> {
+    const files = await listPayloadFiles(this.bundledDir);
+    if (!files.includes(SKILL_ENTRY_POINT)) {
+      throw new Error(`Bundled skill payload is missing ${SKILL_ENTRY_POINT}`);
+    }
+    return files;
+  }
+
+  private async copyInto(dir: vscode.Uri, relative: string): Promise<void> {
+    const parts = relative.split("/");
+    if (parts.length > 1) {
+      await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(dir, ...parts.slice(0, -1)));
+    }
+    const bytes = await vscode.workspace.fs.readFile(
+      vscode.Uri.joinPath(this.bundledDir, ...parts),
+    );
+    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, ...parts), bytes);
+  }
+
+  /**
+   * Remove only files recorded as previously managed by this installer. A
+   * missing manifest falls back to the legacy file list, as before. A corrupt
+   * or invalid manifest records nothing trustworthy, so nothing is pruned;
+   * it is rewritten on the next successful install, so one damaged file can
+   * never permanently block updates.
+   */
+  private async pruneObsoletePayload(dir: vscode.Uri, currentPayload: string[]): Promise<void> {
+    let previousPayload: string[] = LEGACY_SKILL_FILES;
+    let manifestTrusted = true;
+    try {
+      const parsed: unknown = JSON.parse(
+        Buffer.from(
+          await vscode.workspace.fs.readFile(vscode.Uri.joinPath(dir, SKILL_PAYLOAD_MANIFEST)),
+        ).toString("utf8"),
+      );
+      if (Array.isArray(parsed) && parsed.every(isSafePayloadPath)) {
+        previousPayload = parsed;
+      } else {
+        manifestTrusted = false;
+      }
+    } catch (error) {
+      if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") {
+        // No manifest yet: prune the legacy list as before.
+      } else {
+        // Corrupt or unreadable manifest: treat it as unknown.
+        manifestTrusted = false;
+      }
+    }
+    if (!manifestTrusted) return;
+
+    const current = new Set(currentPayload);
+    for (const relative of previousPayload) {
+      if (!current.has(relative)) {
+        try {
+          await vscode.workspace.fs.delete(
+            vscode.Uri.joinPath(dir, ...relative.split("/")),
+            { useTrash: false },
+          );
+        } catch (error) {
+          if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") {
+            throw error;
+          }
+        }
+      }
+    }
+  }
+}
+
+function isSafePayloadPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    !value.startsWith("/") &&
+    value.split("/").every((part) => part.length > 0 && part !== "." && part !== ".." && !part.startsWith("."))
+  );
 }
 
 /** Remove any trailing '/' characters without regex backtracking. */

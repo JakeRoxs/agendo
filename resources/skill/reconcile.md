@@ -50,7 +50,7 @@ or repeatedly request the next batch.
 
 Before reviewing code, build one stable inventory from the resolved configuration:
 
-1. Directly list active files in `{root}` and files in `{backlog}`, `{complete}`, and `{cancelled}`.
+1. Directly list active files in `{root}` and files in `{backlog}`, `{completed}`, and `{cancelled}`.
    Also inventory `code-scanning/codeql`, `code-scanning/sonarqube`, and `code-scanning/fossa` under
    `{root}` and each source's own configured lifecycle subfolders, including when scanning imports
    are disabled.
@@ -97,7 +97,7 @@ These checks catch structural problems and run entirely on file contents and fol
   - Filename status token matches the frontmatter `status`.
   - Filename priority token matches the frontmatter `priority`.
   - Folder placement matches the status: active states in `{root}`, `backlogged` in `{backlog}`,
-    `completed` in `{complete}`, `cancelled` in `{cancelled}`.
+    `completed` in `{completed}`, `cancelled` in `{cancelled}`.
     For scanner todos, these locations are relative to their `code-scanning/{source}` root.
 - **IDs**
   - No duplicate issue IDs across the root and every state subfolder.
@@ -192,7 +192,7 @@ Example:
 ### 032 · Todo templates — pending (confidence: medium)
 - **What**: Resume Context `Next step` references a completed prerequisite; update to reflect current state.
 - **Evidence**:
-  - {complete}/031-completed-p3-prerequisite.md — Status is `completed`; 032 lists it as a pending dependency
+  - {completed}/031-completed-p3-prerequisite.md — Status is `completed`; 032 lists it as a pending dependency
 - **Recommended edit**: Update Resume Context `Next step` from "wait for 031" to "begin template design"
 - **Action**: approve wording update
 ```
