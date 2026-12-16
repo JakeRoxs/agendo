@@ -120,11 +120,8 @@ tracking keys are displayed and searchable when present.
 | `agendo.codeScanning.sonarqube.url`        | empty        | SonarQube server URL                                                                      |
 | `agendo.codeScanning.sonarqube.projectKey` | empty        | SonarQube project key                                                                     |
 
-The default parked-work folder is now `backlogged/`, matching the `backlogged` status. Existing
-`backlog/` folders are not renamed automatically: rename them to `backlogged/` after checking for
-conflicts, or explicitly set `agendo.backloggedFolder` to `backlog` to retain the previous layout.
-The same configured folder name applies inside each code-scanning source directory. Custom folder
-settings remain supported.
+Lifecycle folders are configurable. The same folder settings apply inside each code-scanning source
+directory.
 
 In a multi-root workspace, each folder can use its own `agendo.root`, and arbitrary local
 directories can be registered as manual todo roots with **Agendo: Add Manual Todo Root**. Each root
@@ -139,7 +136,7 @@ calls rather than silently choosing one.
 
 ## Duplicate IDs
 
-Regular todos and each scanner source use independent ID sequences (`003`, `cql-003`, and `sq-003` are distinct). Agendo warns about duplicate IDs within a source and blocks ambiguous ID-based actions. **Copy ID Collision Reconciliation Context** prepares an evidence-backed prompt for review; it does not modify files or invoke an agent.
+Regular todos and each scanner source use independent ID sequences (`003`, `cql-003`, `sq-003`, and `fossa-003` are distinct). Agendo warns about duplicate IDs within a source and blocks ambiguous ID-based actions. **Copy ID Collision Reconciliation Context** prepares an evidence-backed prompt for review; it does not modify files or invoke an agent.
 
 ## Work with agents
 
@@ -229,7 +226,7 @@ An import can complete a todo when every finding is cleared and its remaining ac
 
 ### Views and files
 
-CodeQL and SonarQube todos have independent `cql-` and `sq-` ID sequences under the configured todo root:
+Each scanner source has an independent ID sequence under the configured todo root:
 
 ```text
 docs/todos/

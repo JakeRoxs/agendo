@@ -6,7 +6,7 @@ the skill can also work in repositories where the VS Code extension is unavailab
 
 ## Install and start
 
-In the VS Code **Skill** view, choose **Install Bundled Agendo Skill**. If your agent host
+In **Settings and About → Components**, choose **Install bundled** under Skill. If your agent host
 supports slash commands, use one of these requests:
 
 | Request | What the skill does |
