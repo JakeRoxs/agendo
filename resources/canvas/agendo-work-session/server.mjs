@@ -705,26 +705,27 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
   }
 
   async function handleTodoMutation(req, path, payload) {
-    if (path === '/toggle') {
-      const todoId = assertTodoId(entry.todoId);
-      if (actions.assertWritable) await actions.assertWritable(todoId);
-      setCriterionMet(todoId, payload.index, payload.met, workspaceRoot, entry.rootMode);
-      return;
-    }
-    if (path === '/status') {
-      if (actions.setStatus) await actions.setStatus(assertTodoId(entry.todoId), payload.status);
-      else setTodoStatus(entry.todoId, payload.status, workspaceRoot, entry.rootMode);
-      return;
-    }
-    if (path === '/priority') {
-      if (actions.setPriority) await actions.setPriority(assertTodoId(entry.todoId), payload.priority);
-      else setTodoPriority(entry.todoId, payload.priority, workspaceRoot, entry.rootMode);
-      return;
-    }
-    if (path === '/group') {
-      if (actions.setGroup) await actions.setGroup(assertTodoId(entry.todoId), payload.group);
-      else setTodoGroup(entry.todoId, payload.group, workspaceRoot, entry.rootMode);
-      return;
+    switch (path) {
+      case '/toggle': {
+        const todoId = assertTodoId(entry.todoId);
+        if (actions.assertWritable) await actions.assertWritable(todoId);
+        setCriterionMet(todoId, payload.index, payload.met, workspaceRoot, entry.rootMode);
+        return;
+      }
+      case '/status':
+        if (actions.setStatus) await actions.setStatus(assertTodoId(entry.todoId), payload.status);
+        else setTodoStatus(entry.todoId, payload.status, workspaceRoot, entry.rootMode);
+        return;
+      case '/priority':
+        if (actions.setPriority) await actions.setPriority(assertTodoId(entry.todoId), payload.priority);
+        else setTodoPriority(entry.todoId, payload.priority, workspaceRoot, entry.rootMode);
+        return;
+      case '/group':
+        if (actions.setGroup) await actions.setGroup(assertTodoId(entry.todoId), payload.group);
+        else setTodoGroup(entry.todoId, payload.group, workspaceRoot, entry.rootMode);
+        return;
+      default:
+        break;
     }
     const filePath = findTodoFile(entry.todoId, workspaceRoot, entry.rootMode);
     if (!actions.edit || !filePath) throw new CanvasError('unsupported', 'Editing is not available here');

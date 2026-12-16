@@ -25,44 +25,52 @@ function makeOutcome(mode, outcome, scope, reason, message, manualAction) {
   return meta;
 }
 
-function validatePolicyInput(input, isSupported, currentView) {
+function validatePolicyObject(input) {
   if (!isPlainObject(input)) {
     throw new CanvasError('invalid_input', 'input must be an object');
   }
-
   const allowedKeys = new Set(['mode', 'scope']);
   for (const key of Object.keys(input)) {
     if (!allowedKeys.has(key)) {
       throw new CanvasError('invalid_input', `unknown field "${key}"`);
     }
   }
+}
 
-  const requestedMode = input.mode;
-  if (requestedMode !== MANUAL && requestedMode !== AUTO) {
-    throw new CanvasError('invalid_input', 'mode must be "manual" or "auto"');
+function validateAutomaticPolicy(input, isSupported, currentView) {
+  if (input.scope !== SCOPE_TODO && input.scope !== SCOPE_WORKSPACE) {
+    throw new CanvasError('invalid_input', 'auto mode requires scope "todo" or "workspace"');
   }
-  if (requestedMode === AUTO) {
-    if (input.scope !== SCOPE_TODO && input.scope !== SCOPE_WORKSPACE) {
-      throw new CanvasError('invalid_input', 'auto mode requires scope "todo" or "workspace"');
-    }
-    if (!isSupported()) {
-      throw new CanvasError('unsupported', 'auto approval requires native assertWritable');
-    }
-    const view = currentView();
-    if (view?.kind !== 'todo') {
-      throw new CanvasError('invalid_input', 'auto approval requires current todo selection');
-    }
-    assertTodoId(view.todoId);
-    return {
-      requestedMode,
-      scope: input.scope,
-      todoId: input.scope === SCOPE_TODO ? view.todoId : null
-    };
+  if (!isSupported()) {
+    throw new CanvasError('unsupported', 'auto approval requires native assertWritable');
   }
+  const view = currentView();
+  if (view?.kind !== 'todo') {
+    throw new CanvasError('invalid_input', 'auto approval requires current todo selection');
+  }
+  assertTodoId(view.todoId);
+  return {
+    requestedMode: AUTO,
+    scope: input.scope,
+    todoId: input.scope === SCOPE_TODO ? view.todoId : null
+  };
+}
+
+function validateManualPolicy(input) {
   if (input.scope !== undefined) {
     throw new CanvasError('invalid_input', 'manual mode has no automatic scope');
   }
-  return { requestedMode, scope: null, todoId: null };
+  return { requestedMode: MANUAL, scope: null, todoId: null };
+}
+
+function validatePolicyInput(input, isSupported, currentView) {
+  validatePolicyObject(input);
+  if (input.mode !== MANUAL && input.mode !== AUTO) {
+    throw new CanvasError('invalid_input', 'mode must be "manual" or "auto"');
+  }
+  return input.mode === AUTO
+    ? validateAutomaticPolicy(input, isSupported, currentView)
+    : validateManualPolicy(input);
 }
 
 function normalizeCreateInput(input) {

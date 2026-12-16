@@ -1588,12 +1588,19 @@ Final local verification: full canvas and MCP regression suites pass (628/628); 
 
 req:sq010-repository-verification-20261216
 
+
+### 2026-12-16T06:20:17.796Z
+
+Verified local-test criteria: `npm test` passed (818 passing, 1 pending); canvas/MCP tests passed (628/628); `git diff --check` passed. The recorded SonarQube snapshot reports 33 resolved, 0 open, and 19 cleared by absence, but it is not a new analysis. No scan-trigger tool is available, so the full-project scan criterion remains unmet.
+
+req:sq010-test-checkpoint-20261216
+
 ## Resume Context
 
 
-**Current state:** Local refactors for all reviewed active P1–P3 code findings are implemented and local verification is complete: 628/628 canvas+MCP tests pass, `npm run compile` passes, syntax checks and `git diff --check` pass. `npm test` is blocked in its pretest repository-wide Biome lint step (13 errors, 69 warnings/69 infos), so the VS Code test runner did not execute. No scanner finding is marked cleared.
+**Current state:** All reported local code findings are checked off; local tests pass (`npm test`: 818 passing, 1 pending; canvas/MCP: 628/628). The latest imported SonarQube snapshot is historical and does not prove current branch clearance.
 
-**Blocker:** Fresh full-project SonarQube analysis cannot be triggered through the available MCP tools; `sonar-scanner` is not installed in this environment. Keep all scan-clearance criteria unmet and todos in progress until fresh scan results are available.
+**Next step:** Obtain a fresh full-project SonarQube analysis and reconcile scan clearance. The available MCP tools do not expose an analysis trigger.
 
 <!-- agendo:scan-resume:start -->
 **Current state:** Scanner results retrieved at 2026-12-16T05:06:05.688Z. Scanner findings: 33 resolved, 0 open, 0 unknown, 19 cleared (not returned).

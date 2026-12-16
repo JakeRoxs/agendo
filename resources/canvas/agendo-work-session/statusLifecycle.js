@@ -198,7 +198,7 @@ function isReadyBlocked(dependencies, allTodos) {
  * next document content, the next filename, and the target status folder
  * (relative to the todo's source base; the adapter prepends that base).
  *
- * @param {object} params
+ * @param {object} params - transition settings, optionally including a supersededBy record
  * @param {string} params.content - current document text
  * @param {string} params.id - todo id
  * @param {string} params.status - current status (from filename/todo)
@@ -206,7 +206,6 @@ function isReadyBlocked(dependencies, allTodos) {
  * @param {string} params.description - description token
  * @param {string} params.newStatus - target status
  * @param {object} params.folders - { backlogged, completed, cancelled } folder names
- * @param {object} [params.todo] - optional todo record (for supersededBy)
  * @returns {object|null}
  */
 function planTransition(params) {

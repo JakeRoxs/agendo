@@ -532,29 +532,18 @@
   // with DOM APIs only, so untrusted titles never pass through innerHTML.
   const omniboxInput = document.querySelector('[data-omnibox-input]');
   const omniboxList = document.querySelector('[data-omnibox-list]');
+  const openCanvasView = async view => {
+    const res = await post('/open', { view });
+    if (!res.ok) throw new Error(await res.text());
+    location.reload();
+  };
   const OMNIBOX_COMMANDS = [
     { label: 'Open Settings', run: () => { location.href = '/settings'; } },
     { label: 'Open extension settings', run: () => requestJson('/settings/action', { action: 'open-extension-settings' }) },
-    { label: 'Open Todos Board', run: async () => {
-      const res = await post('/open', { view: { kind: 'board', scope: 'todos' } });
-      if (!res.ok) throw new Error(await res.text());
-      location.reload();
-    } },
-    { label: 'Open Code Scanning Board', run: async () => {
-      const res = await post('/open', { view: { kind: 'board', scope: 'code-scanning' } });
-      if (!res.ok) throw new Error(await res.text());
-      location.reload();
-    } },
-    { label: 'Open Task Digest', run: async () => {
-      const res = await post('/open', { view: { kind: 'digest', scope: 'todos' } });
-      if (!res.ok) throw new Error(await res.text());
-      location.reload();
-    } },
-    { label: 'Open Code Scanning Digest', run: async () => {
-      const res = await post('/open', { view: { kind: 'digest', scope: 'code-scanning' } });
-      if (!res.ok) throw new Error(await res.text());
-      location.reload();
-    } },
+    { label: 'Open Todos Board', run: () => openCanvasView({ kind: 'board', scope: 'todos' }) },
+    { label: 'Open Code Scanning Board', run: () => openCanvasView({ kind: 'board', scope: 'code-scanning' }) },
+    { label: 'Open Task Digest', run: () => openCanvasView({ kind: 'digest', scope: 'todos' }) },
+    { label: 'Open Code Scanning Digest', run: () => openCanvasView({ kind: 'digest', scope: 'code-scanning' }) },
   ];
   let omniboxItems = [];
   let omniboxActive = -1;
@@ -794,7 +783,7 @@
 
   // Section reordering: drag a handle, or focus one and press arrow up/down.
   // The resulting order is saved per status in workspace settings, so every
-  // todo in that status shares it and other statuses keep independent orders.
+  // work item in that status shares it and other statuses keep independent orders.
   // A failed save restores the previous arrangement.
   const sectionHandles = [...document.querySelectorAll('[data-section-handle]')];
   if (sectionHandles.length) {

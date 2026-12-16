@@ -6,7 +6,7 @@ import { CanvasError } from './errors.mjs';
 // it reviews recorded evidence and rules, plans bounded remediation, and checks
 // recorded scan results for coverage, branch, and freshness — never requesting
 // re-scans, reproduction, exploitation, or command execution. Regular todos get
-// todo language; mixed selections use neutral wording. `report` stays fixed.
+// work-item language; mixed selections use neutral wording. `report` stays fixed.
 const INTENTS = {
   explain: {
     scanner: 'Explain the selected scanner finding: the rule that flagged it and the recorded evidence behind it. Use only the evidence below; do not re-run scans or reproduce the issue.',

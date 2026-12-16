@@ -1392,75 +1392,59 @@ function validateDependencyExists(dep, workspaceRoot, rootMode) {
   }
 }
 
-function normalizeCreateInput(input, workspaceRoot, rootMode) {
-  if (!input || typeof input !== 'object') invalidCreate('input must be an object');
-  const {
-    title, problemStatement, acceptanceCriteria, priority,
-    tags, dependencies, group, key, idempotencyKey,
-  } = input;
-
-  if (typeof title !== 'string' || title.trim().length === 0 || title.length > 200) {
-    invalidCreate('title is required and must be 1-200 characters');
+function normalizeRequiredText(value, errorMessage, maxLength) {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > maxLength) {
+    invalidCreate(errorMessage);
   }
-  if (/[\r\n]/.test(title)) invalidCreate('title must be a single line');
-  const normalizedTitle = title.trim();
+  return value.trim();
+}
 
-  if (typeof problemStatement !== 'string' || problemStatement.trim().length === 0 || problemStatement.length > 8000) {
-    invalidCreate('problemStatement is required and must be 1-8000 characters');
-  }
-  const normalizedProblemStatement = problemStatement.trim();
-
-  if (!Array.isArray(acceptanceCriteria) || acceptanceCriteria.length === 0 || acceptanceCriteria.length > 50) {
+function normalizeCriteria(criteria) {
+  if (!Array.isArray(criteria) || criteria.length === 0 || criteria.length > 50) {
     invalidCreate('acceptanceCriteria is required with 1-50 items');
   }
-  const normalizedCriteria = acceptanceCriteria.map((criterion) => {
-    if (typeof criterion !== 'string' || criterion.trim().length === 0 || criterion.length > 500) {
-      invalidCreate('each acceptance criterion must be 1-500 characters');
-    }
+  return criteria.map((criterion) => {
+    const normalized = normalizeRequiredText(criterion, 'each acceptance criterion must be 1-500 characters', 500);
     if (/[\r\n]/.test(criterion)) invalidCreate('each acceptance criterion must be a single line');
-    return criterion.trim();
+    return normalized;
   });
+}
 
-  const normalizedPriority = priority === undefined ? 'p2' : priority;
+function normalizeOptionalLine(value, maxLength, maxMessage, lineMessage) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > maxLength) invalidCreate(maxMessage);
+  if (/[\r\n\0]/.test(value)) invalidCreate(lineMessage);
+  return value.trim() || undefined;
+}
+
+function normalizeIdempotencyKey(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length < 8 || value.length > 100) {
+    invalidCreate('idempotencyKey must be 8-100 characters');
+  }
+  return value;
+}
+
+function normalizeCreateInput(input, workspaceRoot, rootMode) {
+  if (!input || typeof input !== 'object') invalidCreate('input must be an object');
+  const normalizedTitle = normalizeRequiredText(input.title, 'title is required and must be 1-200 characters', 200);
+  if (/[\r\n]/.test(input.title)) invalidCreate('title must be a single line');
+  const normalizedProblemStatement = normalizeRequiredText(input.problemStatement, 'problemStatement is required and must be 1-8000 characters', 8000);
+  const normalizedCriteria = normalizeCriteria(input.acceptanceCriteria);
+  const normalizedPriority = input.priority === undefined ? 'p2' : input.priority;
   if (!PRIORITIES.includes(normalizedPriority)) {
     invalidCreate(`priority must be one of: ${PRIORITIES.join(', ')}`);
   }
-
-  const normalizedTags = normalizeTags(tags);
-  const normalizedDependencies = normalizeDependenciesList(dependencies, workspaceRoot, rootMode);
-
-  let normalizedGroup;
-  if (group !== undefined) {
-    if (typeof group !== 'string' || group.length > 200) invalidCreate('group must be at most 200 characters');
-    if (/[\r\n\0]/.test(group)) invalidCreate('group must be a single line');
-    normalizedGroup = group.trim() || undefined;
-  }
-
-  let normalizedKey;
-  if (key !== undefined) {
-    if (typeof key !== 'string' || key.length > 100) invalidCreate('key must be at most 100 characters');
-    if (/[\r\n\0]/.test(key)) invalidCreate('key must be a single line');
-    normalizedKey = key.trim() || undefined;
-  }
-
-  let normalizedIdempotencyKey;
-  if (idempotencyKey !== undefined) {
-    if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 8 || idempotencyKey.length > 100) {
-      invalidCreate('idempotencyKey must be 8-100 characters');
-    }
-    normalizedIdempotencyKey = idempotencyKey;
-  }
-
   return {
     title: normalizedTitle,
     problemStatement: normalizedProblemStatement,
     acceptanceCriteria: normalizedCriteria,
     priority: normalizedPriority,
-    tags: normalizedTags,
-    dependencies: normalizedDependencies,
-    group: normalizedGroup,
-    key: normalizedKey,
-    idempotencyKey: normalizedIdempotencyKey,
+    tags: normalizeTags(input.tags),
+    dependencies: normalizeDependenciesList(input.dependencies, workspaceRoot, rootMode),
+    group: normalizeOptionalLine(input.group, 200, 'group must be at most 200 characters', 'group must be a single line'),
+    key: normalizeOptionalLine(input.key, 100, 'key must be at most 100 characters', 'key must be a single line'),
+    idempotencyKey: normalizeIdempotencyKey(input.idempotencyKey),
   };
 }
 
