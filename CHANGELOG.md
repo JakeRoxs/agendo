@@ -2,7 +2,14 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.3.7] - Unreleased
+## [0.3.8] - Unreleased
+Includes Agendo skill **1.10.1** and work-session canvas **0.1.25**
+
+### Added
+
+- Render todo-local raster images in the todo canvas and digest using root-scoped assets
+
+## [0.3.7] - 2026-12-15
 Includes Agendo skill **1.10.0** and work-session canvas **0.1.24**
 
 ### Added

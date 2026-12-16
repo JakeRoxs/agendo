@@ -4,7 +4,7 @@ description: Manage Agendo todos and imported CodeQL, SonarQube, and FOSSA todos
 argument-hint: "[todo operation]"
 category: tracking
 user-invocable: true
-version: 1.10.0
+version: 1.10.1
 ---
 
 # Agendo — File-Based Todo Tracking Skill
@@ -34,16 +34,21 @@ adds a prefix, for example `agendo_get_todo_context`.
 Once you identify the target root, call Agendo MCP for each operation it supports:
 
 - Start work on a known todo with `get_todo_context`. Pass its full ID, including any `cql-`, `sq-`,
-  or `fossa-` prefix, and use the returned path, acceptance criteria, work log, and Scanner Evidence.
-  If `workLogTruncated` is true and earlier history matters, request a larger `workLogLimit`.
-  Use `includeMarkdown: true` if you need custom sections or the complete todo file.
-- Use `get_dependencies` for dependency traversal, `list_groups` or `list_group_members` for
-  group queries, and `get_todo_file` when you only need the path.
-- Use `set_status`, `set_priority`, `set_group`, and `toggle_criterion` for those changes,
-  subject to the lifecycle and verification rules below. Verify the result before continuing.
+  or `fossa-` prefix, and use the returned path, acceptance criteria, work log, Scanner Evidence,
+  and dependency relations (`dependencies`, `blockedBy`, and `dependents`). If `workLogTruncated`
+  is true and earlier history matters, request a larger `workLogLimit`. Use `includeMarkdown: true`
+  if you need custom sections or the complete todo file.
+- Do not immediately call `get_dependencies` for the same todo after `get_todo_context`; the context
+  already includes its dependency relations. Use `get_dependencies` when you only need a relationship
+  graph, or need to re-check relationships after state may have changed. Use `list_groups` or
+  `list_group_members` for group queries, and `get_todo_file` when you only need the path.
+- Use `set_status`, `set_priority`, `set_group`, `toggle_criterion`, and `create_todo` for those
+  changes, subject to the lifecycle and verification rules below. Verify the result before continuing.
+  `create_todo` creates a regular pending todo in the selected root; the server allocates the ID and
+  writes the canonical format atomically.
 
-Use the filesystem workflows below for operations the server does not expose, such as creating a
-todo, enumerating all todos, and editing prose or work logs. For covered operations, use the
+Use the filesystem workflows below for operations the server does not expose, such as enumerating
+all todos and editing prose or work logs. For covered operations, use the
 filesystem fallback only if the tool is unavailable or cannot reach Agendo. Resolve a wrong or
 ambiguous root before proceeding. After an uncertain write failure, verify the current todo state
 before retrying or editing directly.
@@ -145,7 +150,8 @@ Scanner todos retain their source root (`code-scanning/codeql`,
 `code-scanning/sonarqube`, or `code-scanning/fossa`) across status changes.
 
 **MCP scoping.** Every MCP todo tool (`get_todo_context`, `list_groups`, `list_group_members`,
-`get_dependencies`, `set_status`, `set_priority`, `set_group`, `toggle_criterion`, `get_todo_file`)
+`get_dependencies`, `set_status`, `set_priority`, `set_group`, `toggle_criterion`, `get_todo_file`,
+`create_todo`)
 accepts an optional `workspaceFolder` that selects any registered workspace or manual root by
 label/basename or exact absolute path. When labels collide, use the exact absolute path. When
 multiple roots are registered and the call cannot be disambiguated, the tool rejects the call rather
@@ -388,6 +394,23 @@ Todo files follow this naming pattern:
 - Per-todo images live in `assets/{id}/` and **stay in place** even after the todo file moves to
   `completed/`, `cancelled/`, or `backlogged/`. Do not move the assets when the todo moves.
 
+## Per-todo assets
+
+Keep supporting artifacts created for a todo—such as screenshots, small repro scripts, and logs—in
+the owning todo root's `assets/{full-todo-id}/` directory, not in the repository root or a
+temporary folder. For ordinary todos this is `{todoRoot}/assets/{id}/` (for example,
+`docs/todos/assets/042/`). For scanner todos, use the source-specific todo root and the full
+prefixed scanner ID (for example, `{todoRoot}/code-scanning/sonarqube/assets/sq-042/`).
+
+These directories are stable across todo status moves. Keep repository source changes in their
+normal source locations; this convention is for todo evidence and helper artifacts, not production
+code. Whether assets are tracked follows Git ignore rules: a root configured with `gitignored: true`
+ignores the whole todo root, while a non-ignored root tracks assets unless separately excluded.
+Add local-only artifacts to the appropriate `.gitignore`; do not assume they are ignored. Avoid
+placing credentials or other secrets in them. The todo canvas and digest render local raster images;
+the board cards remain text-only. Use the native Markdown preview or open the asset directly for
+unsupported image formats.
+
 ## File Structure
 
 Each todo is a markdown file with YAML frontmatter and structured sections. Use the template at [todo-template.md](./assets/todo-template.md) as a starting point when creating new todos.
@@ -453,6 +476,14 @@ backlogging, reopening, and priority changes. The order of rename and edit does 
 ### Creating a New Todo
 
 **To create a new todo from findings or feedback:**
+
+Prefer the MCP `create_todo` tool when the Agendo server is available. It validates the payload,
+allocates a collision-free ID across every status and archive folder in the selected root, and
+writes the canonical format atomically without overwriting. Pass `idempotencyKey` (8-100 chars) so
+retries of the same request return the existing todo instead of duplicating it. Only fall back to
+the manual workflow below when the tool is unavailable or cannot reach Agendo.
+
+**Manual fallback (when the MCP server is unavailable):**
 
 1. Determine next issue ID. **Always list the actual todos directory contents first — never trust an empty file-search result.**
    - Active todo files live directly inside `{root}`. List `{root}` and each configured state

@@ -1,9 +1,9 @@
 <h1><img src="resources/images/agendo-icon.png" alt="A" width="44" height="44" align="absmiddle">gendo</h1>
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
-![Extension Version](https://img.shields.io/badge/extension-0.3.7-blue.svg)
-![Skill Version](https://img.shields.io/badge/skill-1.10.0-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.24-purple.svg)
+![Extension Version](https://img.shields.io/badge/extension-0.3.8-blue.svg)
+![Skill Version](https://img.shields.io/badge/skill-1.10.1-orange.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.25-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_shield)
 

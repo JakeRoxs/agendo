@@ -305,7 +305,7 @@ test('get_todo_context returns only requested sections and keeps the legacy resp
   const { raw, call, close } = await makeClient([root]);
   try {
     await writeTodo(root, 'docs/todos', 'sq-001-pending-p2-sample.md', {
-      frontmatter: 'scan_source: sonarqube\n',
+      frontmatter: 'scan_source: sonarqube\ndependencies: [002]\n',
       body: `# Scanner finding
 
 ## Acceptance Criteria
@@ -324,6 +324,7 @@ Pick up here.
 Entry one.
 `,
     });
+    await writeTodo(root, 'docs/todos', '002-pending-p2-blocker.md');
 
     const legacy = await call('get_todo_context', { todoId: 'sq-001' });
     // Missing sections surface as null, matching the legacy payload.
@@ -333,7 +334,10 @@ Entry one.
     assert.equal(legacy.workLogTotal, 1);
     assert.ok(legacy.revision.content);
 
-    const selected = await call('get_todo_context', { todoId: 'sq-001', sections: ['criteria', 'workLogs'] });
+    const selected = await call('get_todo_context', {
+      todoId: 'sq-001',
+      sections: ['criteria', 'workLogs', 'dependencies'],
+    });
     assert.equal(selected.id, 'sq-001');
     assert.equal(selected.filePath, join(root, 'docs', 'todos', 'sq-001-pending-p2-sample.md'));
     assert.equal(selected.workspaceRoot, root);
@@ -346,6 +350,9 @@ Entry one.
     assert.equal('scan' in selected, false);
     assert.equal('criteria' in selected, true);
     assert.equal('workLog' in selected, true);
+    assert.equal(selected.blockedBy, true);
+    assert.deepEqual(selected.dependencies.map(({ id }) => id), ['002']);
+    assert.deepEqual(selected.dependents, []);
 
     const invalid = await raw('get_todo_context', { todoId: 'sq-001', sections: ['bogus'] });
     assert.ok(invalid.isError);

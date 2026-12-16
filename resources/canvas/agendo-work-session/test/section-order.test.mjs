@@ -42,12 +42,12 @@ describe('Section order defaults', () => {
   });
 
   it('renders the default order when no layout is saved', () => {
-    const html = renderCanvas(richTodo, relations, null, {}, []);
+    const html = renderCanvas(richTodo, relations, null, {}, { groups: [] });
     assert.deepStrictEqual(renderedOrder(html), DEFAULT_SECTION_ORDERS.pending);
   });
 
   it('keeps per-status defaults independent', () => {
-    const html = renderCanvas({ ...richTodo, status: 'completed' }, relations, null, {}, []);
+    const html = renderCanvas({ ...richTodo, status: 'completed' }, relations, null, {}, { groups: [] });
     assert.deepStrictEqual(renderedOrder(html), DEFAULT_SECTION_ORDERS.completed);
   });
 });
@@ -55,7 +55,7 @@ describe('Section order defaults', () => {
 describe('Saved layouts', () => {
   it('renders a saved order for the todo status', () => {
     const saved = { pending: ['work-log', 'criteria', 'description', 'scanner', 'triage', 'deps', 'resume'] };
-    const html = renderCanvas(richTodo, relations, null, {}, [], [], {}, saved);
+    const html = renderCanvas(richTodo, relations, null, {}, { savedOrders: saved });
     assert.deepStrictEqual(renderedOrder(html), saved.pending);
   });
 
@@ -64,15 +64,15 @@ describe('Saved layouts', () => {
       pending: ['work-log', 'criteria', 'description', 'scanner', 'triage', 'deps', 'resume'],
       completed: ['resume', 'work-log', 'criteria', 'description', 'scanner', 'triage', 'deps']
     };
-    const pending = renderCanvas(richTodo, relations, null, {}, [], [], {}, saved);
-    const completed = renderCanvas({ ...richTodo, status: 'completed' }, relations, null, {}, [], [], {}, saved);
+    const pending = renderCanvas(richTodo, relations, null, {}, { savedOrders: saved });
+    const completed = renderCanvas({ ...richTodo, status: 'completed' }, relations, null, {}, { savedOrders: saved });
     assert.deepStrictEqual(renderedOrder(pending), saved.pending);
     assert.deepStrictEqual(renderedOrder(completed), saved.completed);
   });
 
   it('ignores another status saved layout', () => {
     const saved = { completed: ['resume', 'work-log', 'criteria', 'description', 'scanner', 'triage', 'deps'] };
-    const html = renderCanvas(richTodo, relations, null, {}, [], [], {}, saved);
+    const html = renderCanvas(richTodo, relations, null, {}, { savedOrders: saved });
     assert.deepStrictEqual(renderedOrder(html), DEFAULT_SECTION_ORDERS.pending);
   });
 });
@@ -130,7 +130,7 @@ describe('normalizeSectionOrder', () => {
 
 describe('Accessible reorder handles', () => {
   it('renders a labeled, draggable handle per top-level section', () => {
-    const html = renderCanvas(richTodo, relations, null, {}, []);
+    const html = renderCanvas(richTodo, relations, null, {}, { groups: [] });
     assert.ok(html.includes('data-section-handle="criteria"'), 'criteria handle exists');
     assert.ok(html.includes('draggable="true"'), 'handles are draggable');
     assert.ok(/aria-label="Reorder Acceptance Criteria section"/.test(html), 'handle has an accessible label');
@@ -145,7 +145,7 @@ describe('Accessible reorder handles', () => {
   });
 
   it('does not add handles to nested or non-section content', () => {
-    const html = renderCanvas(richTodo, relations, null, {}, []);
+    const html = renderCanvas(richTodo, relations, null, {}, { groups: [] });
     // The work-log toggle and triage headings are inside sections, not handles.
     assert.ok(!html.includes('data-section-handle="toggle-log"'), 'no handle for inner controls');
   });

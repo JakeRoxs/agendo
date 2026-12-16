@@ -130,44 +130,44 @@ describe('Canvas page rendering with group and import pills', () => {
 
   it('renders group pill when group is set', () => {
     const todo = { ...baseTodo, group: 'scanner-workflow' };
-    const html = renderCanvas(todo, null, null, {}, ['scanner-workflow']);
+    const html = renderCanvas(todo, null, null, {}, { groups: ['scanner-workflow'] });
     assert.ok(html.includes('scanner-workflow'), 'Should render group pill');
     assert.ok(html.includes('data-group-select'), 'Should use group selector');
   });
 
   it('renders group selector with no group option when group is empty', () => {
     const todo = { ...baseTodo, group: '' };
-    const html = renderCanvas(todo, null, null, {}, ['scanner-workflow']);
+    const html = renderCanvas(todo, null, null, {}, { groups: ['scanner-workflow'] });
     assert.ok(html.includes('data-group-select'), 'Should render group selector');
     assert.ok(html.includes('no group'), 'Should have no group option');
   });
 
   it('renders group selector when group is undefined', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, ['scanner-workflow']);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: ['scanner-workflow'] });
     assert.ok(html.includes('data-group-select'), 'Should render group selector');
   });
 
   it('renders file import pill', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'file' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('File import'), 'Should render file import pill');
     assert.ok(html.includes('badge-import'), 'Should use import pill class');
   });
 
   it('renders rule import pill', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'rule' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Rule import'), 'Should render rule import pill');
   });
 
   it('renders issue import pill', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'finding' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Issue import'), 'Should render issue import pill');
   });
 
   it('does not render import pill when grouping is missing', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('badge-import'), 'Should not render import pill');
   });
 
@@ -176,14 +176,14 @@ describe('Canvas page rendering with group and import pills', () => {
       ...baseTodo,
       scan: { source: 'sonarqube', scope: 'owner/repo', grouping: 'rule', target: 'rule-id', refreshedAt: null, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('scope: owner/repo'), 'Should include scope in tooltip');
     assert.ok(html.includes('target: rule-id'), 'Should include target in tooltip');
   });
 
   it('renders the fossa source badge and strips the scanner title prefix', () => {
     const todo = { ...baseTodo, id: 'fossa-001', title: 'FOSSA: Missing license file' };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('source-fossa'), 'Should render the fossa badge class');
     assert.ok(html.includes('>fossa<'), 'Should render the fossa badge label');
     assert.ok(html.includes('#001'), 'Should display the numeric id without the prefix');
@@ -192,13 +192,13 @@ describe('Canvas page rendering with group and import pills', () => {
 
   it('includes review required in tooltip', () => {
     const todo = { ...baseTodo, scan: { ...baseTodo.scan, grouping: 'file', reviewRequired: true } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('review required'), 'Should include review required in tooltip');
   });
 
   it('pill order: source, status, priority, group, import', () => {
     const todo = { ...baseTodo, group: 'scanner-workflow', scan: { ...baseTodo.scan, grouping: 'file' } };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     const sourceIdx = html.indexOf('badge-source');
     const statusIdx = html.indexOf('data-status-select');
     const priorityIdx = html.indexOf('badge-priority');
@@ -233,40 +233,40 @@ describe('Status lifecycle help', () => {
   it('renders status help for all six states', () => {
     for (const status of statuses) {
       const todo = { ...baseTodo, status };
-      const html = renderCanvas(todo, null, null, {}, []);
+      const html = renderCanvas(todo, null, null, {}, { groups: [] });
       assert.ok(html.includes('status-help'), `Should render status help for ${status}`);
       assert.ok(html.includes('Lifecycle help for ' + status), `Should have accessible label for ${status}`);
     }
   });
 
   it('shows pending meaning and next step', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Not started'), 'Should show pending meaning');
     assert.ok(html.includes('Review the scope and evidence'), 'Should show pending next step');
   });
 
   it('shows ready meaning and next step', () => {
     const todo = { ...baseTodo, status: 'ready' };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('Implementation is believed finished'), 'Should show ready meaning');
     assert.ok(html.includes('Check criteria, tests'), 'Should show ready next step');
   });
 
   it('does not show persistent Needs triage banner', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('Needs triage'), 'Should not have Needs triage banner');
     assert.ok(!html.includes('triage-guide'), 'Should not have triage-guide class');
   });
 
   it('does not show empty triage instructional content for pending', () => {
-    const html = renderCanvas(baseTodo, null, null, {}, []);
+    const html = renderCanvas(baseTodo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('No triage notes yet'), 'Should not show empty triage instruction');
   });
 });
 
 describe('Empty todo renders correctly', () => {
   it('renders empty page with no todo', () => {
-    const html = renderCanvas(null, null, null, {}, []);
+    const html = renderCanvas(null, null, null, {}, { groups: [] });
     assert.ok(html.includes('No todo selected'));
   });
 });
@@ -390,7 +390,7 @@ describe('Settings button and page', () => {
       dependencies: [],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, { edit: true }, []);
+    const html = renderCanvas(todo, null, null, { edit: true }, { groups: [] });
     assert.ok(html.includes('data-settings'), 'Should render settings button');
     assert.ok(html.includes('Settings'), 'Should have Settings label');
     assert.ok(html.includes('<button type="button" class="edit-button" data-settings'), 'Should be a button element');
@@ -514,7 +514,7 @@ describe('Settings button and page', () => {
       dependencies: [],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, { edit: true }, []);
+    const html = renderCanvas(todo, null, null, { edit: true }, { groups: [] });
     assert.ok(html.includes('aria-label="Settings and About"'), 'Should have aria-label');
     assert.match(html, /data-edit title="Edit todo file" aria-label="Edit todo file"/);
     assert.ok(html.includes('<button type="button"'), 'Should be a button for keyboard navigation');
@@ -834,7 +834,7 @@ describe('Todo validation warnings', () => {
       validation: ['status mismatch: filename says "pending" but frontmatter says "in-progress"'],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(html.includes('validation-warning'), 'Should render validation warning');
     assert.ok(html.includes('status mismatch'), 'Should show mismatch message');
   });
@@ -855,7 +855,7 @@ describe('Todo validation warnings', () => {
       validation: [],
       scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
     };
-    const html = renderCanvas(todo, null, null, {}, []);
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
     assert.ok(!html.includes('validation-warning'), 'Should not render validation warning');
   });
 });
