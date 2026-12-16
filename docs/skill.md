@@ -74,7 +74,9 @@ and presents proposed updates for approval.
 
 Use **Agendo: Show MCP Configuration** or **Agendo: Show Kilo MCP Configuration** to get
 the server entry for your agent host. Once connected, the skill uses MCP first for supported
-operations. It creates todos and edits Markdown prose through the filesystem.
+operations, including todo creation and guarded lifecycle updates. It falls back to the standalone
+filesystem workflow only when MCP is unavailable or lacks the requested operation; rejected writes
+and validation errors are not bypassed.
 
 | Tool | Use it for |
 | --- | --- |
