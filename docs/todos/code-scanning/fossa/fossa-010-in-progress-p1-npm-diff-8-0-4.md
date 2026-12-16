@@ -10,7 +10,7 @@ scan_scope: "https://app.fossa.com/#git+github.com/JakeRoxs/agendo"
 scan_grouping: package
 scan_target: "npm:diff@8.0.4"
 scan_branch: "dev"
-scan_revision: "1f58896acaa728416d9b93b6c20afc34186f6c00"
+scan_revision: "72a6b30724c675a90da9cbaacbce8fce838cf129"
 scan_refreshed_at: "2026-12-14T09:58:29.991Z"
 scan_analysis_branch: "dev"
 scan_review_required: true
@@ -27,9 +27,9 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Branch:** dev
 
-**Revision:** 1f58896acaa728416d9b93b6c20afc34186f6c00
+**Revision:** 72a6b30724c675a90da9cbaacbce8fce838cf129
 
-**Scan verification:** Full-project scan 137548899 completed at 2026-12-14T09:55:55.679Z for revision 1f58896acaa728416d9b93b6c20afc34186f6c00.
+**Scan verification:** Full-project scan 139250630 completed at 2026-12-16T19:52:25.676Z for revision 72a6b30724c675a90da9cbaacbce8fce838cf129.
 
 0 reported; 1 not returned. This retrieves existing scanner results, not a new analysis.
 
@@ -48,7 +48,7 @@ Review these scanner findings and verify any fix before completing this todo.
 [View finding vulnerability:24188934](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188934?revisionScanId=137410164>)
 
 <!-- agendo:scan-snapshot
-{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"1f58896acaa728416d9b93b6c20afc34186f6c00","target":"npm:diff@8.0.4","version":1,"retrievedAt":"2026-12-14T09:58:29.991Z","analysisBranch":"dev","scanEvidence":{"scanId":"137548899","scanType":"project","scannedAt":"2026-12-14T09:55:55.679Z","revision":"1f58896acaa728416d9b93b6c20afc34186f6c00"},"findings":[{"id":"vulnerability:24188934","rule":"vulnerability","severity":"high","message":"Uncontrolled Recursion\n\njsdiff through 9.0.0 contains an uncontrolled recursion vulnerability in applyPatches() that allows attackers to exhaust the call stack via multi-file patches. Attackers can supply a patch with thousands of file sections, triggering a RangeError when callbacks complete synchronously and crashing the application.","path":"npm:diff@8.0.4","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188934?revisionScanId=137410164","returned":false}],"rules":[],"clearedIds":["vulnerability:24188934"]}
+{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"72a6b30724c675a90da9cbaacbce8fce838cf129","target":"npm:diff@8.0.4","version":1,"retrievedAt":"2026-12-14T09:58:29.991Z","analysisBranch":"dev","scanEvidence":{"scanId":"139250630","scanType":"project","scannedAt":"2026-12-16T19:52:25.676Z","revision":"72a6b30724c675a90da9cbaacbce8fce838cf129"},"findings":[{"id":"vulnerability:24188934","rule":"vulnerability","severity":"high","message":"Uncontrolled Recursion\n\njsdiff through 9.0.0 contains an uncontrolled recursion vulnerability in applyPatches() that allows attackers to exhaust the call stack via multi-file patches. Attackers can supply a patch with thousands of file sections, triggering a RangeError when callbacks complete synchronously and crashing the application.","path":"npm:diff@8.0.4","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/bdda9af5d3b682a94b78bc2836efbfdfdba95f68/issues/vulnerability/24188934?revisionScanId=137410164","returned":false}],"rules":[],"clearedIds":["vulnerability:24188934"]}
 -->
 <!-- agendo:scan-evidence:end -->
 
