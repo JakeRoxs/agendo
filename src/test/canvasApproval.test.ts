@@ -64,6 +64,11 @@ suite("Native canvas approval lifetime", () => {
       state.show("http://localhost:3000/");
       const oldPanel = state.panel;
       assert.ok(oldPanel);
+      assert.match(
+        oldPanel.webview.html,
+        /event\.source !== frame\.contentWindow \|\| event\.origin !== origin/,
+        "embedded canvas messages must match both frame source and content origin",
+      );
       panelControls[0].markDisposed();
       state.show("http://localhost:3000/");
       const replacement = state.panel;

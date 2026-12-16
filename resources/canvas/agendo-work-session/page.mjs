@@ -324,6 +324,57 @@ function renderProposalApproval(approval) {
   return `<p class="approval-result"><strong>${modeLabel}: ${escapeHtml(approval.outcome)}</strong> ${escapeHtml(approval.message)}${manualAction}</p>`;
 }
 
+// The importer wraps scanner-managed status in `<!-- agendo:scan-resume:start -->`
+// ... `<!-- agendo:scan-resume:end -->`. Render that block as a labeled card so
+// Current state and Next step read distinctly from user-authored resume context.
+// Anything malformed (missing end marker, stray markers) falls back to generic
+// markdown rendering with the comment lines hidden, never losing content.
+const SCAN_RESUME_MARKER_RE = /^[ \t]*<!--\s*agendo:scan-resume:(start|end)\s*-->[ \t]*$/;
+const SCAN_RESUME_LABELS = { 'Current state': /^\*\*Current state:\*\*[ \t]*/, 'Next step': /^\*\*Next step:\*\*[ \t]*/ };
+
+function renderScanResumeBlock(blockLines, resolveImage) {
+  const fields = {};
+  const unknown = [];
+  for (const line of blockLines) {
+    if (!line.trim()) continue;
+    let matched = false;
+    for (const [label, prefix] of Object.entries(SCAN_RESUME_LABELS)) {
+      if (prefix.test(line)) {
+        fields[label] = line.replace(prefix, '').trim();
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) unknown.push(line);
+  }
+  const fieldHtml = (label, value) => value
+    ? `<div class="scan-resume-field"><span class="scan-resume-label">${escapeHtml(label)}</span><div class="scan-resume-value">${renderMarkdown(value, resolveImage)}</div></div>`
+    : '';
+  const fieldHtmls = Object.entries(SCAN_RESUME_LABELS).map(([label]) => fieldHtml(label, fields[label]));
+  const unknownHtml = unknown.length
+    ? `<div class="scan-resume-extra">${renderMarkdown(unknown.join('\n'), resolveImage)}</div>`
+    : '';
+  return `<div class="scan-resume"><p class="scan-resume-title">Scanner-managed status</p>${fieldHtmls.join('')}${unknownHtml}</div>`;
+}
+
+function renderResumeContext(text, resolveImage) {
+  const lines = String(text).split(/\r?\n/);
+  const markers = lines
+    .map((line, index) => ({ match: SCAN_RESUME_MARKER_RE.exec(line), index }))
+    .filter(({ match }) => match);
+  const isMarker = line => SCAN_RESUME_MARKER_RE.test(line);
+  if (markers.length !== 2 || markers[0].match[1] !== 'start' || markers[1].match[1] !== 'end') {
+    // Malformed: keep the content but hide any marker comment lines so they
+    // do not render as visible text.
+    return renderMarkdown(lines.filter(line => !isMarker(line)).join('\n'), resolveImage);
+  }
+  const [start, end] = markers.map(({ index }) => index);
+  const before = renderMarkdown(lines.slice(0, start).join('\n'), resolveImage);
+  const block = renderScanResumeBlock(lines.slice(start + 1, end), resolveImage);
+  const after = renderMarkdown(lines.slice(end + 1).join('\n'), resolveImage);
+  return [before, block, after].filter(segment => segment.trim()).join('');
+}
+
 function renderWorkLogToggle(show, count) {
   if (!show) return '';
   const label = `Show all ${count} entries`;
@@ -358,7 +409,7 @@ function renderTodoSections(todo, relations, profile, order, progress, resolveIm
     ? collapsible('triage', 'Triage', todo.triage.map(item => `<h3>${escapeHtml(item.heading)}</h3><div class="box">${renderMarkdown(item.text, resolveImage)}</div>`).join(''), { open: isOpen('triage'), hint: todo.triage.map(item => item.heading).join(' · '), reorder: true })
     : '';
   const resumeHtml = todo.resumeContext
-    ? collapsible('resume', 'Resume Context', `<div class="box">${renderMarkdown(todo.resumeContext, resolveImage)}</div>`, { open: isOpen('resume'), reorder: true })
+    ? collapsible('resume', 'Resume Context', `<div class="box">${renderResumeContext(todo.resumeContext, resolveImage)}</div>`, { open: isOpen('resume'), reorder: true })
     : '';
   const hasExtra = todo.workLog.length > VISIBLE_LOG_ENTRIES;
   const workLogHtml = todo.workLog.length

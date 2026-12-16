@@ -41,6 +41,56 @@ export const EDITOR_UNAVAILABLE_CODE = 'editor_unavailable';
 /** Newline byte (0x0a) used to frame JSONL records. */
 const NEWLINE_BYTE = 0x0a;
 
+function rejectInvalidResponse(reject, detail = 'invalid IPC response') {
+  reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: ${detail}`));
+}
+
+function rejectIpcReply(parsed, method, resolve, reject) {
+  if (parsed.ok === true) {
+    resolve(parsed.result);
+    return;
+  }
+  if (parsed.ok !== false) {
+    rejectInvalidResponse(reject, 'invalid IPC response envelope');
+    return;
+  }
+
+  const error = parsed.error;
+  const code = typeof error?.code === 'string' ? error.code : undefined;
+  const message = error?.message ?? error?.code ?? 'diagnostics request failed';
+  // Scanner failures carry stable codes callers use to retry or correct input.
+  if (method === 'import_scanning' && code && SCANNING_IMPORT_ERROR_CODES.includes(code)) {
+    const coded = new Error(`${code}: ${message}`);
+    coded.code = code;
+    reject(coded);
+    return;
+  }
+  reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: ${message}`));
+}
+
+function processResponseLine(line, id, method, resolve, reject) {
+  if (line.trim() === '') {
+    rejectInvalidResponse(reject, 'empty IPC response');
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    rejectInvalidResponse(reject);
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    rejectInvalidResponse(reject, 'invalid IPC response envelope');
+    return;
+  }
+  if (parsed.id !== id) {
+    rejectInvalidResponse(reject, 'response id mismatch');
+    return;
+  }
+  rejectIpcReply(parsed, method, resolve, reject);
+}
+
 /** Default IPC endpoint used when --endpoint is not supplied. */
 export const IPC_ENDPOINT = process.platform === 'win32'
   ? String.raw`\\.\pipe\agendo-problems.sock`
@@ -228,48 +278,7 @@ async function sendIpcRequest(endpoint, method, params, options = {}) {
       settled = true;
       clearTimeout(timer);
       socket.destroy();
-      try {
-        if (line.trim() === '') {
-          reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: empty IPC response`));
-          return;
-        }
-        let parsed;
-        try {
-          parsed = JSON.parse(line);
-        } catch {
-          reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: invalid IPC response`));
-          return;
-        }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: invalid IPC response envelope`));
-          return;
-        }
-        if (parsed.id !== id) {
-          reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: response id mismatch`));
-          return;
-        }
-        if (parsed.ok === true) {
-          resolve(parsed.result);
-        } else if (parsed.ok === false) {
-          const error = parsed.error;
-          const code = typeof error?.code === 'string' ? error.code : undefined;
-          const message = error?.message ?? error?.code ?? 'diagnostics request failed';
-          // Scanner failures carry stable codes that the caller must be able to
-          // act on (retry, prompt for credentials, fix the root). Flattening
-          // them to editor_unavailable would hide the cause.
-          if (method === 'import_scanning' && code && SCANNING_IMPORT_ERROR_CODES.includes(code)) {
-            const coded = new Error(`${code}: ${message}`);
-            coded.code = code;
-            reject(coded);
-          } else {
-            reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: ${message}`));
-          }
-        } else {
-          reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: invalid IPC response envelope`));
-        }
-      } catch {
-        reject(new Error(`${EDITOR_UNAVAILABLE_CODE}: invalid IPC response`));
-      }
+        processResponseLine(line, id, method, resolve, reject);
     });
 
     socket.on('error', (err) => {

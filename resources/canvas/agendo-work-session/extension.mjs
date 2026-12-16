@@ -8,7 +8,7 @@ import { buildAgentPrompt, createSessionBridge } from './agent-requests.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { assertViewExists, assertViewSupported, closeServer, createInstanceServer, listen, navigate, normalizeFilters, normalizeView } from './server.mjs';
-import { assertTodoId, findTodoFile, getRelations, listGroups, loadGroupTodos, loadTodo, resolveWorkspaceRoot, setCriterionMet } from './todos.mjs';
+import { assertTodoId, getRelations, listGroups, loadGroupTodos, loadTodo, resolveWorkspaceRoot, setCriterionMet } from './todos.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -124,7 +124,7 @@ const canvas = createCanvas({
       inputSchema: { type: 'object', properties: {} },
       handler: guard(async ({ instanceId }) => {
         const entry = servers.get(instanceId);
-        if (!entry || !entry.view) {
+        if (!entry?.view) {
           return { view: null, message: 'No active canvas view' };
         }
         return {

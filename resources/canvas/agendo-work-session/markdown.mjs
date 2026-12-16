@@ -14,7 +14,7 @@ const HTML_ESCAPES = new Map([
 ]);
 
 const SPACE_RE = /\s/;
-const WORD_RE = /[A-Za-z0-9_]/;
+const WORD_RE = /\w/;
 
 const TOKEN_TEXT = 'text';
 const TOKEN_CODE = 'code';
@@ -122,9 +122,9 @@ function readLinkDestination(context, start) {
     }
     return null;
   }
-  const scheme = text.startsWith('https://', start)
-    ? 'https://'
-    : text.startsWith('http://', start) ? 'http://' : '';
+  let scheme = '';
+  if (text.startsWith('https://', start)) scheme = 'https://';
+  else if (text.startsWith('http://', start)) scheme = 'http://';
   if (scheme) {
     const urlStart = start + scheme.length;
     const end = findStop(context, urlStart);

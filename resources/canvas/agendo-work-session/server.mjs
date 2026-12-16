@@ -290,6 +290,37 @@ function send(res, status, type, body, extraHeaders = {}) {
   res.end(body);
 }
 
+function forbidden(res) {
+  send(res, 403, 'text/plain', 'Forbidden');
+}
+
+function notFound(res) {
+  send(res, 404, 'text/plain', 'Not found');
+}
+
+async function readJsonPayload(req) {
+  const payload = JSON.parse(await readBody(req));
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new CanvasError('invalid_input', 'Expected an object');
+  }
+  return payload;
+}
+
+function sendError(req, res, path, e) {
+  const status = e instanceof CanvasError || e instanceof SyntaxError ? 400 : 500;
+  const text = e instanceof Error ? e.message : 'Server error';
+  if (req.method === 'GET' && path === '/') {
+    // page.js polls /version, so this page recovers once the view changes.
+    send(res, status, 'text/html; charset=utf-8', `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/page.css"></head><body><main class="empty"><h1>Agendo Work Session</h1><p class="error" role="alert">${escapeHtml(text)}</p><p id="status-message" role="status" aria-live="polite"></p></main><script src="/page.js"></script></body></html>`, { 'Content-Security-Policy': CSP });
+  } else {
+    send(res, status, 'text/plain', text);
+  }
+}
+
+async function serveStaticAsset(res, path) {
+  send(res, 200, ASSETS[path].type, readFileSync(join(assetsDir, ASSETS[path].file)));
+}
+
 /**
  * One local HTTP server per canvas instance. The page is rendered from the
  * file on every request, so reopening an instance always shows live state.
@@ -362,27 +393,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
   const WRITE_ROUTES = new Set(['/toggle', '/open', '/nav', '/status', '/priority', '/group', '/edit', '/return-board', '/board-message', '/context', '/search', '/agent/preview', '/agent/send', '/agent/state', '/report/preview', '/report/generate', '/proposals/create', '/proposals/list', '/proposals/apply', '/proposals/reject', '/proposals/policy']);
   const TODO_MUTATION_ROUTES = new Set(['/toggle', '/status', '/priority', '/group', '/edit']);
 
-  function forbidden(res) {
-    send(res, 403, 'text/plain', 'Forbidden');
-  }
-
-  function notFound(res) {
-    send(res, 404, 'text/plain', 'Not found');
-  }
-
-  async function readJsonPayload(req) {
-    const payload = JSON.parse(await readBody(req));
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      throw new CanvasError('invalid_input', 'Expected an object');
-    }
-    return payload;
-  }
-
   // --- GET routes ---
-
-  async function serveStaticAsset(req, res, path) {
-    send(res, 200, ASSETS[path].type, readFileSync(join(assetsDir, ASSETS[path].file)));
-  }
 
   async function serveVersion(req, res) {
     send(res, 200, 'text/plain', `${viewKey(entry.view)}|${JSON.stringify(entry.filters)}|${todoFingerprint(workspaceRoot, entry.rootMode)}|${proposalVersion()}|${showAskAgent()}`);
@@ -486,46 +497,50 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     ), { 'Content-Security-Policy': CSP });
   }
 
-  async function renderIndex(req, res) {
-    let html;
+  function renderSpecialIndex(res) {
     if (entry.view?.kind === 'board') {
       boardScope();
       const nonce = randomBytes(16).toString('hex');
       const boardCsp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors * vscode-webview: vscode-file:;`;
-      html = renderBoardCanvas(entry.view.scope, buildNav(entry, workspaceRoot), nonce, boardCsp);
-      send(res, 200, 'text/html; charset=utf-8', html, { 'Content-Security-Policy': boardCsp });
-      return;
+      send(res, 200, 'text/html; charset=utf-8', renderBoardCanvas(entry.view.scope, buildNav(entry, workspaceRoot), nonce, boardCsp), { 'Content-Security-Policy': boardCsp });
+      return true;
     }
     if (entry.view?.kind === 'digest') {
       if (!hasDigest) throw new CanvasError('unsupported', 'Digest view is not available in this host');
       const nonce = randomBytes(16).toString('hex');
       const digestCsp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors * vscode-webview: vscode-file:;`;
-      html = renderDigestCanvas(entry.view.scope, buildNav(entry, workspaceRoot), nonce, digestCsp);
-      send(res, 200, 'text/html; charset=utf-8', html, { 'Content-Security-Policy': digestCsp });
-      return;
+      send(res, 200, 'text/html; charset=utf-8', renderDigestCanvas(entry.view.scope, buildNav(entry, workspaceRoot), nonce, digestCsp), { 'Content-Security-Policy': digestCsp });
+      return true;
     }
+    return false;
+  }
+
+  async function renderDefaultIndex() {
     const nav = buildNav(entry, workspaceRoot);
     if (!actions.returnToBoard && !hasBoard) nav.returnTo = undefined;
     if (entry.groupName !== undefined) {
       // Group overview view
-      html = renderGroupCanvas(entry.groupName, groupMembers(entry.groupName), nav, { ...actions, showAskAgent: showAskAgent() }, entry.filters);
-    } else {
-      let todo = null;
-      let relations = null;
-      let groups = [];
-      try {
-        todo = loadTodo(entry.todoId, workspaceRoot, entry.rootMode);
-        relations = getRelations(entry.todoId, workspaceRoot, entry.rootMode);
-        groups = listGroups(workspaceRoot, entry.rootMode);
-      } catch (e) {
-        if (!(e instanceof CanvasError)) throw e;
-      }
-      const resolveImage = todo
-        ? dest => resolveTodoAsset(workspaceRoot, entry.rootMode, todo.id, dest, entry.assetCap)
-        : null;
-      html = renderCanvas(todo, relations, nav, { ...actions, showAskAgent: showAskAgent() }, { groups, proposals: todo ? entry.approval.list(todo.id) : [], policy: entry.approval.getPolicy(), savedOrders: await sectionOrders(), resolveImage });
+      return renderGroupCanvas(entry.groupName, groupMembers(entry.groupName), nav, { ...actions, showAskAgent: showAskAgent() }, entry.filters);
     }
-    send(res, 200, 'text/html; charset=utf-8', html, { 'Content-Security-Policy': CSP });
+    let todo = null;
+    let relations = null;
+    let groups = [];
+    try {
+      todo = loadTodo(entry.todoId, workspaceRoot, entry.rootMode);
+      relations = getRelations(entry.todoId, workspaceRoot, entry.rootMode);
+      groups = listGroups(workspaceRoot, entry.rootMode);
+    } catch (e) {
+      if (!(e instanceof CanvasError)) throw e;
+    }
+    const resolveImage = todo
+      ? dest => resolveTodoAsset(workspaceRoot, entry.rootMode, todo.id, dest, entry.assetCap)
+      : null;
+    return renderCanvas(todo, relations, nav, { ...actions, showAskAgent: showAskAgent() }, { groups, proposals: todo ? entry.approval.list(todo.id) : [], policy: entry.approval.getPolicy(), savedOrders: await sectionOrders(), resolveImage });
+  }
+
+  async function renderIndex(req, res) {
+    if (renderSpecialIndex(res)) return;
+    send(res, 200, 'text/html; charset=utf-8', await renderDefaultIndex(), { 'Content-Security-Policy': CSP });
   }
 
   const GET_HANDLERS = {
@@ -534,9 +549,9 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     '/digest-snapshot': serveDigestSnapshot,
     '/settings': serveSettings,
     '/': renderIndex,
-    '/page.css': serveStaticAsset,
-    '/page.js': serveStaticAsset,
-    '/settings.js': serveStaticAsset
+    '/page.css': (_req, res, path) => serveStaticAsset(res, path),
+    '/page.js': (_req, res, path) => serveStaticAsset(res, path),
+    '/settings.js': (_req, res, path) => serveStaticAsset(res, path)
   };
 
   // --- POST routes ---
@@ -570,30 +585,30 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     if (viewKey(normalizeView(payload.view)) !== viewKey(entry.view)) {
       throw new CanvasError('stale_selection', 'Select the proposal target again before reviewing changes');
     }
-    let result;
     if (path === '/proposals/policy') {
       entry.approval.setPolicy(payload.policy);
-      result = entry.approval.getPolicy();
-    } else if (path === '/proposals/create') {
-      result = await entry.approval.create({ todoId, changes: payload.changes, requestId: payload.requestId });
-    } else if (path === '/proposals/list') {
-      result = { proposals: entry.approval.list(todoId), canApply: typeof actions.assertWritable === 'function', policy: entry.approval.getPolicy() };
-    } else {
-      if (!entry.proposals.list(todoId).some(proposal => proposal.id === payload.proposalId)) {
-        throw new CanvasError('invalid_input', 'No proposal for this selection');
-      }
-      if (path === '/proposals/reject') {
-        result = entry.proposals.reject(payload.proposalId, payload.changeIds);
-      } else {
-        result = await entry.proposals.apply(payload.proposalId, payload.changeIds, {
-          assertWritable: typeof actions.assertWritable === 'function' ? async id => {
-            await actions.assertWritable(id);
-            if (entry.todoId !== todoId) throw new CanvasError('stale_selection', 'The selected todo changed before application');
-          } : undefined
-        });
-      }
-      entry.approval.noteManual(payload.proposalId, path === '/proposals/reject' ? 'rejected' : 'applied');
+      return send(res, 200, 'application/json', JSON.stringify(entry.approval.getPolicy()));
     }
+    if (path === '/proposals/create') {
+      const result = await entry.approval.create({ todoId, changes: payload.changes, requestId: payload.requestId });
+      return send(res, 200, 'application/json', JSON.stringify(result));
+    }
+    if (path === '/proposals/list') {
+      const result = { proposals: entry.approval.list(todoId), canApply: typeof actions.assertWritable === 'function', policy: entry.approval.getPolicy() };
+      return send(res, 200, 'application/json', JSON.stringify(result));
+    }
+    if (!entry.proposals.list(todoId).some(proposal => proposal.id === payload.proposalId)) {
+      throw new CanvasError('invalid_input', 'No proposal for this selection');
+    }
+    const result = path === '/proposals/reject'
+      ? entry.proposals.reject(payload.proposalId, payload.changeIds)
+      : await entry.proposals.apply(payload.proposalId, payload.changeIds, {
+        assertWritable: typeof actions.assertWritable === 'function' ? async id => {
+          await actions.assertWritable(id);
+          if (entry.todoId !== todoId) throw new CanvasError('stale_selection', 'The selected todo changed before application');
+        } : undefined
+      });
+    entry.approval.noteManual(payload.proposalId, path === '/proposals/reject' ? 'rejected' : 'applied');
     return send(res, 200, 'application/json', JSON.stringify(result));
   }
 
@@ -689,94 +704,128 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     }));
   }
 
-  async function handleTodoMutations(req, res, path, payload) {
+  async function handleTodoMutation(req, path, payload) {
     if (path === '/toggle') {
       const todoId = assertTodoId(entry.todoId);
       if (actions.assertWritable) await actions.assertWritable(todoId);
       setCriterionMet(todoId, payload.index, payload.met, workspaceRoot, entry.rootMode);
-    } else if (path === '/status') {
+      return;
+    }
+    if (path === '/status') {
       if (actions.setStatus) await actions.setStatus(assertTodoId(entry.todoId), payload.status);
       else setTodoStatus(entry.todoId, payload.status, workspaceRoot, entry.rootMode);
-    } else if (path === '/priority') {
+      return;
+    }
+    if (path === '/priority') {
       if (actions.setPriority) await actions.setPriority(assertTodoId(entry.todoId), payload.priority);
       else setTodoPriority(entry.todoId, payload.priority, workspaceRoot, entry.rootMode);
-    } else if (path === '/group') {
+      return;
+    }
+    if (path === '/group') {
       if (actions.setGroup) await actions.setGroup(assertTodoId(entry.todoId), payload.group);
       else setTodoGroup(entry.todoId, payload.group, workspaceRoot, entry.rootMode);
-    } else if (path === '/edit') {
-      const filePath = findTodoFile(entry.todoId, workspaceRoot, entry.rootMode);
-      if (!actions.edit || !filePath) throw new CanvasError('unsupported', 'Editing is not available here');
-      await actions.edit(filePath);
+      return;
     }
+    const filePath = findTodoFile(entry.todoId, workspaceRoot, entry.rootMode);
+    if (!actions.edit || !filePath) throw new CanvasError('unsupported', 'Editing is not available here');
+    await actions.edit(filePath);
+  }
+
+  async function handleTodoMutations(req, res, path, payload) {
+    await handleTodoMutation(req, path, payload);
     return send(res, 200, 'application/json', '{"success":true}');
   }
 
-  async function handleTodoMiscRoutes(req, res, path, payload) {
-    if (path === '/board-message') {
-      const scope = boardScope();
-      if (typeof payload.type !== 'string') throw new CanvasError('invalid_input', 'Expected a typed board message');
-      await actions.handleBoardMessage(scope, payload);
+  async function handleBoardMessage(req, res, payload) {
+    const scope = boardScope();
+    if (typeof payload.type !== 'string') throw new CanvasError('invalid_input', 'Expected a typed board message');
+    await actions.handleBoardMessage(scope, payload);
+    return send(res, 200, 'application/json', JSON.stringify({ success: true, view: entry.view }));
+  }
+
+  function handleTodoContext(res) {
+    const todo = loadTodo(assertTodoId(entry.todoId), workspaceRoot, entry.rootMode);
+    const relations = getRelations(entry.todoId, workspaceRoot, entry.rootMode);
+    return send(res, 200, 'application/json', JSON.stringify({
+      id: todo.id,
+      title: todo.title,
+      status: todo.status,
+      priority: todo.priority,
+      group: todo.group,
+      description: todo.description,
+      criteria: todo.criteria,
+      dependencies: relations.dependencies,
+      blockedBy: relations.blocked,
+      scannerEvidence: todo.scannerEvidence,
+      resumeContext: todo.resumeContext,
+      validation: todo.validation
+    }));
+  }
+
+  async function handleReturnBoard(res) {
+    if (!entry.returnTo || (!actions.returnToBoard && !hasBoard)) {
+      throw new CanvasError('unsupported', 'No board return action is available in this host');
+    }
+    if (hasBoard) {
+      navigate(entry, entry.returnTo);
       return send(res, 200, 'application/json', JSON.stringify({ success: true, view: entry.view }));
     }
-    if (path === '/context') {
-      const todo = loadTodo(assertTodoId(entry.todoId), workspaceRoot, entry.rootMode);
-      const relations = getRelations(entry.todoId, workspaceRoot, entry.rootMode);
-      return send(res, 200, 'application/json', JSON.stringify({
-        id: todo.id,
-        title: todo.title,
-        status: todo.status,
-        priority: todo.priority,
-        group: todo.group,
-        description: todo.description,
-        criteria: todo.criteria,
-        dependencies: relations.dependencies,
-        blockedBy: relations.blocked,
-        scannerEvidence: todo.scannerEvidence,
-        resumeContext: todo.resumeContext,
-        validation: todo.validation
-      }));
+    await actions.returnToBoard(entry.returnTo.scope);
+    return send(res, 200, 'application/json', JSON.stringify({ success: true }));
+  }
+
+  function handleNavigation(payload) {
+    if (payload.index !== undefined) {
+      selectHistorySlot(entry, payload.index);
+      return;
     }
-    if (path === '/return-board') {
-      if (!entry.returnTo || (!actions.returnToBoard && !hasBoard)) {
-        throw new CanvasError('unsupported', 'No board return action is available in this host');
-      }
-      if (hasBoard) {
-        navigate(entry, entry.returnTo);
-        return send(res, 200, 'application/json', JSON.stringify({ success: true, view: entry.view }));
-      }
-      await actions.returnToBoard(entry.returnTo.scope);
-    } else if (path === '/nav') {
-      if (payload.index !== undefined) {
-        selectHistorySlot(entry, payload.index);
-      } else if (payload.direction !== 'back' && payload.direction !== 'forward') {
-        throw new CanvasError('invalid_input', 'direction must be "back" or "forward"');
-      } else {
-        step(entry, payload.direction);
-      }
-    } else if (path === '/search') {
-      return send(res, 200, 'application/json', JSON.stringify(searchTodos(payload.query, workspaceRoot, entry.rootMode)));
-    } else {
-      const view = normalizeView(payload.view ?? payload.todoId);
-      assertViewSupported(entry, view);
-      if (view.kind === 'todo' && !findTodoFile(view.todoId, workspaceRoot, entry.rootMode)) {
-        throw new CanvasError('todo_not_found', `Todo ${view.todoId} not found`);
-      }
-      navigate(entry, view);
+    if (payload.direction !== 'back' && payload.direction !== 'forward') {
+      throw new CanvasError('invalid_input', 'direction must be "back" or "forward"');
     }
+    step(entry, payload.direction);
+  }
+
+  function handleTodoNavigation(payload) {
+    const view = normalizeView(payload.view ?? payload.todoId);
+    assertViewSupported(entry, view);
+    if (view.kind === 'todo' && !findTodoFile(view.todoId, workspaceRoot, entry.rootMode)) {
+      throw new CanvasError('todo_not_found', `Todo ${view.todoId} not found`);
+    }
+    navigate(entry, view);
+  }
+
+  async function handleTodoMiscRoutes(req, res, path, payload) {
+    if (path === '/board-message') return handleBoardMessage(req, res, payload);
+    if (path === '/context') return handleTodoContext(res);
+    if (path === '/return-board') return handleReturnBoard(res);
+    if (path === '/nav') handleNavigation(payload);
+    else if (path === '/search') return send(res, 200, 'application/json', JSON.stringify(searchTodos(payload.query, workspaceRoot, entry.rootMode)));
+    else handleTodoNavigation(payload);
     return send(res, 200, 'application/json', '{"success":true}');
   }
 
   // --- dispatcher and error layer ---
 
-  function sendError(req, res, path, e) {
-    const status = e instanceof CanvasError || e instanceof SyntaxError ? 400 : 500;
-    const text = e instanceof Error ? e.message : 'Server error';
-    if (req.method === 'GET' && path === '/') {
-      // page.js polls /version, so this page recovers once the view changes.
-      send(res, status, 'text/html; charset=utf-8', `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/page.css"></head><body><main class="empty"><h1>Agendo Work Session</h1><p class="error" role="alert">${escapeHtml(text)}</p><p id="status-message" role="status" aria-live="polite"></p></main><script src="/page.js"></script></body></html>`, { 'Content-Security-Policy': CSP });
-    } else {
-      send(res, status, 'text/plain', text);
+  async function handleGetRequest(req, res, path) {
+    if (path.startsWith('/asset/')) return serveAsset(req, res, path);
+    const handler = Object.hasOwn(GET_HANDLERS, path) ? GET_HANDLERS[path] : undefined;
+    if (handler) return handler(req, res, path);
+    notFound(res);
+  }
+
+  async function handlePostRequest(req, res, path) {
+    if (path === '/settings/action') return serveSettingsAction(req, res);
+    if (!WRITE_ROUTES.has(path)) {
+      notFound(res);
+      return;
     }
+    // The custom header forces a CORS preflight, so other web pages cannot trigger writes.
+    if (req.headers['x-agendo-canvas'] !== '1') {
+      forbidden(res);
+      return;
+    }
+    const payload = await readJsonPayload(req);
+    return handleWriteRoute(req, res, path, payload);
   }
 
   async function route(req, res) {
@@ -796,27 +845,8 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
       return;
     }
     try {
-      if (req.method === 'GET') {
-        if (path.startsWith('/asset/')) return await serveAsset(req, res, path);
-        const handler = Object.hasOwn(GET_HANDLERS, path) ? GET_HANDLERS[path] : undefined;
-        if (handler) return await handler(req, res, path);
-        notFound(res);
-        return;
-      }
-      if (req.method === 'POST') {
-        if (path === '/settings/action') return await serveSettingsAction(req, res);
-        if (!WRITE_ROUTES.has(path)) {
-          notFound(res);
-          return;
-        }
-        // The custom header forces a CORS preflight, so other web pages cannot trigger writes.
-        if (req.headers['x-agendo-canvas'] !== '1') {
-          forbidden(res);
-          return;
-        }
-        const payload = await readJsonPayload(req);
-        return await handleWriteRoute(req, res, path, payload);
-      }
+      if (req.method === 'GET') return await handleGetRequest(req, res, path);
+      if (req.method === 'POST') return await handlePostRequest(req, res, path);
       notFound(res);
     } catch (e) {
       sendError(req, res, path, e);

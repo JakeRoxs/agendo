@@ -78,7 +78,7 @@ function rewriteFrontmatterField(content, key, value) {
   }
   let found = false;
   for (let i = 1; i < end; i++) {
-    if (new RegExp(`^${key}\\s*:`).test(lines[i])) {
+    if (new RegExp(String.raw`^${key}\s*:`).test(lines[i])) {
       lines[i] = `${key}: ${value}`;
       found = true;
       break;
@@ -99,82 +99,60 @@ function yamlScalar(value) {
 /** Ensure a tag is present in the frontmatter `tags` list.
  * Supports flow-style (`tags: [a, b]`) and block-style (`tags:\n  - a`) tags.
  */
+function parseBlockTags(lines, firstItem) {
+  const tags = [];
+  let index = firstItem;
+  while (index < lines.length) {
+    const itemLine = lines[index].trimStart();
+    if (!itemLine.startsWith('-')) break;
+    const item = itemLine.slice(1).trim();
+    if (item) tags.push(item);
+    index++;
+  }
+  return { tags, count: index - firstItem };
+}
+
+function parseTagValues(value, lines, tagsLineIndex) {
+  if (value.startsWith('[')) {
+    return {
+      tags: value.slice(1, -1).split(',').map((item) => item.trim()).filter(Boolean),
+      blockItemCount: 0,
+    };
+  }
+  if (value) return { tags: [value], blockItemCount: 0 };
+
+  const firstItem = tagsLineIndex + 1;
+  const nextLine = lines[firstItem];
+  if (!nextLine?.trimStart().startsWith('-')) {
+    return { tags: [], blockItemCount: 0 };
+  }
+  return { ...parseBlockTags(lines, firstItem) };
+}
+
 function ensureTag(content, tag) {
   const { data, body } = splitFrontmatter(content);
   if (!data) return content;
 
   const eol = eolOf(content);
   const lines = data.split(eol);
-  const tagsLineIndex = lines.findIndex((line) => /^tags\s*:/.test(line));
+  const tagsLineIndex = lines.findIndex((line) => line.startsWith('tags') && line.slice(4).trimStart().startsWith(':'));
   if (tagsLineIndex === -1) {
-    // No tags field: add one with the new tag
     lines.push(`tags: [${yamlScalar(tag)}]`);
     return `---${eol}${lines.join(eol)}${eol}---${eol}${body}`;
   }
 
-  const tagsLine = lines[tagsLineIndex];
-  const match = tagsLine.match(/^tags\s*:\s*(.*)$/);
-  if (!match) return content;
-
-  const value = match[1].trim();
-  let tags;
-  let format;
-  let blockItemCount = 0;
-
-  if (value.startsWith('[')) {
-    // Flow-style
-    tags = value.slice(1, -1).split(',').map((s) => s.trim()).filter((s) => s.length > 0);
-    format = 'flow';
-  } else if (value === '') {
-    // Empty value - check next lines for block-style
-    const nextLine = lines[tagsLineIndex + 1];
-    if (nextLine && /^(-|\s*-)/.test(nextLine)) {
-      // Block-style: read existing items so they are preserved
-      tags = [];
-      format = 'block';
-      let idx = tagsLineIndex + 1;
-      while (idx < lines.length && /^\s*-/.test(lines[idx])) {
-        const item = lines[idx].match(/^\s*-\s*(.+)$/);
-        if (item) {
-          tags.push(item[1].trim());
-          blockItemCount++;
-        }
-        idx++;
-      }
-    } else {
-      tags = [];
-      format = 'scalar';
-    }
-  } else {
-    // Scalar
-    tags = [value];
-    format = 'scalar';
-  }
-
-  // Add cancelled if not present
-  if (!tags.some((t) => t.replace(/["']/g, '') === tag)) {
-    tags.push(tag);
-  }
-
-  // Write back — always serialize as flow-style for safe, round-trippable output
-  let newTagsLine = `tags: [${tags.map((t) => yamlScalar(t)).join(', ')}]`;
-
-  // Replace the tags line
-  lines[tagsLineIndex] = newTagsLine;
-
-  // Remove original block-style item lines so they are not duplicated
-  if (format === 'block' && blockItemCount > 0) {
-    lines.splice(tagsLineIndex + 1, blockItemCount);
-  }
-
-  // Reassemble full document: frontmatter delimiters + modified data + body
+  const tagsValue = lines[tagsLineIndex].slice(lines[tagsLineIndex].indexOf(':') + 1).trim();
+  const { tags, blockItemCount } = parseTagValues(tagsValue, lines, tagsLineIndex);
+  if (!tags.some((item) => item.replace(/["']/g, '') === tag)) tags.push(tag);
+  lines[tagsLineIndex] = `tags: [${tags.map((item) => yamlScalar(item)).join(', ')}]`;
+  if (blockItemCount > 0) lines.splice(tagsLineIndex + 1, blockItemCount);
   return `---${eol}${lines.join(eol)}${eol}---${eol}${body}`;
 }
 
 /** Insert the contextual cancelled banner directly under the `# title`. */
 function insertCancelledBanner(content, todo) {
   if (CANCELLED_BANNER_RE.test(content)) return content;
-  const supersede = todo && todo.supersededBy ? ` / SUPERSEDED by [${todo.supersededBy}]` : '';
+  const supersede = todo?.supersededBy ? ` / SUPERSEDED by [${todo.supersededBy}]` : '';
   const banner = `> **CANCELLED${supersede}**`;
   const lines = content.split('\n');
   const headingIndex = lines.findIndex((line) => line.startsWith('# '));

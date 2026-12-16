@@ -860,6 +860,99 @@ describe('Todo validation warnings', () => {
   });
 });
 
+describe('Resume context scan block rendering', () => {
+  const baseTodo = {
+    id: '001',
+    title: 'Test Todo',
+    status: 'pending',
+    priority: 'p3',
+    criteria: [],
+    workLog: [],
+    description: '',
+    scannerEvidence: null,
+    resumeContext: null,
+    triage: [],
+    dependencies: [],
+    scan: { source: undefined, scope: undefined, grouping: undefined, target: undefined, refreshedAt: undefined, reviewRequired: false }
+  };
+  const wellFormedBlock = [
+    '<!-- agendo:scan-resume:start -->',
+    '**Current state:** Scanner results retrieved at 2026-12-14T09:58:29.991Z. Scanner findings: 0 resolved, 0 open, 1 unknown.',
+    '**Next step:** Verify the remaining findings against the scanner before completing this todo.',
+    '<!-- agendo:scan-resume:end -->'
+  ].join('\n');
+
+  it('renders a well-formed scan block with labeled Current state and Next step', () => {
+    const todo = { ...baseTodo, resumeContext: wellFormedBlock };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('scan-resume'), 'Should use the dedicated scan-resume styling');
+    assert.match(html, /<div class="scan-resume">/, 'The scan block must render as HTML, not escaped markup');
+    assert.ok(html.includes('Scanner-managed status'), 'Should show the block heading');
+    assert.ok(html.includes('Current state'), 'Should show the Current state label');
+    assert.ok(html.includes('Next step'), 'Should show the Next step label');
+    assert.ok(html.includes('Verify the remaining findings'), 'Should render the next step content');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Marker comments must not be visible');
+  });
+
+  it('renders user-authored context alongside the scan block', () => {
+    const todo = { ...baseTodo, resumeContext: `Picked up after review.\n\n${wellFormedBlock}\n\nNext: ask for sign-off.` };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Picked up after review'), 'User text before the block must render');
+    assert.ok(html.includes('ask for sign-off'), 'User text after the block must render');
+    assert.ok(html.includes('scan-resume'), 'Block still renders specially');
+  });
+
+  it('keeps unknown block lines readable', () => {
+    const todo = { ...baseTodo, resumeContext: [
+      '<!-- agendo:scan-resume:start -->',
+      '**Current state:** Some state.',
+      'Unrecognized note line that the importer added.',
+      '<!-- agendo:scan-resume:end -->'
+    ].join('\n') };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Unrecognized note line that the importer added.'), 'Unknown lines must remain readable');
+  });
+
+  it('falls back to generic rendering when the block is unclosed', () => {
+    const todo = { ...baseTodo, resumeContext: 'User note.\n\n<!-- agendo:scan-resume:start -->\n**Current state:** State without close.\n**Next step:** Next step text.' };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(!html.includes('scan-resume'), 'Malformed block must not use special styling');
+    assert.ok(html.includes('User note'), 'Content must not be lost');
+    assert.ok(html.includes('State without close'), 'Current state text must remain readable');
+    assert.ok(html.includes('Next step text'), 'Next step text must remain readable');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Marker comments must not be visible in the fallback');
+  });
+
+  it('falls back to generic rendering when only an end marker exists', () => {
+    const todo = { ...baseTodo, resumeContext: 'Orphaned block.\n<!-- agendo:scan-resume:end -->\nMore text.' };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Orphaned block') && html.includes('More text'), 'Both segments must remain readable');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Stray end marker must not be visible');
+  });
+
+  it('falls back to generic rendering when marker pairs are duplicated', () => {
+    const todo = { ...baseTodo, resumeContext: [
+      '<!-- agendo:scan-resume:start -->',
+      'First block.',
+      '<!-- agendo:scan-resume:start -->',
+      'Second block.',
+      '<!-- agendo:scan-resume:end -->'
+    ].join('\n') };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(!html.includes('scan-resume'), 'Malformed duplicate markers must not use special styling');
+    assert.ok(html.includes('First block') && html.includes('Second block'), 'All block content must remain readable');
+    assert.ok(!html.includes('agendo:scan-resume'), 'Marker comments must not be visible');
+  });
+
+  it('renders plain resume context unchanged', () => {
+    const todo = { ...baseTodo, resumeContext: 'Plain user context.\n\n- Bullet point' };
+    const html = renderCanvas(todo, null, null, {}, { groups: [] });
+    assert.ok(html.includes('Plain user context'), 'Plain context renders');
+    assert.ok(html.includes('<ul>'), 'Markdown still renders');
+    assert.ok(!html.includes('scan-resume'), 'No special styling without markers');
+  });
+});
+
 describe('Todo search endpoint', () => {
   const searchRoot = mkdtempSync(join(tmpdir(), 'agendo-search-'));
   const todosRoot = join(searchRoot, 'docs', 'todos');

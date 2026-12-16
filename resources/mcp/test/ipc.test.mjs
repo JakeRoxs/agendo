@@ -25,11 +25,13 @@ class FakeSocket {
     this.written = [];
   }
   on(event, listener) {
-    (this.listeners[event] ??= []).push(listener);
+    if (!this.listeners[event]) this.listeners[event] = [];
+    this.listeners[event].push(listener);
     return this;
   }
   once(event, listener) {
-    (this.listeners[event] ??= []).push(listener);
+    if (!this.listeners[event]) this.listeners[event] = [];
+    this.listeners[event].push(listener);
     return this;
   }
   emit(event, ...args) {

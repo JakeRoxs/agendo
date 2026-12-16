@@ -30,6 +30,6 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["src/**/*.ts", "*.json", ".github/workflows/*.yml", "*.md"]
+    "includes": ["src/**/*.ts", "resources/**/*.{js,mjs,css}", "!resources/mcp/server.bundle.mjs", "*.json", ".github/workflows/*.yml", "*.md"]
   }
 }
