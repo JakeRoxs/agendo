@@ -252,19 +252,20 @@ suite("SkillManager ensureBundledInstalled", () => {
     assert.strictEqual(fs.existsSync(path.join(installDir(), "subagent-workflow.md")), false);
   });
 
-  test("discovers symlinked file payloads", async function (this: Mocha.Context) {
-    if (process.platform === "win32") this.skip();
-    writeInstalled({ version: "0.9.0" });
-    const target = path.join(bundledDir, "references", "linked-guide.md");
-    fs.writeFileSync(target, "symlink target contents");
-    fs.symlinkSync(target, path.join(bundledDir, "references", "symlinked-guide.md"));
+  if (process.platform !== "win32") {
+    test("discovers symlinked file payloads", async () => {
+      writeInstalled({ version: "0.9.0" });
+      const target = path.join(bundledDir, "references", "linked-guide.md");
+      fs.writeFileSync(target, "symlink target contents");
+      fs.symlinkSync(target, path.join(bundledDir, "references", "symlinked-guide.md"));
 
-    assert.strictEqual(await manager().ensureBundledInstalled(), true);
-    assert.strictEqual(
-      fs.readFileSync(path.join(installDir(), "references", "symlinked-guide.md"), "utf8"),
-      "symlink target contents",
-    );
-  });
+      assert.strictEqual(await manager().ensureBundledInstalled(), true);
+      assert.strictEqual(
+        fs.readFileSync(path.join(installDir(), "references", "symlinked-guide.md"), "utf8"),
+        "symlink target contents",
+      );
+    });
+  }
 
   test("copies expected assets alongside the payload", async () => {
     writeInstalled({ version: "0.9.0" });
