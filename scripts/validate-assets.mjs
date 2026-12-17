@@ -28,6 +28,7 @@ const required = [
 ];
 
 const versionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const versionCore = versionPattern.source.slice(1, -1); // strip ^ and $ anchors
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 
 function readMetadata(file, name) {
@@ -41,61 +42,59 @@ function readMetadata(file, name) {
   return metadata;
 }
 
-function validateReleaseReferences(skillMeta, canvasMeta) {
-  const pkg = JSON.parse(read('package.json'));
-  const readme = read('README.md');
-  const changelog = read('CHANGELOG.md');
+// Literal regexes; the changelog regexes interpolate a fixed core via String.raw.
+// Badge captures are greedy with a deterministic `-label.svg` suffix so the
+// engine cannot backtrack ambiguously over the version token.
+const badgeRegexes = {
+  extension: /badge\/extension-([^<>\s)]+)-[a-z]+\.svg/,
+  skill: /badge\/skill-([^<>\s)]+)-[a-z]+\.svg/,
+  canvas: /badge\/canvas-([^<>\s)]+)-[a-z]+\.svg/,
+};
 
-  // --- README badge checks ---
-  const versionCore = versionPattern.source.slice(1, -1); // strip ^ and $ anchors
-  const badges = {};
-  for (const type of ['extension', 'skill', 'canvas']) {
-    const regex = new RegExp(`badge/${type}-(.+?)-[a-z]+\\.svg`);
-    const match = readme.match(regex);
-    badges[type] = match?.[1] ?? null;
+const changelogHeadingRegex = new RegExp(String.raw`## \[(${versionCore})\]`);
+const skillMentionRegex = new RegExp(String.raw`Agendo skill \*\*(${versionCore})\*\*`);
+const canvasMentionRegex = new RegExp(String.raw`work-session canvas \*\*(${versionCore})\*\*`);
+
+const externalLinkRegex = /^(?:https?:|mailto:|#)/i;
+const frontmatterRegex = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+function extractBadgeVersion(readme, type) {
+  const match = badgeRegexes[type].exec(readme);
+  return match ? match[1] : null;
+}
+
+function validateBadge(readme, type, expected, source) {
+  const actual = extractBadgeVersion(readme, type);
+  if (actual == null) {
+    throw new Error(`README: missing ${type} version badge`);
   }
-
-  const badgeChecks = [
-    ['extension', pkg.version, 'package.json'],
-    ['skill', skillMeta.version, '.skill-meta.json'],
-    ['canvas', canvasMeta.version, '.canvas-meta.json'],
-  ];
-  for (const [type, expected, source] of badgeChecks) {
-    const actual = badges[type];
-    if (actual == null) {
-      throw new Error(`README: missing ${type} version badge`);
-    }
-    if (!versionPattern.test(actual)) {
-      throw new Error(`README: ${type} badge version "${actual}" is not a valid semver string`);
-    }
-    if (actual !== expected) {
-      throw new Error(
-        `README: ${type} badge version "${actual}" does not match ${source} version "${expected}"`,
-      );
-    }
+  if (!versionPattern.test(actual)) {
+    throw new Error(`README: ${type} badge version "${actual}" is not a valid semver string`);
   }
-
-  // --- Top changelog section checks ---
-  const sections = changelog.split(/(?=## \[\d)/);
-  const topSection = sections[1];
-  if (!topSection) {
-    throw new Error('CHANGELOG: no release sections found');
+  if (actual !== expected) {
+    throw new Error(
+      `README: ${type} badge version "${actual}" does not match ${source} version "${expected}"`,
+    );
   }
+}
 
-  const headingMatch = topSection.match(new RegExp(`## \\[(${versionCore})\\]`));
+function validateBadges(readme, skillMeta, canvasMeta) {
+  const pkgVersion = JSON.parse(read('package.json')).version;
+  validateBadge(readme, 'extension', pkgVersion, 'package.json');
+  validateBadge(readme, 'skill', skillMeta.version, '.skill-meta.json');
+  validateBadge(readme, 'canvas', canvasMeta.version, '.canvas-meta.json');
+}
+
+function parseChangelogHeading(topSection) {
+  const headingMatch = changelogHeadingRegex.exec(topSection);
   if (!headingMatch) {
     throw new Error('CHANGELOG: top section missing version heading');
   }
-  const topVersion = headingMatch[1];
-  if (topVersion !== pkg.version) {
-    throw new Error(
-      `CHANGELOG: top section version "${topVersion}" does not match package.json version "${pkg.version}"`,
-    );
-  }
+  return headingMatch[1];
+}
 
-  const skillMention = topSection.match(
-    new RegExp(`Agendo skill \\*\\*(${versionCore})\\*\\*`),
-  );
+function validateSkillChangelogMention(topSection, skillMeta) {
+  const skillMention = skillMentionRegex.exec(topSection);
   // A component unchanged since the previous extension release need not be
   // repeated in the summary; if mentioned, it must match bundled metadata.
   if (skillMention && skillMention[1] !== skillMeta.version) {
@@ -103,10 +102,10 @@ function validateReleaseReferences(skillMeta, canvasMeta) {
       `CHANGELOG: top section skill version "${skillMention[1]}" does not match .skill-meta.json version "${skillMeta.version}"`,
     );
   }
+}
 
-  const canvasMention = topSection.match(
-    new RegExp(`work-session canvas \\*\\*(${versionCore})\\*\\*`),
-  );
+function validateCanvasChangelogMention(topSection, canvasMeta) {
+  const canvasMention = canvasMentionRegex.exec(topSection);
   if (!canvasMention) {
     throw new Error(
       `CHANGELOG: top section missing "work-session canvas **${canvasMeta.version}**" summary`,
@@ -119,27 +118,62 @@ function validateReleaseReferences(skillMeta, canvasMeta) {
   }
 }
 
-function validateSources() {
+function validateChangelog(changelog, pkgVersion, skillMeta, canvasMeta) {
+  const sections = changelog.split(/(?=## \[\d)/);
+  const topSection = sections[1];
+  if (!topSection) {
+    throw new Error('CHANGELOG: no release sections found');
+  }
+
+  const topVersion = parseChangelogHeading(topSection);
+  if (topVersion !== pkgVersion) {
+    throw new Error(
+      `CHANGELOG: top section version "${topVersion}" does not match package.json version "${pkgVersion}"`,
+    );
+  }
+
+  validateSkillChangelogMention(topSection, skillMeta);
+  validateCanvasChangelogMention(topSection, canvasMeta);
+}
+
+function validateReleaseReferences(skillMeta, canvasMeta) {
+  const pkg = JSON.parse(read('package.json'));
+  const readme = read('README.md');
+  const changelog = read('CHANGELOG.md');
+
+  validateBadges(readme, skillMeta, canvasMeta);
+  validateChangelog(changelog, pkg.version, skillMeta, canvasMeta);
+}
+
+function validateRequiredAssets() {
   for (const file of required) {
     if (!statSync(new URL(`../${file}`, import.meta.url), { throwIfNoEntry: false })?.isFile()) {
       throw new Error(`Missing required asset: ${file}`);
     }
   }
+}
 
-  const skillMeta = readMetadata(`${skill}/.skill-meta.json`, 'agendo');
-  const canvasMeta = readMetadata(`${canvas}/.canvas-meta.json`, 'agendo-work-session');
-  const canvasManifest = readMetadata(`${canvas}/copilot-extension.json`, canvasMeta.name);
-  for (const [file, metadata] of [[`${skill}/.skill-meta.json`, skillMeta], [`${canvas}/.canvas-meta.json`, canvasMeta]]) {
+function validateComponentVersions(skillMeta, canvasMeta) {
+  for (const [file, metadata] of [
+    [`${skill}/.skill-meta.json`, skillMeta],
+    [`${canvas}/.canvas-meta.json`, canvasMeta],
+  ]) {
     if (typeof metadata.version !== 'string' || !versionPattern.test(metadata.version)) {
       throw new Error(`${file}: invalid component version "${metadata.version}"`);
     }
   }
+}
+
+function validateCanvasManifest(canvasMeta) {
+  const canvasManifest = readMetadata(`${canvas}/copilot-extension.json`, canvasMeta.name);
   // The manifest version describes the Copilot format, independently of the component version.
   if (!Number.isInteger(canvasManifest.version) || canvasManifest.version < 1) {
     throw new Error(`${canvas}/copilot-extension.json: expected a positive integer manifest version`);
   }
+}
 
-  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(read(`${skill}/SKILL.md`))?.[1];
+function validateSkillFrontmatter(skillMeta) {
+  const frontmatter = frontmatterRegex.exec(read(`${skill}/SKILL.md`))?.[1];
   if (!frontmatter) throw new Error(`${skill}/SKILL.md: missing frontmatter`);
   for (const field of ['name', 'version']) {
     const entries = frontmatter.split(/\r?\n/).filter(line => line.startsWith(`${field}:`));
@@ -148,19 +182,68 @@ function validateSources() {
       throw new Error(`${skill}/SKILL.md: expected one ${field} matching .skill-meta.json ("${skillMeta[field]}"), found "${value}"`);
     }
   }
+}
 
-  for (const file of required.filter(file => file.startsWith(`${skill}/`) && file.endsWith('.md'))) {
-    const markdown = read(file);
-    for (const [, target] of markdown.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
-      if (/^(?:https?:|mailto:|#)/i.test(target)) continue;
-      const relativeTarget = target.split('#', 1)[0];
-      if (!relativeTarget) continue;
-      const resolved = new URL(relativeTarget, new URL(`../${file}`, import.meta.url));
-      if (!statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
-        throw new Error(`${file}: broken relative Markdown link "${target}"`);
-      }
+// Linear-time replacement for the regex `\[[^\]]+\]\(([^)]+)\)`: walks the
+// text once, finding `[label](target)` spans without backtracking.
+function findMarkdownLinkTargets(markdown) {
+  const targets = [];
+  let index = 0;
+  while (index < markdown.length) {
+    const labelStart = markdown.indexOf('[', index);
+    if (labelStart === -1) break;
+    const labelEnd = markdown.indexOf(']', labelStart + 1);
+    if (labelEnd === -1) break;
+    if (labelEnd === labelStart + 1) {
+      // Empty label `[](...)` is not a link; the original regex required a
+      // non-empty label.
+      index = labelEnd + 1;
+      continue;
+    }
+    if (markdown[labelEnd + 1] !== '(') {
+      index = labelEnd + 1;
+      continue;
+    }
+    const targetStart = labelEnd + 2;
+    const targetEnd = markdown.indexOf(')', targetStart);
+    if (targetEnd === -1) break;
+    if (targetEnd > targetStart) {
+      targets.push(markdown.slice(targetStart, targetEnd));
+    }
+    index = targetEnd + 1;
+  }
+  return targets;
+}
+
+function validateMarkdownLinks(file) {
+  const markdown = read(file);
+  for (const target of findMarkdownLinkTargets(markdown)) {
+    if (externalLinkRegex.test(target)) continue;
+    const relativeTarget = target.split('#', 1)[0];
+    if (!relativeTarget) continue;
+    const resolved = new URL(relativeTarget, new URL(`../${file}`, import.meta.url));
+    if (!statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`${file}: broken relative Markdown link "${target}"`);
     }
   }
+}
+
+function validateSkillMarkdownLinks() {
+  for (const file of required.filter(file => file.startsWith(`${skill}/`) && file.endsWith('.md'))) {
+    validateMarkdownLinks(file);
+  }
+}
+
+function validateSources() {
+  validateRequiredAssets();
+
+  const skillMeta = readMetadata(`${skill}/.skill-meta.json`, 'agendo');
+  const canvasMeta = readMetadata(`${canvas}/.canvas-meta.json`, 'agendo-work-session');
+  validateComponentVersions(skillMeta, canvasMeta);
+  validateCanvasManifest(canvasMeta);
+
+  validateSkillFrontmatter(skillMeta);
+  validateSkillMarkdownLinks();
 
   validateReleaseReferences(skillMeta, canvasMeta);
 }
