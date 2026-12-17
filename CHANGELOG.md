@@ -3,6 +3,7 @@
 All notable changes to the Agendo extension are documented here.
 
 ## [0.3.9] - Unreleased
+Includes work-session canvas **0.1.26**
 
 ### Changed
 

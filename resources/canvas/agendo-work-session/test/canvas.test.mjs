@@ -599,6 +599,11 @@ describe('Acceptance criteria layout', () => {
     assert.match(css, /\.criteria-list\s+label\s*\{[^}]*display:\s*flex/);
     assert.match(css, /\.criteria-list\s+input\[type="checkbox"\]\s*\{[^}]*width:\s*18px[^}]*height:\s*18px[^}]*flex-shrink:\s*0/);
   });
+
+  it('allows acceptance-criteria text to wrap inside narrow panels', () => {
+    const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+    assert.match(css, /\.criteria-list\s+label\s+span\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/);
+  });
 });
 
 describe('Navigation and filter actions', () => {

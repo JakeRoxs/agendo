@@ -41,6 +41,84 @@ function readMetadata(file, name) {
   return metadata;
 }
 
+function validateReleaseReferences(skillMeta, canvasMeta) {
+  const pkg = JSON.parse(read('package.json'));
+  const readme = read('README.md');
+  const changelog = read('CHANGELOG.md');
+
+  // --- README badge checks ---
+  const versionCore = versionPattern.source.slice(1, -1); // strip ^ and $ anchors
+  const badges = {};
+  for (const type of ['extension', 'skill', 'canvas']) {
+    const regex = new RegExp(`badge/${type}-(.+?)-[a-z]+\\.svg`);
+    const match = readme.match(regex);
+    badges[type] = match?.[1] ?? null;
+  }
+
+  const badgeChecks = [
+    ['extension', pkg.version, 'package.json'],
+    ['skill', skillMeta.version, '.skill-meta.json'],
+    ['canvas', canvasMeta.version, '.canvas-meta.json'],
+  ];
+  for (const [type, expected, source] of badgeChecks) {
+    const actual = badges[type];
+    if (actual == null) {
+      throw new Error(`README: missing ${type} version badge`);
+    }
+    if (!versionPattern.test(actual)) {
+      throw new Error(`README: ${type} badge version "${actual}" is not a valid semver string`);
+    }
+    if (actual !== expected) {
+      throw new Error(
+        `README: ${type} badge version "${actual}" does not match ${source} version "${expected}"`,
+      );
+    }
+  }
+
+  // --- Top changelog section checks ---
+  const sections = changelog.split(/(?=## \[\d)/);
+  const topSection = sections[1];
+  if (!topSection) {
+    throw new Error('CHANGELOG: no release sections found');
+  }
+
+  const headingMatch = topSection.match(new RegExp(`## \\[(${versionCore})\\]`));
+  if (!headingMatch) {
+    throw new Error('CHANGELOG: top section missing version heading');
+  }
+  const topVersion = headingMatch[1];
+  if (topVersion !== pkg.version) {
+    throw new Error(
+      `CHANGELOG: top section version "${topVersion}" does not match package.json version "${pkg.version}"`,
+    );
+  }
+
+  const skillMention = topSection.match(
+    new RegExp(`Agendo skill \\*\\*(${versionCore})\\*\\*`),
+  );
+  // A component unchanged since the previous extension release need not be
+  // repeated in the summary; if mentioned, it must match bundled metadata.
+  if (skillMention && skillMention[1] !== skillMeta.version) {
+    throw new Error(
+      `CHANGELOG: top section skill version "${skillMention[1]}" does not match .skill-meta.json version "${skillMeta.version}"`,
+    );
+  }
+
+  const canvasMention = topSection.match(
+    new RegExp(`work-session canvas \\*\\*(${versionCore})\\*\\*`),
+  );
+  if (!canvasMention) {
+    throw new Error(
+      `CHANGELOG: top section missing "work-session canvas **${canvasMeta.version}**" summary`,
+    );
+  }
+  if (canvasMention[1] !== canvasMeta.version) {
+    throw new Error(
+      `CHANGELOG: top section canvas version "${canvasMention[1]}" does not match .canvas-meta.json version "${canvasMeta.version}"`,
+    );
+  }
+}
+
 function validateSources() {
   for (const file of required) {
     if (!statSync(new URL(`../${file}`, import.meta.url), { throwIfNoEntry: false })?.isFile()) {
@@ -83,6 +161,8 @@ function validateSources() {
       }
     }
   }
+
+  validateReleaseReferences(skillMeta, canvasMeta);
 }
 
 const MCP_BUNDLE = 'extension/resources/mcp/server.bundle.mjs';

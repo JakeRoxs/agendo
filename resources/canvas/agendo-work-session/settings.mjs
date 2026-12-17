@@ -48,7 +48,8 @@ function boardSettings(boards) {
  * One component (skill or canvas) in the settings page. Status comes from the
  * normalized server contract: `known` gates explicit unknown state, and the
  * availability flags drive the bundled/source update actions without any
- * client-side version comparison.
+ * client-side version comparison. The summary line states the overall status
+ * in human-readable form; the list below keeps the version details.
  */
 function componentSection(name, title, status) {
   const known = Boolean(status) && status.known !== false;
@@ -61,40 +62,63 @@ function componentSection(name, title, status) {
   const sourceUrl = status?.sourceUrl || 'not configured';
   const sourceError = status?.sourceError || '';
 
-  const notes = componentNotes(status, bundledText);
   const actions = componentActions(name, status);
 
   return `<section class="settings-component">
     <h3>${escapeHtml(title)}</h3>
+    <p class="settings-hint">${escapeHtml(componentStatusText(status))}</p>
     <dl>
       <dt>Installed</dt><dd>${escapeHtml(installedText)}</dd>
       <dt>Bundled (in extension)</dt><dd>${escapeHtml(bundledText)}</dd>
       <dt>Configured source</dt><dd>${escapeHtml(sourceUrl)}</dd>
       <dt>Source version</dt><dd>${escapeHtml(sourceText)}${sourceError ? ` — ${escapeHtml(sourceError)}` : ''}</dd>
     </dl>
-    ${notes.length ? `<p class="settings-hint">${notes.map(note => escapeHtml(note)).join('. ')}</p>` : ''}
     <div class="settings-actions">${actions.join('')}</div>
   </section>`;
 }
 
-function componentNotes(status, bundledText) {
-  const notes = [];
-  if (status?.bundledUpdateAvailable) notes.push(`Bundled ${bundledText} available`);
-  if (status?.sourceUpdateAvailable) {
-    const sourceVersion = status.sourceVersion ? `v${status.sourceVersion}` : '?';
-    notes.push(`Source ${sourceVersion} available`);
+/**
+ * Human-readable status summary derived only from the server's normalized
+ * flags — never a client-side version comparison. Distinguishes unknown,
+ * bundled update available, source update available, up to date, and not
+ * installed; the configured-source state is left to the detail list.
+ */
+function componentStatusText(status) {
+  if (!status || status.known === false) {
+    return 'Update status unknown. Check for updates to refresh.';
   }
-  return notes;
+  if (status.bundledUpdateAvailable) {
+    return `Update available: bundled v${status.bundledVersion} is newer than installed v${status.installedVersion}.`;
+  }
+  if (status.sourceUpdateAvailable) {
+    return `Update available from your configured source: v${status.sourceVersion ?? '?'}.`;
+  }
+  if (status.installed === true) {
+    let sourceStatus = ' No update source is configured.';
+    if (status.sourceUrl && status.sourceError) sourceStatus = ' The configured source could not be checked.';
+    else if (status.sourceUrl && status.sourceVersion) sourceStatus = ' No newer checked source version is available.';
+    else if (status.sourceUrl) sourceStatus = ' The configured source has not been checked.';
+    return `Bundled version is current — installed v${status.installedVersion ?? '?'}.${sourceStatus}`;
+  }
+  return 'Not installed.';
 }
 
 function componentActions(name, status) {
-  const actions = [`<a href="#" data-action="check-source" data-component="${name}">Review versions</a>`];
+  const actions = [`<a href="#" data-action="check-source" data-component="${name}">Check for updates</a>`];
+  const installed = status?.installed === true;
   if (status?.bundledVersion) {
-    const label = status.bundledUpdateAvailable ? 'Update to bundled' : 'Install bundled';
+    const version = ` v${status.bundledVersion}`;
+    let label;
+    if (status.bundledUpdateAvailable) label = `Update to bundled${version}`;
+    else if (installed) label = `Reinstall bundled${version}`;
+    else label = `Install bundled${version}`;
     actions.push(`<a href="#" data-action="install-bundled" data-component="${name}">${label}</a>`);
   }
   if (status?.sourceUrl || status?.sourceUpdateAvailable) {
-    const label = status.sourceUpdateAvailable ? 'Update from source' : 'Install from source';
+    let label;
+    if (status.sourceUpdateAvailable) label = `Update from source v${status.sourceVersion ?? '?'}`;
+    else if (installed) label = 'Reinstall from source';
+    else label = 'Install from source';
     actions.push(`<a href="#" data-action="install-source" data-component="${name}">${label}</a>`);
   }
   return actions;
