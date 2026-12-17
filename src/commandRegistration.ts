@@ -1687,19 +1687,18 @@ async function refreshSonarTodo(
   provenance: ScanningProvenance,
   workspace: vscode.WorkspaceFolder,
 ): Promise<void> {
-  // URL-free provenance: canonical scopes (`sonarqube:<projectKey>`) carry only
-  // the project key; the server URL comes from the workspace SonarQube
-  // settings. Legacy raw-URL scopes still pin their own server so todos
-  // imported before canonicalization keep refreshing against the server they
-  // were imported from; a legacy scope without `#` falls back to the whole
-  // scope as server, matching the historical `<server>#<project>` split.
+  // URL-free provenance stores only the project key and an opaque server
+  // fingerprint. The runtime URL comes from folder-scoped SonarQube settings.
+  // Legacy raw-URL scopes still pin their own server so older todos keep
+  // refreshing against the server they were imported from.
   const isCanonical = provenance.scope.startsWith(SONAR_SCOPE_PREFIX);
   const hashIndex = provenance.scope.indexOf("#");
-  const project = isCanonical
-    ? sonarProjectFromScope(provenance.scope) ?? ""
-    : hashIndex >= 0
-      ? provenance.scope.slice(hashIndex + 1)
-      : "";
+  let project = "";
+  if (isCanonical) {
+    project = sonarProjectFromScope(provenance.scope) ?? "";
+  } else if (hashIndex >= 0) {
+    project = provenance.scope.slice(hashIndex + 1);
+  }
   let server: string | undefined;
   if (isCanonical) {
     const configured = get<string>(Settings.SonarQubeUrl, workspace)?.trim() ?? "";

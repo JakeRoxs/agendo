@@ -489,7 +489,7 @@ window.addEventListener('message', event => {
     const key = typeof message.key === "string" ? message.key.trim() : "";
     const project = typeof message.project === "string" ? message.project.trim() : "";
     const rawBranch = typeof message.branch === "string" ? message.branch.trim() : "";
-    if (!key || key.length > 200 || /[\s\r\n\0]/.test(key)) {
+    if (!key || key.length > 200 || /[\s\0]/.test(key)) {
       vscode.window.showErrorMessage("Could not open the finding: invalid issue key.");
       return;
     }
@@ -497,7 +497,7 @@ window.addEventListener('message', event => {
       vscode.window.showErrorMessage("Could not open the finding: invalid SonarQube project key.");
       return;
     }
-    if (rawBranch && (rawBranch.length > 200 || /[\s\r\n\0]/.test(rawBranch))) {
+    if (rawBranch && (rawBranch.length > 200 || /[\s\0]/.test(rawBranch))) {
       vscode.window.showErrorMessage("Could not open the finding: invalid branch name.");
       return;
     }

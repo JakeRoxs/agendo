@@ -46,17 +46,6 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Rule ID:** css:S4666
 
-#### Why is this an issue?
-
-In CSS, when selectors are duplicated, the browser applies them in cascade. This means that if two selectors are identical, the second one takes precedence. However, if the declarations within the selectors are not conflicting, they will be combined.
-
-This behavior can lead to unexpected results and make debugging more difficult, especially in larger stylesheets. Therefore, it’s generally recommended to avoid duplicating selectors.
-
-The rule detects the following kinds of duplications:
-
-*   within a list of selectors in a single rule set,
-*   for duplicated selectors in different rule sets within a single stylesheet.
-
 #### How to fix it
 
 To fix your code, either remove the duplicated selector or merge all declarations.
@@ -90,8 +79,19 @@ p {
 *   MDN - [CSS selectors](https://developer.mozilla.org/en-US/docs/Learn/CSS/Building_blocks/Selectors)
 *   MDN - [Cascade, specificity, and inheritance](https://developer.mozilla.org/en-US/docs/Learn/CSS/Building_blocks/Cascade_and_inheritance)
 
+#### Why is this an issue?
+
+In CSS, when selectors are duplicated, the browser applies them in cascade. This means that if two selectors are identical, the second one takes precedence. However, if the declarations within the selectors are not conflicting, they will be combined.
+
+This behavior can lead to unexpected results and make debugging more difficult, especially in larger stylesheets. Therefore, it’s generally recommended to avoid duplicating selectors.
+
+The rule detects the following kinds of duplications:
+
+*   within a list of selectors in a single rule set,
+*   for duplicated selectors in different rule sets within a single stylesheet.
+
 <!-- agendo:scan-snapshot
-{"source":"sonarqube","scope":"sonarqube:a024a31a3c5ec4656c6314563ba7cb7c72d678035369907a8ce6c4d55efe9d74:JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"resources/canvas/agendo-work-session/assets/page.css","version":1,"retrievedAt":"2026-12-16T06:07:37.459Z","analysisBranch":"main","analyzedAt":"2026-12-16T06:04:37.000Z","findings":[{"id":"4d98c46e-f1c4-41c7-ad1e-18eec0bf722a","rule":"css:S4666","severity":"MAJOR","message":"Duplicate selector \".history-controls\", first used at line 100","path":"resources/canvas/agendo-work-session/assets/page.css","resolved":true,"returned":true}],"rules":[{"id":"css:S4666","title":"Selectors should not be duplicated","description":"#### Why is this an issue?\n\nIn CSS, when selectors are duplicated, the browser applies them in cascade. This means that if two selectors are identical, the second one takes precedence. However, if the declarations within the selectors are not conflicting, they will be combined.\n\nThis behavior can lead to unexpected results and make debugging more difficult, especially in larger stylesheets. Therefore, it’s generally recommended to avoid duplicating selectors.\n\nThe rule detects the following kinds of duplications:\n\n*   within a list of selectors in a single rule set,\n*   for duplicated selectors in different rule sets within a single stylesheet.\n\n#### How to fix it\n\nTo fix your code, either remove the duplicated selector or merge all declarations.\n\n##### Noncompliant code example\n\n```\np {\n  color: blue;\n  font-size: 16px;\n}\n\np { /* Noncompliant: duplicated selector 'p', overwrites property 'color' */\n  color: red;\n}\n```\n\n##### Compliant solution\n\n```\np {\n  color: red;\n  font-size: 16px;\n}\n```\n\n#### References\n\n##### Documentation\n\n*   MDN - [CSS selectors](https://developer.mozilla.org/en-US/docs/Learn/CSS/Building_blocks/Selectors)\n*   MDN - [Cascade, specificity, and inheritance](https://developer.mozilla.org/en-US/docs/Learn/CSS/Building_blocks/Cascade_and_inheritance)"}]}
+{"source":"sonarqube","scope":"sonarqube:a024a31a3c5ec4656c6314563ba7cb7c72d678035369907a8ce6c4d55efe9d74:JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"resources/canvas/agendo-work-session/assets/page.css","version":1,"retrievedAt":"2026-12-16T06:07:37.459Z","analysisBranch":"main","analyzedAt":"2026-12-16T06:04:37.000Z","findings":[{"id":"4d98c46e-f1c4-41c7-ad1e-18eec0bf722a","rule":"css:S4666","severity":"MAJOR","message":"Duplicate selector \".history-controls\", first used at line 100","path":"resources/canvas/agendo-work-session/assets/page.css","resolved":true,"returned":true}],"rules":[{"id":"css:S4666","title":"Selectors should not be duplicated","description":"#### How to fix it\n\nTo fix your code, either remove the duplicated selector or merge all declarations.\n\n##### Noncompliant code example\n\n```\np {\n  color: blue;\n  font-size: 16px;\n}\n\np { /* Noncompliant: duplicated selector 'p', overwrites property 'color' */\n  color: red;\n}\n```\n\n##### Compliant solution\n\n```\np {\n  color: red;\n  font-size: 16px;\n}\n```\n\n#### References\n\n##### Documentation\n\n*   MDN - [CSS selectors](https://developer.mozilla.org/en-US/docs/Learn/CSS/Building_blocks/Selectors)\n*   MDN - [Cascade, specificity, and inheritance](https://developer.mozilla.org/en-US/docs/Learn/CSS/Building_blocks/Cascade_and_inheritance)\n\n#### Why is this an issue?\n\nIn CSS, when selectors are duplicated, the browser applies them in cascade. This means that if two selectors are identical, the second one takes precedence. However, if the declarations within the selectors are not conflicting, they will be combined.\n\nThis behavior can lead to unexpected results and make debugging more difficult, especially in larger stylesheets. Therefore, it’s generally recommended to avoid duplicating selectors.\n\nThe rule detects the following kinds of duplications:\n\n*   within a list of selectors in a single rule set,\n*   for duplicated selectors in different rule sets within a single stylesheet."}]}
 -->
 <!-- agendo:scan-evidence:end -->
 

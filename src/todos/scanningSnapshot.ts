@@ -111,7 +111,7 @@ export function canonicalSonarScope(scope: string): string | undefined {
   if (separator < 0) return undefined;
   const server = scope.slice(0, separator);
   const project = scope.slice(separator + 1);
-  if (!server || /[\s\r\n\0]/.test(server) || !project || project.includes("#")) return undefined;
+  if (!server || /[\s\0]/.test(server) || !project || project.includes("#")) return undefined;
   let canonicalServer = server;
   try {
     const serverUrl = new URL(server);
@@ -160,8 +160,7 @@ export function scopeMatches(
   const requestedParts = parseSonarCanonicalScope(requestedCanonical);
   return Boolean(
     storedParts &&
-      requestedParts &&
-      storedParts.project === requestedParts.project &&
+      storedParts.project === requestedParts?.project &&
       (storedParts.fingerprint === undefined || requestedParts.fingerprint === undefined),
   );
 }
