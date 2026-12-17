@@ -7,29 +7,17 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_shield)
 
-Agendo is a VS Code extension for managing Markdown-backed engineering work. Todos stay as ordinary
-files in your workspace, while the Activity Bar tree, board, work-session canvas, and optional
-code-scanning imports provide a workflow around them.
+Agendo lets you manage engineering tasks in VS Code without a separate issue tracker.
+Each todo is a Markdown file you can keep locally or share with your team through Git.
 
 ## Why Agendo
 
 - Markdown files remain the source of truth and can be edited with any tool
 - Status and priority stay synchronized across filenames, frontmatter, and lifecycle folders
 - Tree and board views support filtering, grouping, dependencies, and focused work
-- Digests summarize next actions, blockers, and recent changes; duplicate IDs are surfaced instead of guessed
+- Digests summarize next actions, blockers, and recent changes
 - Optional CodeQL, SonarQube, and FOSSA imports bring findings into the same workflow
-
-## Screenshots
-
-Product views shown with fictional demo data.
-
-![Agendo task board with work grouped by lifecycle status](docs/images/agendo-board.png)
-
-![VS Code window with the Agendo tree showing regular and Code Scanning todos beside the Settings and About canvas](docs/images/agendo-tree.png)
-
-| Work-session canvas | Code-scanning board |
-| --- | --- |
-| ![Todo detail with resume context, acceptance criteria, dependencies, and work log](docs/images/agendo-work-session.png) | ![Scanner findings grouped by CodeQL, SonarQube, and FOSSA](docs/images/agendo-code-scanning.png) |
+- An MCP server and bundled agent skill let AI agents read and update todos
 
 ## Install and get started
 
@@ -39,24 +27,44 @@ VSIX...**, and select the downloaded file.
 
 To start using Agendo:
 
-1. Open **Agendo** from the Activity Bar
-2. Keep the default todo root, `docs/todos`, or choose another root in Settings
+1. Open a project folder in VS Code and select **Agendo** in the Activity Bar
+2. Keep the default todo root, `docs/todos`, or run **Agendo: Choose Todo Root...**
 3. Select **Create Todo...**, enter a short description, choose a priority, and optionally add an
    external key
 4. Open the new Markdown file from the tree or board and begin work
 
-The tree and board show the same files in different ways. Use **Open Board** for status columns, or
-open a todo in the work-session canvas for its criteria, blockers, resume context, and work log.
+### Try a complete workflow
+
+1. Create **Write README** with priority `p2` and add a criterion such as “All setup links work”
+2. Set the status to **In Progress** and record what you've done in the work log
+3. When the draft is ready for review, set the status to **Ready**
+4. Open the rendered README, test the links, check the criterion, and mark the todo **Complete**
+
+Agendo handles the file moves. For example, `001-pending-p2-write-readme.md` ends up at
+`completed/001-completed-p2-write-readme.md` with the default folder settings.
+
+## Views
+
+The tree, board, and canvas all edit the same files. The screenshots use fictional demo data.
+
+![Agendo board with todos grouped by lifecycle status](docs/images/agendo-board.png)
+
+- **Tree** groups todos by status, priority, or custom group, with filtering, search, and dependency
+  nodes
+- **Board** lets you drag cards between status columns. Run **Agendo: Open Board** to see it
+- **Work-session canvas** is an interactive dashboard per todo: acceptance criteria you can check
+  off, blockers, resume context, work log, and navigation history
+
+![VS Code window with the Agendo tree beside the Settings and About canvas](docs/images/agendo-tree.png)
+
+Open a todo in the canvas by right-clicking it and choosing **Open in Work Session Canvas**, or set
+`agendo.viewMode` to `canvas` so every todo opens there.
+
+![Todo detail with resume context, acceptance criteria, dependencies, and work log](docs/images/agendo-work-session.png)
 
 ## Todo file convention
 
-Todos are stored as Markdown files under a configured root folder, usually `docs/todos` by default.
-
-```text
-{issue_id}-{status}-{priority}-{description}.md
-```
-
-Examples:
+Filenames follow `{issue_id}-{status}-{priority}-{description}.md`:
 
 ```text
 001-pending-p2-write-readme.md
@@ -64,26 +72,16 @@ Examples:
 003-ready-p1-verify-n-plus-1-fix.md
 ```
 
-The naming convention includes:
-
-- `issue_id` — zero-padded, sequential, and unique
-- `status` — `pending`, `in-progress`, `ready`, `backlogged`, `completed`, or `cancelled`
-- `priority` — `p1`, `p2`, or `p3`
-- `description` — kebab-case text
-
-Lifecycle semantics:
-
-- `pending` needs triage or has not started
-- `in-progress` is actively being worked on
-- `ready` is likely done but still needs confirmation that it works
-- `backlogged` remains open but is excluded from active-work queries
-- `completed` is fully finished and verified
-- `cancelled` is abandoned or superseded
+IDs are unique within a todo root, so different projects can each have a todo `001`.
+Active todos live directly in the root. Backlogged, completed, and cancelled todos move to
+their respective folders. Backlogged work remains open but stays out of the active queue.
+The filename determines status and priority; the Markdown frontmatter mirrors them.
 
 ```mermaid
 stateDiagram-v2
+    state "in-progress" as in_progress
     [*] --> pending
-    pending --> in_progress : triage approved
+    pending --> in_progress : work starts
     pending --> backlogged : deprioritized
     in_progress --> ready : implementation done
     ready --> completed : verified working
@@ -97,11 +95,9 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Active todos live directly in the configured root. Backlogged, completed, and cancelled todos move
-to their configured state folders. The filename status and priority tokens are authoritative;
-frontmatter mirrors them for readability.
+### Dependencies and priorities
 
-Todo files may also include optional metadata:
+Todo files may include optional metadata:
 
 ```yaml
 tags: [release, testing]
@@ -110,146 +106,92 @@ group: release
 key: "JIRA-123"
 ```
 
-Dependencies drive blocked-state reporting, groups provide lightweight organization, and external
-tracking keys are displayed and searchable when present.
-
-## Configuration
-
-| Setting                                    | Default      | Description                                                                               |
-| ------------------------------------------ | ------------ | ----------------------------------------------------------------------------------------- |
-| `agendo.root`                              | `docs/todos` | Workspace-folder-relative todo root                                                       |
-| `agendo.defaultPriority`                   | `p3`         | Default priority for new todos                                                            |
-| `agendo.completedFolder`                   | `completed`  | Folder for completed todos                                                                |
-| `agendo.cancelledFolder`                   | `cancelled`  | Folder for cancelled todos                                                                |
-| `agendo.backloggedFolder`                  | `backlogged` | Folder for backlogged todos                                                               |
-| `agendo.viewMode`                          | `default`    | Open todos using VS Code default behavior, editor, preview, preview editor, or canvas     |
-| `agendo.groupBy`                           | `status`     | Group the regular tree by status, priority, group, or not at all                          |
-| `agendo.sortByDate`                        | `false`      | Sort regular todos by modification date                                                   |
-| `agendo.showDependencyNodes`               | `false`      | Nest blocked todos under their blockers                                                   |
-| `agendo.gitignoreTodos`                    | `true`       | Ignore todo files except Agendo configuration                                             |
-| `agendo.skillUpdateCheck`                  | `true`       | Notify when a newer bundled Skill or Canvas version is still available after startup      |
-| `agendo.codeScanning.sortByDate`           | `false`      | Sort scanning todos by modification date                                                  |
-| `agendo.codeScanning.sonarqube.url`        | empty        | SonarQube server URL                                                                      |
-| `agendo.codeScanning.sonarqube.projectKey` | empty        | SonarQube project key                                                                     |
-
-Lifecycle folders are configurable. The same folder settings apply inside each code-scanning source
-directory.
-
-In a multi-root workspace, each folder can use its own `agendo.root`, and arbitrary local
-directories can be registered as manual todo roots with **Agendo: Add Manual Todo Root**. Each root
-owns an isolated ID sequence, dependency graph, and tree. Agendo shows one active root at a time;
-use **Agendo: Choose Workspace Folder** to switch workspace folders, **Agendo: Choose Root** to
-select the todo directory within the active folder, and **Agendo: Toggle Tree Mode** to switch
-between single (active root only) and multi (named collapsible root nodes) tree presentation. Todo
-IDs are scoped to that root, so the same ID may exist independently in another root. MCP todo tools
-accept a `workspaceFolder` selector that names any registered workspace or manual root by
-label/basename or exact absolute path (use the exact path when labels collide) and reject ambiguous
-calls rather than silently choosing one.
-
-## Duplicate IDs
-
-Regular todos and each scanner source use independent ID sequences (`003`, `cql-003`, `sq-003`, and `fossa-003` are distinct). Agendo warns about duplicate IDs within a source and blocks ambiguous ID-based actions. **Copy ID Collision Reconciliation Context** prepares an evidence-backed prompt for review; it does not modify files or invoke an agent.
+Dependencies drive blocked-state reporting: a todo with unresolved dependencies is reported as
+blocked in digests and boards. Groups provide lightweight organization, such as a release train.
+External tracking keys are searchable. Priorities range from `p1` (most urgent) through `p2`
+to `p3` (the default). You can change the priority of a todo or set a different default.
 
 ## Work with agents
 
-### Agendo skill
+The bundled **Agendo skill** and **Agendo MCP server** let compatible agent hosts create todos,
+resume interrupted work, keep work logs, and review todos against the current codebase. The skill
+uses MCP operations first and falls back to standalone filesystem workflows when MCP is unavailable.
 
-The bundled Agendo skill (**1.11.1**) helps compatible agent hosts create todos, resume interrupted
-work, keep work logs, and review todos against the current codebase. It uses available Agendo MCP
-operations first and retains standalone filesystem workflows when MCP is unavailable or lacks an
-operation. Open **Agendo: Open Settings and About**
-from the Command Palette or the gear in the Todos toolbar, then choose **Install bundled** under
-Skill in **Components**. Component management also works in a window without a workspace. Invoke
-the skill with requests such as `/agendo triage` or `/agendo what's next`. Once installed, the skill
-receives newer bundled versions automatically on extension activation.
+Run **Agendo: Open Settings and About** and choose **Install bundled** under **Components → Skill**.
+In an agent host that supports slash commands, try:
 
-See [docs/skill.md](docs/skill.md) for Resume Context and the advisory reconciliation workflow.
+| Request | What the agent does |
+| --- | --- |
+| `/agendo what's next` | Shows active and unblocked work |
+| `/agendo triage` | Reviews pending todos for approval |
+| `/agendo resume 042` | Picks up todo 042 from its saved context and work log |
+| `/agendo make a todo investigating the login bug` | Creates a todo from your description |
+| `/agendo review all todos` | Checks todos against the repository and proposes updates |
 
-### Work-session canvas
-
-On extension activation, Agendo automatically installs the bundled canvas into
-`<COPILOT_HOME or ~/.copilot>/extensions/agendo-work-session` when missing, upgrades older
-versions, and repairs incomplete copies of the same version. For both Skill and Canvas,
-newer or unknown local versions are preserved. Automatic updates use only the extension
-bundle, independent of the update-notification setting. Checks and installs from a configured
-source remain explicit. A source install does not pin that version: a newer bundled version
-can replace it on a later activation.
-
-The canvas remains independently versioned. **Install Work Session Canvas from Configured
-Source** can install GitHub fixes without a new VSIX release. Agendo's embedded canvas is
-available immediately from the extension bundle; an already-running Copilot session may
-need to reload its extensions to discover the user-level copy.
-
-Open the interactive canvas from a todo's context menu or set `agendo.viewMode` to `canvas`. It edits
-the same Markdown file and displays acceptance criteria, dependencies, resume context, work logs, and
-navigation history. Pending todos emphasize problem context and triage; active work emphasizes
-implementation progress.
-
-**Ask Agent** offers different presets for regular todos and code-scanning findings. In the VS Code
-canvas, you can preview and copy the request without an owning agent session. To hide the panel, turn
-off **Show Ask Agent panel** in **Settings and About → User Defaults**
-(`agendo.canvas.showAskAgent`).
+Use **Ask Agent** in the canvas to prepare a request for a regular todo or a scanner finding.
+You can preview and copy it even without an active agent session.
 
 ### MCP server
 
-Agendo includes a local stdio MCP server for compatible clients. Run **Agendo: Show MCP Configuration**
-to open its server configuration. Tools retrieve todo context, groups, and dependencies, and can
-update supported status, priority, group, and acceptance-criterion fields.
+Agendo includes a local stdio MCP server for compatible clients. Run **Agendo: Show MCP
+Configuration** or **Agendo: Show Kilo MCP Configuration** to open the server entry for your host.
+Agents can list and create todos, update several work logs together, save session summaries,
+and request scanner imports. See the [MCP guide](docs/mcp.md) for setup and the tool reference.
 
-Successful MCP tool results use [TOON](https://toonformat.dev/) for their text by default.
-Choose TOON or JSON under **Settings and About → User Defaults → MCP result format** in the
-VS Code canvas, or search VS Code Settings for `agendo.mcp.resultFormat`. Both edit the same setting.
-Restart the Agendo MCP server in your client to apply changes. Existing Agendo-generated configurations
-don't need to change.
-For standalone use or to override the setting, pass `--result-format json` or `--result-format toon`
-after the server path. The MCP transport and machine-readable `structuredContent` stay JSON.
-Clients that send only `structuredContent` to the model won't see a token reduction from this setting.
+## Code scanning
 
-## Code Scanning
+Code scanning is optional and manual. Run **Agendo: Import Code-Scanning Todos...** from the Command
+Palette or the **Code Scanning** view in a trusted workspace. An import retrieves existing
+results; it doesn't run a new scan.
 
-Code scanning is optional. Run **Agendo: Import Code-Scanning Todos...** from the Command Palette or the **Code Scanning** view. Imports are manual; activation, normal refresh, and opening a canvas do not contact scanner services.
+| Source | What it imports |
+| --- | --- |
+| CodeQL | Security alerts from the GitHub repository, per branch |
+| SonarQube | Project issues and duplicated code, excluding Security Hotspots |
+| FOSSA | Licensing, vulnerability, and quality findings pinned to the selected project revision |
 
-Choose CodeQL, SonarQube, or FOSSA first. **Use last configuration** repeats that scanner’s last successful import for the active todo root, including the branch and grouping, plus the SonarQube project when applicable.
+CodeQL and SonarQube group findings by file by default; FOSSA groups them by package. Re-importing the
+same scope refreshes existing todos by stable finding ID. Each scanner source keeps its own ID
+sequence under the todo root, such as `code-scanning/codeql/cql-001-...`, so scanner findings never
+collide with regular todos.
 
-### Choose source and branch
+![Scanner findings grouped by CodeQL, SonarQube, and FOSSA](docs/images/agendo-code-scanning.png)
 
-- **CodeQL** uses the current workspace repository and the authenticated GitHub CLI (`gh auth login`). Your account needs permission to read code-scanning alerts
-- **SonarQube** lists project branches that have been analyzed and are available to your SonarQube edition or plan. Branch analysis may not be available on every server or plan
-- Both sources offer the default branch and available branches. A todo records its selected branch, and targeted refreshes query that same branch
+See [docs/code-scanning.md](docs/code-scanning.md) for the full import workflow and reconciliation
+rules.
 
-SonarQube authentication can use the active `sonar` CLI connection or a direct user token. The CLI path reuses `sonar auth login` without reading its stored token. Direct tokens are stored in VS Code SecretStorage, not todo files or settings. SonarQube imports unresolved issues as new work and uses closed issues to reconcile existing todos. Security Hotspots are outside this import. The server must use HTTPS except for loopback.
+## Privacy and Git
 
-FOSSA imports licensing, vulnerability, and quality findings pinned to the selected project revision. Ignored findings remain visible for review.
+- **Personal:** `agendo.gitignoreTodos` defaults to `true`. Agendo ignores new todo files in Git
+  but leaves the root's `.gitignore` and `.agendo-config.json` visible
+- **Shared:** Set `agendo.gitignoreTodos` to `false`, review the files with `git status`, and
+  commit the todos you want to share. Ignore rules don't untrack files already committed
 
-### Choose grouping
+SonarQube imports omit the server URL from generated finding links, frontmatter, and snapshot
+references. The canvas resolves links from workspace settings or a saved import when you open
+them. Agendo stores direct scanner tokens in VS Code SecretStorage. Review scanner evidence
+and work logs for sensitive project details before sharing.
 
-| Import choice           | Creates                                                     |
-| ----------------------- | ----------------------------------------------------------- |
-| **By file** (default)   | One todo per affected file, with all findings for that file |
-| **By rule/type**        | One todo per rule across affected files                     |
-| **By individual issue** | One todo per scanner finding                                |
+## Essential settings
 
-Re-importing the same source, branch, and grouping refreshes the existing todos by stable finding ID. The importer checks findings explicitly reported as resolved and clears ordinary findings absent from a successful refresh of the same scope. Open or unknown findings stay unchecked. For tracked SonarQube duplications, it queries the file's duplication details on the selected branch. A successful response with no blocks clears the finding, including when the duplication list is omitted. Failed requests leave it flagged for review.
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `agendo.root` | `docs/todos` | Todo root folder, relative to the workspace folder |
+| `agendo.defaultPriority` | `p3` | Priority applied to new todos |
+| `agendo.groupBy` | `status` | Tree grouping: status, priority, group, or none |
+| `agendo.viewMode` | `default` | Open todos with VS Code's default, an editor, a preview, or the canvas |
 
-A refresh that finds nothing to update leaves the todo file unchanged, including its retrieval date
-and work log. The date in Scanner Evidence belongs to the saved evidence, not the most recent check.
+See [docs/configuration.md](docs/configuration.md) for the complete settings reference, multi-root
+workspaces, and component update behavior.
 
-An import can complete a todo when every finding is cleared and its remaining acceptance criteria are checked. A completed todo that no longer meets those conditions moves back to **In Progress**. The import updates Resume Context and records the observed results in the work log. Review and test verification require their own checks. Other branches and groupings use separate todos.
+## Documentation
 
-### Views and files
-
-Each scanner source has an independent ID sequence under the configured todo root:
-
-```text
-docs/todos/
-  001-pending-p2-regular-todo.md
-  code-scanning/
-    codeql/cql-001-pending-p1-src-example-ts.md
-    sonarqube/sq-001-pending-p2-src-example-ts.md
-    fossa/fossa-001-pending-p2-package-example.md
-```
-
-CodeQL, SonarQube, and FOSSA todos have independent `cql-`, `sq-`, and `fossa-` ID sequences under the configured todo root. The **Code Scanning** view and board have separate search, filters, digest, date sorting, and layout. Scanner todos still share dependencies with regular todos and can be opened in the work-session canvas. Re-import updates only the marked **Scanner Evidence** section, which includes affected locations, source links, and rule context.
+- [Skill guide](docs/skill.md) — using the bundled skill with agent hosts
+- [Configuration](docs/configuration.md) — all settings, roots, and update semantics
+- [MCP server](docs/mcp.md) — tool reference and result formats
+- [Code scanning](docs/code-scanning.md) — import workflow and reconciliation
+- [Development](docs/development.md) — build, test, and packaging setup
+- [Troubleshooting](docs/troubleshooting.md) — common issues and fixes
 
 ## Development and packaging
 
@@ -258,73 +200,19 @@ Requirements for development are VS Code 1.103 or later, Node.js 22 or later, an
 ```bash
 npm ci
 npm run compile
-npm run test:coverage
+npm run mcp:compile
+npm test
 ```
 
 Press **F5** to open an Extension Development Host, a separate VS Code window that runs the source
 from this checkout. After compiling changes, run **Developer: Reload Window** in that host. This is
 different from installing the packaged extension into your normal VS Code profile.
 
-To package the current version, run:
+To package the current version, run `npm run package:vsix`. The VSIX is written to
+`.artifacts/agendo-<version>.vsix` without installing it.
 
-```bash
-npm run package:vsix
-```
-
-The VSIX is written to `.artifacts/agendo-<version>.vsix`. In VS Code, **Ctrl+Shift+B** runs
-**Package and Install VSIX** and installs it into the profile used by the `code` command. Reload that
-window to activate it. Packaging bundles the extension and MCP server and excludes the raw
-`node_modules` tree.
-
-Other useful commands:
-
-```bash
-npm run lint
-npm run format
-npm test
-```
-
-`npm run lint` checks lint rules; `npm run format` applies formatting. The test suite runs in the
-VS Code extension test harness.
-
-### Browser-driven UI smoke tests
-
-Two smoke suites exercise the UI from different layers. The browser smoke drives the production canvas
-stack (server, board HTML, assets) in a real Chromium browser using isolated fixture Markdown. It
-clicks board controls, toggles a criterion by pointer and keyboard, then verifies persisted state after
-reopening. The native UI test launches an actual VS Code instance via the extension test harness and
-clicks a real `.monaco-list-row` in the native workbench TreeView over CDP; it is not the canvas
-browser test.
-
-Install the browser once before the first run:
-
-```bash
-npx playwright install chromium
-```
-
-Then run the canvas browser suite:
-
-```bash
-npm run test:e2e
-```
-
-On failure, screenshots and console logs are written to `reports/e2e/` for inspection and CI artifact
-upload.
-
-The native TreeView UI test is opt-in and runs as a second, UI-only phase after the regular suite:
-
-```bash
-AGENTO_UI_E2E=1 npm test
-```
-
-Prerequisites for the native UI test:
-
-- The Playwright Chromium install above, since the test connects to VS Code over CDP
-- A display: run under `xvfb-run -a` on Linux without a desktop session, matching CI
-- `npm test` compiles the extension and tests before launch
-
-On failure, tree-row dumps and screenshots are written to `reports/ui-failures/`. CI runs this phase
-inside the `xvfb-run` coverage step with `AGENTO_UI_E2E=1` and uploads the diagnostics on failure.
+See [docs/development.md](docs/development.md) for test suites, CI, packaging validation, and the
+release workflow.
 
 ## Contributing
 

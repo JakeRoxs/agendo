@@ -32,8 +32,13 @@ Use the checks that cover the change. See [Development and packaging](README.md#
 - Use `npm run package:vsix` to build without installing. The default VS Code build task **force-installs** into the local profile. Validate the actual archive with `npm run validate:assets -- .artifacts/agendo-<version>.vsix`, substituting the package version. Don't commit generated artifacts.
 - Before releasing, verify CI passed on the intended commit. The [release workflow](.github/workflows/release.yml) runs `npm test`, not the full CI suite. A `v*` tag push or manual dispatch can move an existing tag and replace release assets. Never trigger a release without explicit approval.
 
-## Writing style
+## Documentation placement
 
+- Don't update `README.md` by default for every change. Before adding prose, ask: **What task would a new user or contributor struggle to complete without this information?** If there isn't a clear answer, leave it out.
+- Keep the README focused on what Agendo does today, getting started, common workflows, essential configuration, and basic development setup. Update existing instructions in place when behavior changes. Describe the current steps, not how they differ from an older release.
+- Put release-specific changes, fixes, and upgrade history in `CHANGELOG.md`. Keep current component versions in README badges, not repeated in prose. Include version numbers in instructions only when they affect compatibility or a required action.
+- Put detailed workflows, rare edge cases, and maintainer procedures in a relevant guide under `docs/`. Explain implementation decisions near the code. Keep agent-only instructions in `AGENTS.md` or the bundled skill. Prefer an existing section or a short link over duplicating details.
+- Before submitting a README edit, check that it will still make sense after the next release. For example, write “Use Back and Forward to navigate the canvas,” not “In 0.3.9, Back and Forward replaced the return-to-board button.”
 - README bullet lists should not end in trailing punctuation (no final commas or periods).
 
 ## Changelog
