@@ -177,12 +177,12 @@ function clientHarness(searchResponse = async () => [{ id: '001', title: 'Test t
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 300));
 
-test('responsive toolbar CSS keeps the omnibox on the primary row while actions compact', () => {
+test('compact-width CSS gives the omnibox its own row so quick-action labels stay whole', () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'page.css'), 'utf8');
-  // Extract the .omnibox rule and its flex basis; the basis must stay low so
-  // the wrap threshold stays low (declarative check, no layout claim).
-  const omniboxRule = css.match(/\.omnibox\{([^}]*)\}/);
-  assert.ok(omniboxRule, '.omnibox rule exists');
+  // Base rule: the omnibox keeps a low px basis so it can still participate in
+  // the primary row at wide widths.
+  const omniboxRule = css.match(/\.omnibox\{position:relative;([^}]*)\}/);
+  assert.ok(omniboxRule, 'base .omnibox rule exists');
   const flex = omniboxRule[1].match(/flex:\s*\d+\s+\d+\s+(\d+)px/);
   assert.ok(flex, '.omnibox declares an explicit px flex basis');
   assert.ok(Number(flex[1]) < 200, `omnibox basis ${flex[1]}px must be below 200px`);
@@ -194,6 +194,36 @@ test('responsive toolbar CSS keeps the omnibox on the primary row while actions 
   // Label compaction rules exist at both tiers.
   assert.match(css, /@container \(max-width: 900px\)\{\.toolbar-actions \.edit-button>span\{display:none;\}/);
   assert.match(css, /@container \(max-width: 560px\)\{[^@]*\.history button\[data-nav\]\{padding:4px 8px/);
+});
+
+test('compact-tier omnibox rules stay inside the 560px container query', () => {
+  // Regression: at compact canvas widths the suggestion list inherited the
+  // squeezed omnibox width, so long command labels broke character by
+  // character ("O p e n   S e t t i n g s"). The compact tier must give the
+  // omnibox its own full-width row and hide the redundant per-option detail
+  // chip so each label has the whole row to itself.
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'page.css'), 'utf8');
+  const compactStart = css.indexOf('@container (max-width: 560px){');
+  assert.ok(compactStart > -1, 'compact tier present');
+  const compactEnd = css.indexOf('\n}', compactStart);
+  const block = css.slice(compactStart, compactEnd);
+  assert.ok(block.includes('.omnibox{flex:1 1 100%;}'),
+    'omnibox claims the full row instead of sharing it with the nav buttons');
+  assert.ok(block.includes('.history-controls{grid-column:1/-1;}'),
+    'history controls span the subgrid so the omnibox gets real width');
+  assert.ok(block.includes('.omnibox-option-detail{display:none;}'),
+    'the redundant "Command" chip is dropped so labels keep the full width');
+  // The overrides must come after the base .omnibox rule; equal-specificity
+  // container rules lose to later declarations otherwise.
+  assert.ok(css.indexOf('.omnibox{position:relative;flex:1 1 120px;min-width:0;}') < compactStart,
+    'base .omnibox rule precedes the compact tier so the overrides win');
+  // Long todo titles still need mid-word breaking at the narrowest widths;
+  // only the option row layout changes, not the text-wrapping policy.
+  assert.match(css, /\.omnibox-option\{[^}]*overflow-wrap:anywhere;/,
+    'option labels keep overflow-wrap:anywhere for long todo titles');
+  // Nothing outside the block re-enables the detail chip at desktop widths.
+  const after = css.slice(compactEnd);
+  assert.doesNotMatch(after, /\.omnibox-option-detail\{display:(block|inline)/);
 });
 
 test('omnibox shows curated commands when focused with empty input', () => {

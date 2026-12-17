@@ -106,15 +106,25 @@ button:hover{background:#3d3d3d;}
   .canvas-toolbar>.history+.toolbar-actions{grid-column:1/-1;grid-row:2;}
 }
 .history button[data-nav]{padding:4px 12px;font-size:1.05em;}
+.omnibox{position:relative;flex:1 1 120px;min-width:0;}
 /* Lower the omnibox flex-basis so its wrap threshold sits low, then compact
    nav/action controls at narrow container widths so the omnibox stays on the
-   primary row before any wrapping becomes necessary. */
+   primary row before any wrapping becomes necessary.
+
+   At compact widths the suggestion list would otherwise inherit the squeezed
+   omnibox width, forcing long command labels to break character by character.
+   Span the history controls across the full subgrid, give the omnibox its own
+   row, and drop the redundant per-option "Command" detail chip so each label
+   has the whole row to itself. These overrides must follow the base .omnibox
+   rule above; equal-specificity container rules lose to later declarations. */
 @container (max-width: 560px){
   .history,.history-controls{gap:6px;}
   .history button[data-nav]{padding:4px 8px;font-size:0.95em;}
   .toolbar-actions .edit-button{padding:4px 6px;}
+  .history-controls{grid-column:1/-1;}
+  .omnibox{flex:1 1 100%;}
+  .omnibox-option-detail{display:none;}
 }
-.omnibox{position:relative;flex:1 1 120px;min-width:0;}
 .omnibox-input{width:100%;box-sizing:border-box;padding:6px 12px;font:inherit;font-size:0.9em;color:#e6e6e6;background:#2d2d2d;border:1px solid #555;border-radius:6px;}
 .omnibox-input::placeholder{color:#8a8a8a;}
 .omnibox-input:focus{outline:none;border-color:#4da3ff;}
