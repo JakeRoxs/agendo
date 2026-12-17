@@ -70,6 +70,113 @@ export type ClearanceGate = "open" | "preserved" | "closed";
 
 export const DUPLICATION_RULE = "sonarqube:duplicated_lines";
 
+/** Prefix of the canonical, URL-free SonarQube scope format. SonarQube todos
+ * persist `scan_scope: sonarqube:<projectKey>` so the server hostname never
+ * lands in todo files; the server URL is resolved at runtime from workspace
+ * settings. Legacy imports persisted `<server>#<project>` and are canonicalized
+ * on write and matched through their canonical form. */
+export const SONAR_SCOPE_PREFIX = "sonarqube:";
+const SONAR_SCOPE_FINGERPRINT_LENGTH = 64;
+
+function parseSonarCanonicalScope(scope: string): {
+  project: string;
+  fingerprint?: string;
+} | undefined {
+  if (!scope.startsWith(SONAR_SCOPE_PREFIX)) return;
+  const value = scope.slice(SONAR_SCOPE_PREFIX.length);
+  const separator = value.indexOf(":");
+  if (
+    separator === SONAR_SCOPE_FINGERPRINT_LENGTH &&
+    /^[a-f0-9]{64}$/.test(value.slice(0, separator))
+  ) {
+    const project = value.slice(separator + 1);
+    return project && !project.includes("#")
+      ? { project, fingerprint: value.slice(0, separator) }
+      : undefined;
+  }
+  // Compatibility with the short-lived URL-free format that stored only the
+  // project key. New scopes include a one-way server fingerprint to preserve
+  // identity when different SonarQube servers reuse a project key.
+  return value && !value.includes("#") ? { project: value } : undefined;
+}
+
+/** Canonicalize a scope without persisting the SonarQube server URL. A raw
+ * legacy `<server>#<project>` scope becomes a project key plus a one-way
+ * SHA-256 server fingerprint, preserving distinct-server identity. */
+export function canonicalSonarScope(scope: string): string | undefined {
+  if (scope.startsWith(SONAR_SCOPE_PREFIX)) {
+    return parseSonarCanonicalScope(scope) ? scope : undefined;
+  }
+  const separator = scope.indexOf("#");
+  if (separator < 0) return undefined;
+  const server = scope.slice(0, separator);
+  const project = scope.slice(separator + 1);
+  if (!server || /[\s\r\n\0]/.test(server) || !project || project.includes("#")) return undefined;
+  let canonicalServer = server;
+  try {
+    const serverUrl = new URL(server);
+    if (
+      ["http:", "https:"].includes(serverUrl.protocol) &&
+      !serverUrl.username &&
+      !serverUrl.password &&
+      !serverUrl.search &&
+      !serverUrl.hash
+    ) {
+      canonicalServer = serverUrl.toString();
+    }
+  } catch {
+    // Keep accepting older opaque test/import scopes such as `server#project`;
+    // production imports provide a validated URL, and the server segment is
+    // still one-way hashed rather than persisted.
+  }
+  const fingerprint = createHash("sha256").update(canonicalServer).digest("hex");
+  return `${SONAR_SCOPE_PREFIX}${fingerprint}:${project}`;
+}
+
+/** Project key for canonical, historical, or legacy `<server>#<project>` scopes. */
+export function sonarProjectFromScope(scope: string): string | undefined {
+  const canonical = canonicalSonarScope(scope);
+  if (canonical) return parseSonarCanonicalScope(canonical)?.project;
+  const separator = scope.indexOf("#");
+  if (separator < 0) return undefined;
+  return scope.slice(separator + 1) || undefined;
+}
+
+/** True when a stored frontmatter scope refers to the same project as the
+ * import scope. Legacy raw-URL scopes are canonicalized before comparison so
+ * they still match the canonical scope. */
+export function scopeMatches(
+  stored: unknown,
+  scope: string,
+  source: ScanningSource,
+): boolean {
+  if (typeof stored !== "string" || !stored) return false;
+  if (source !== "sonarqube") return stored === scope;
+  const storedCanonical = canonicalSonarScope(stored);
+  const requestedCanonical = canonicalSonarScope(scope);
+  if (!storedCanonical || !requestedCanonical) return false;
+  if (storedCanonical === requestedCanonical) return true;
+  const storedParts = parseSonarCanonicalScope(storedCanonical);
+  const requestedParts = parseSonarCanonicalScope(requestedCanonical);
+  return Boolean(
+    storedParts &&
+      requestedParts &&
+      storedParts.project === requestedParts.project &&
+      (storedParts.fingerprint === undefined || requestedParts.fingerprint === undefined),
+  );
+}
+
+/** Provenance identity that tolerates the legacy raw-URL scope format: legacy
+ * todos are matched through their canonical scope so a refresh can migrate
+ * them to URL-free provenance. */
+export function canonicalScanningIdentity(provenance: ScanningProvenance): string {
+  if (provenance.source !== "sonarqube") return scanningIdentity(provenance);
+  return scanningIdentity({
+    ...provenance,
+    scope: canonicalSonarScope(provenance.scope) ?? provenance.scope,
+  });
+}
+
 export function isFindingCleared(
   finding: Pick<ScanningSnapshot["findings"][number], "returned" | "resolved" | "rule">,
   allowAbsenceClearance: boolean,
@@ -103,7 +210,9 @@ export function recoverPriorScanId(snapshot: ScanningSnapshot | undefined): stri
   if (!snapshot?.findings.length) return undefined;
   const ids = new Set<string>();
   for (const finding of snapshot.findings) {
-    const match = SCAN_ID_QUERY.exec(finding.url);
+    // URL-free SonarQube snapshots carry no finding URLs; the query simply
+    // never matches, which fails closed like any other ambiguous recovery.
+    const match = SCAN_ID_QUERY.exec(finding.url ?? "");
     if (!match) return undefined;
     ids.add(match[1]);
   }
@@ -153,24 +262,29 @@ export function scanningIdentity(provenance: ScanningProvenance): string {
   return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 }
 
-export function validFinding(finding: ScanningFinding): boolean {
+/**
+ * Validates a persisted finding. `url` is optional for SonarQube findings —
+ * URL-free provenance resolves the finding URL at runtime from workspace
+ * settings — but legacy snapshots may still carry the full URL, so a present
+ * URL must remain a valid http(s) URL. CodeQL and FOSSA require it.
+ */
+export function validFinding(finding: ScanningFinding, source: ScanningSource): boolean {
   try {
+    const urlValid =
+      finding.url === undefined
+        ? source === "sonarqube"
+        : ["http:", "https:"].includes(new URL(finding.url).protocol);
     return (
-      [
-        finding.id,
-        finding.rule,
-        finding.severity,
-        finding.message,
-        finding.path,
-        finding.url,
-      ].every((value) => typeof value === "string") &&
+      [finding.id, finding.rule, finding.severity, finding.message, finding.path].every(
+        (value) => typeof value === "string",
+      ) &&
       Boolean(finding.id && finding.rule) &&
       (finding.resolved === undefined || typeof finding.resolved === "boolean") &&
       (finding.ignored === undefined || typeof finding.ignored === "boolean") &&
       // Ignored and resolved are mutually exclusive dispositions; a finding
       // explicitly ignored must not also carry a resolved flag.
       !(finding.ignored === true && finding.resolved !== undefined) &&
-      ["http:", "https:"].includes(new URL(finding.url).protocol) &&
+      urlValid &&
       (finding.line === undefined || (Number.isInteger(finding.line) && finding.line > 0))
     );
   } catch {
@@ -236,9 +350,12 @@ export function writeScanningProvenance(
     .split(/\r?\n/)
     .filter(
       (line) =>
-        !/^scan_(?:source|scope|grouping|target|branch|revision|analysis_branch|analyzed_at|refreshed_at|review_required):/.test(line),
+        !/^scan_(?:source|scope|grouping|target|branch|revision|analysis_branch|analyzed_at|refreshed_at|review_required|identity):/.test(line),
     );
   lines.push(
+    // Rewrite the identity on every write so a legacy migration (raw-URL scope
+    // -> canonical URL-free scope) cannot leave a stale hash behind.
+    `scan_identity: ${canonicalScanningIdentity(snapshot)}`,
     `scan_source: ${snapshot.source}`,
     `scan_scope: ${JSON.stringify(snapshot.scope)}`,
     `scan_grouping: ${snapshot.grouping}`,
@@ -278,12 +395,12 @@ export function readScanningSnapshot(
     (snapshot.clearedIds !== undefined &&
       (!Array.isArray(snapshot.clearedIds) || !snapshot.clearedIds.every((id) => typeof id === "string"))) ||
     snapshot.source !== provenance.source ||
-    snapshot.scope !== provenance.scope ||
+    !scopeMatches(snapshot.scope, provenance.scope, provenance.source) ||
     snapshot.grouping !== provenance.grouping ||
     snapshot.target !== provenance.target ||
     snapshot.branch !== provenance.branch ||
     !Array.isArray(snapshot.findings) ||
-    !snapshot.findings.every((f) => validFinding(f) && typeof f.returned === "boolean") ||
+    !snapshot.findings.every((f) => validFinding(f, provenance.source) && typeof f.returned === "boolean") ||
     new Set(snapshot.findings.map((f) => f.id)).size !== snapshot.findings.length ||
     !Array.isArray(snapshot.rules) ||
     !snapshot.rules.every(
@@ -310,6 +427,12 @@ export function reconcileScanningSnapshot(
   retrievedAt: string,
   analysis: { analysisBranch?: string; analyzedAt?: string; scan?: ScanEvidence } = {},
 ): { snapshot: ScanningSnapshot; changes: FindingChanges } {
+  // SonarQube provenance is URL-free: the canvas host resolves finding URLs at
+  // click time from workspace settings. Scrub the scanner URL from both newly
+  // returned findings and prior findings no longer returned, so a refreshed
+  // legacy snapshot cannot retain the server hostname. CodeQL and FOSSA keep
+  // their URLs.
+  const scrubUrls = provenance.source === "sonarqube";
   const old = new Map(previous?.findings.map((f) => [f.id, f]) ?? []);
   const rules = new Map(previous?.rules.map((rule) => [rule.id, rule]) ?? []);
   const changes = { added: 0, changed: 0, unchanged: 0, notReturned: 0, uncompared: 0 };
@@ -318,6 +441,7 @@ export function reconcileScanningSnapshot(
     if (ruleTitle || ruleDescription)
       rules.set(finding.rule, { id: finding.rule, title: ruleTitle, description: ruleDescription });
     const observation = { ...fields, returned: true };
+    if (scrubUrls) delete (observation as { url?: string }).url;
     const before = old.get(finding.id);
     old.delete(finding.id);
     if (existing && !previous) changes.uncompared++;
@@ -334,7 +458,9 @@ export function reconcileScanningSnapshot(
   });
   for (const missing of old.values()) {
     const { resolved: _lastResolution, ...observation } = missing;
-    current.push({ ...observation, returned: false });
+    const carried = { ...observation, returned: false };
+    if (scrubUrls) delete (carried as { url?: string }).url;
+    current.push(carried);
     if (missing.returned) changes.notReturned++;
   }
   const usedRules = new Set(current.map((finding) => finding.rule));

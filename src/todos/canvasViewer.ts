@@ -5,6 +5,14 @@ import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
 import { get, Settings } from "../configuration";
 import { out } from "../output";
+import {
+  buildSonarIssueUrl,
+  legacySavedScanningImportKey,
+  savedScanningImportKey,
+  savedSonarServer,
+  validSonarProjectKey,
+  validateSonarUrl,
+} from "./codeScanningService";
 import { createCanvasHostActions } from "./canvasHostActions";
 import type { CanvasHostActions } from "./canvasHostActions";
 import { FilterService } from "./filterService";
@@ -13,6 +21,7 @@ import { StatusService } from "./statusService";
 import { BoardViewProvider } from "./boardViewProvider";
 import { buildTodoDigest } from "./digestService";
 import { matchesTodoScope } from "./todoModel";
+import { descriptorForRootPath, folderForRootPath } from "./rootRegistry";
 import type { TodoRootRegistry } from "./rootRegistry";
 import type { WorkspaceView } from "./workspaceNavigation";
 import { InMemoryMemento } from "./inMemoryMemento";
@@ -263,10 +272,7 @@ export class CanvasViewer implements vscode.Disposable {
   } {
     const registry = this.registry;
     if (!registry) return this.actions;
-    const descriptor = registry.getRoots().find(
-      (root) =>
-        (root.source === "workspace" ? root.folder?.uri.fsPath : root.uri.fsPath) === workspaceRoot,
-    );
+    const descriptor = descriptorForRootPath(registry.getRoots(), workspaceRoot);
     if (!descriptor) return this.actions;
     const context = registry.getContext(descriptor.id);
     if (!context) return this.actions;
@@ -354,6 +360,8 @@ export class CanvasViewer implements vscode.Disposable {
         if (url) {
           void vscode.env.openExternal(vscode.Uri.parse(url));
         }
+      } else if (msg.type === "openScanIssue") {
+        void this.openScanIssue(message as Record<string, unknown>);
       } else if (msg.type === "copyToClipboard" && typeof msg.text === "string") {
         void vscode.env.clipboard.writeText(msg.text).then(
           () => {
@@ -408,6 +416,13 @@ window.addEventListener('message', event => {
     } catch {}
   } else if (event.data?.type === 'agendo:copyToClipboard') {
     vscode.postMessage({ type: 'copyToClipboard', text: event.data.text });
+  } else if (event.data?.type === 'agendo:openScanIssue') {
+    vscode.postMessage({
+      type: 'openScanIssue',
+      key: event.data.key,
+      project: event.data.project,
+      branch: event.data.branch ?? null,
+    });
   }
 });
 </script></body></html>`;
@@ -421,6 +436,84 @@ window.addEventListener('message', event => {
       entry.disposeProposals?.();
       await new Promise<void>((resolve) => entry.server.close(() => resolve()));
     }
+  }
+
+  /** Workspace folder for the root the canvas is currently serving, so
+   * root-scoped settings (SonarQube URL) resolve against the right folder.
+   * Manual roots and unknown roots return `undefined`, falling back to
+   * workspace-level configuration. */
+  private settingsFolder(): vscode.WorkspaceFolder | undefined {
+    const root = this.root;
+    const registry = this.registry;
+    if (!root || !registry) return undefined;
+    return folderForRootPath(registry.getRoots(), root);
+  }
+
+  /** Server URL from the root's saved SonarQube import record. CLI-authenticated
+   * imports do not write `agendo.codeScanning.sonarqube.url`; the server lives
+   * only in the saved record, so finding navigation must read it from here.
+   * The record is re-validated rather than trusted, and is only consulted when
+   * the descriptor is unambiguously the active root. */
+  private savedImportServer(): string | undefined {
+    const root = this.root;
+    const registry = this.registry;
+    if (!root || !registry) return undefined;
+    const descriptor = descriptorForRootPath(registry.getRoots(), root);
+    if (!descriptor || descriptor.id !== registry.getActiveRoot()?.id) return undefined;
+    const saved =
+      this.workspaceState.get<unknown>(savedScanningImportKey(descriptor.id, "sonarqube")) ??
+      this.workspaceState.get<unknown>(legacySavedScanningImportKey(descriptor.id));
+    return savedSonarServer(saved);
+  }
+
+  /** Resolve the SonarQube server for finding navigation: the active root's
+   * setting wins when present and valid, otherwise the saved import record.
+   * Returns `undefined` when neither is available. */
+  private resolveSonarServer(): string | undefined {
+    const configured = get<string>(Settings.SonarQubeUrl, this.settingsFolder());
+    if (configured) {
+      try {
+        return validateSonarUrl(configured).toString();
+      } catch {
+        // Invalid setting: fall through to the saved record rather than
+        // failing the click outright.
+      }
+    }
+    return this.savedImportServer();
+  }
+
+  /** Resolves a URL-free SonarQube finding reference (issue key, project key,
+   * optional branch) into the full project/issues URL using the workspace
+   * SonarQube settings. The todo file never stores the server hostname. */
+  private async openScanIssue(message: Record<string, unknown>): Promise<void> {
+    const key = typeof message.key === "string" ? message.key.trim() : "";
+    const project = typeof message.project === "string" ? message.project.trim() : "";
+    const rawBranch = typeof message.branch === "string" ? message.branch.trim() : "";
+    if (!key || key.length > 200 || /[\s\r\n\0]/.test(key)) {
+      vscode.window.showErrorMessage("Could not open the finding: invalid issue key.");
+      return;
+    }
+    if (!validSonarProjectKey(project)) {
+      vscode.window.showErrorMessage("Could not open the finding: invalid SonarQube project key.");
+      return;
+    }
+    if (rawBranch && (rawBranch.length > 200 || /[\s\r\n\0]/.test(rawBranch))) {
+      vscode.window.showErrorMessage("Could not open the finding: invalid branch name.");
+      return;
+    }
+    const server = this.resolveSonarServer();
+    if (!server) {
+      vscode.window.showErrorMessage(
+        "The SonarQube server URL is not configured. Set agendo.codeScanning.sonarqube.url in settings.",
+      );
+      return;
+    }
+    const url = buildSonarIssueUrl(server, {
+      key,
+      project,
+      branch: rawBranch || undefined,
+    });
+    void vscode.env.openExternal(vscode.Uri.parse(url));
   }
 
   dispose(): void {

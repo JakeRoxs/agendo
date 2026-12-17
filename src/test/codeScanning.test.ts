@@ -8,6 +8,7 @@ import * as vscode from "vscode";
 import { registerCommands } from "../commandRegistration";
 import { Command } from "../commands";
 import {
+  buildSonarIssueUrl,
   fetchCodeQL,
   fetchCodeQLBranches,
   fetchSonarQube,
@@ -19,10 +20,12 @@ import {
   ScanningImportCancelledError,
   type ScanningFinding,
   scanningPriority,
+  sonarIssueReference,
   sonarQubeCliServer,
   sonarQubeDefaults,
   sonarQubeEnvironmentToken,
   updateScanningEvidence,
+  validSonarProjectKey,
   validateSonarUrl,
 } from "../todos/codeScanningService";
 import { ConfigService } from "../todos/configService";
@@ -302,6 +305,132 @@ suite("native code scanning", () => {
     assert.match(css, /h3\{[^}]*font-size:1\.15em/);
     assert.match(css, /h4\{[^}]*font-size:1\.05em/);
     assert.match(css, /h5,h6\{[^}]*font-size:1em/);
+  });
+
+  test("SonarQube evidence renders a URL-free reference resolved at click time", () => {
+    const base = {
+      version: 1 as const,
+      retrievedAt: "2026-12-14T02:15:57.324Z",
+      scope: "owner/repo",
+      grouping: "file" as const,
+      target: "src/example.ts",
+      findings: [],
+      rules: [],
+    };
+    const updated = updateScanningEvidence(
+      "<!-- agendo:scan-evidence:start -->\n<!-- agendo:scan-evidence:end -->",
+      [{ ...finding, url: undefined }],
+      { ...base, source: "sonarqube", scope: "sonarqube:project-key", branch: "dev" } as never,
+    );
+    assert.match(
+      updated,
+      /\[View finding 42\]\(sonarqube-issue:\/\/open\?key=42&project=project-key&branch=dev\)/,
+    );
+    assert.ok(!updated.includes("https://"), "no absolute scanner URL may be rendered");
+  });
+
+  test("buildSonarIssueUrl resolves the finding URL from the configured server", () => {
+    const url = new URL(
+      buildSonarIssueUrl("https://sonar.example.com", { key: "42", project: "project-key" }),
+    );
+    assert.strictEqual(`${url.origin}${url.pathname}`, "https://sonar.example.com/project/issues");
+    assert.strictEqual(url.searchParams.get("id"), "project-key");
+    assert.strictEqual(url.searchParams.get("issues"), "42");
+    assert.strictEqual(url.searchParams.get("branch"), null);
+
+    const withBranch = new URL(
+      buildSonarIssueUrl("https://sonar.example.com/", {
+        key: "AYE123",
+        project: "org:proj & test",
+        branch: "dev",
+      }),
+    );
+    assert.strictEqual(withBranch.searchParams.get("issues"), "AYE123");
+    assert.strictEqual(withBranch.searchParams.get("id"), "org:proj & test");
+    assert.strictEqual(withBranch.searchParams.get("branch"), "dev");
+    // A project key with a space must not produce a raw space in the query.
+    assert.ok(!withBranch.search.includes(" "));
+  });
+
+  test("validSonarProjectKey accepts colon-bearing keys and rejects injection", () => {
+    // SonarQube project keys legitimately contain colons (`org:proj`), which
+    // the previous `^[A-Za-z0-9_.-]+$` regex rejected.
+    assert.ok(validSonarProjectKey("org:proj"));
+    assert.ok(validSonarProjectKey("project-key"));
+    assert.ok(validSonarProjectKey("org:proj:sub"));
+    assert.ok(validSonarProjectKey("a.b_c-D"));
+    // Bounded length and no control characters or whitespace.
+    assert.ok(validSonarProjectKey("x".repeat(100)));
+    assert.ok(!validSonarProjectKey("x".repeat(101)));
+    assert.ok(!validSonarProjectKey(""));
+    assert.ok(!validSonarProjectKey("org:proj\n"));
+    assert.ok(!validSonarProjectKey("org proj"));
+    assert.ok(!validSonarProjectKey("org:proj&issues=1"));
+    assert.ok(!validSonarProjectKey("org:proj/path"));
+    assert.ok(!validSonarProjectKey("org:proj%00"));
+  });
+
+  test("sonarIssueReference carries the finding key in the query, not the path", () => {
+    const ref = sonarIssueReference("AYE123", "org:proj", "dev");
+    assert.strictEqual(ref, "sonarqube-issue://open?key=AYE123&project=org%3Aproj&branch=dev");
+    const url = new URL(ref);
+    assert.strictEqual(url.searchParams.get("key"), "AYE123");
+    assert.strictEqual(url.searchParams.get("project"), "org:proj");
+    assert.strictEqual(url.searchParams.get("branch"), "dev");
+    assert.strictEqual(sonarIssueReference("42", "p"), "sonarqube-issue://open?key=42&project=p");
+  });
+
+  test("SonarQube import persists a URL-free scope and scrubs finding URLs", async () => {
+    await importScanningFindings(
+      config,
+      repository,
+      "sonarqube",
+      "https://sonar.example.com/#project-key",
+      [
+        {
+          ...finding,
+          url: "https://sonar.example.com/project/issues?id=project-key&issues=42",
+        },
+      ],
+      "rule",
+      { branch: "dev" },
+    );
+    const todo = repository.getTodos()[0];
+    // Canonical scope format is owned by canonicalSonarScope and may carry a
+    // server fingerprint segment; assert the URL-free invariants instead of the
+    // exact literal so this test does not break when that format evolves.
+    const scope = String(todo.frontmatter.scan_scope ?? "");
+    assert.ok(
+      scope.startsWith("sonarqube:"),
+      `expected a canonical sonarqube scope, got ${scope}`,
+    );
+    assert.ok(!scope.includes("#"), "the canonical scope must not retain the legacy raw-URL separator");
+    assert.ok(
+      !scope.includes("sonar.example.com"),
+      "the configured server hostname must not appear in the canonical scope",
+    );
+    const content = await readText(todo.uri);
+    assert.ok(
+      !content.includes("sonar.example.com"),
+      "the configured SonarQube server hostname must not appear in the todo",
+    );
+    assert.match(content, /sonarqube-issue:\/\/open\?key=42&project=project-key&branch=dev/);
+  });
+
+  test("canvas markdown recognizes the sonarqube-issue link scheme", async () => {
+    const load = new Function("url", "return import(url)") as (url: string) => Promise<any>;
+    const { renderMarkdown } = await load(
+      pathToFileURL(
+        path.resolve(__dirname, "../../resources/canvas/agendo-work-session/markdown.mjs"),
+      ).href,
+    );
+    const html = renderMarkdown(
+      "[View finding 42](sonarqube-issue://open?key=42&project=project-key)",
+    );
+    assert.match(
+      html,
+      /<a href="sonarqube-issue:\/\/open\?key=42&amp;project=project-key" target="_blank" rel="noopener noreferrer">View finding 42<\/a>/,
+    );
   });
 
   test("scanner canvas groups findings by file with independent context sections and contents links", async () => {
@@ -1246,7 +1375,7 @@ suite("native code scanning", () => {
     // The wire contract must never carry raw scanner details.
     const serialized = JSON.stringify(result.outcomes);
     assert.ok(!serialized.includes(finding.message));
-    assert.ok(!serialized.includes(finding.url));
+    assert.ok(!serialized.includes(finding.url!));
     assert.ok(!serialized.includes("owner/repo"));
     assert.ok(!serialized.includes(finding.rule));
   });
@@ -1819,7 +1948,7 @@ suite("native code scanning", () => {
       "refs/heads/feature/branch-selector",
     );
     assert.strictEqual(
-      new URL(scan.findings[0].url).searchParams.get("ref"),
+      new URL(scan.findings[0].url!).searchParams.get("ref"),
       "refs/heads/feature/branch-selector",
     );
   });
@@ -2005,7 +2134,7 @@ suite("native code scanning", () => {
       assert.strictEqual(ruleRequest?.searchParams.get("key"), "ts:S1");
       assert.strictEqual(result.findings[0].ruleTitle, "Use a comparison function");
       assert.strictEqual(
-        new URL(result.findings[0].url).searchParams.get("branch"),
+        new URL(result.findings[0].url!).searchParams.get("branch"),
         "feature/branch-selector",
       );
       assert.match(result.findings[0].ruleDescription || "", /Why this matters/);
@@ -2226,14 +2355,14 @@ suite("native code scanning", () => {
     assert.strictEqual(result.findings.length, 2);
     assert.strictEqual(result.findings[0].path, "src/example.ts");
     assert.strictEqual(result.findings[0].ruleDescription, "Rule explanation");
-    assert.strictEqual(new URL(result.findings[0].url).pathname, "/context/project/issues");
+    assert.strictEqual(new URL(result.findings[0].url!).pathname, "/context/project/issues");
     assert.strictEqual(new URL(calls[4][2], "https://sonar.example").searchParams.get("p"), "2");
     assert.strictEqual(
       new URL(calls[1][2], "https://sonar.example").searchParams.get("branch"),
       "feature/branch-selector",
     );
     assert.strictEqual(
-      new URL(result.findings[0].url).searchParams.get("branch"),
+      new URL(result.findings[0].url!).searchParams.get("branch"),
       "feature/branch-selector",
     );
   });

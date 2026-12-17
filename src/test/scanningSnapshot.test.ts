@@ -1,5 +1,7 @@
 import * as assert from "node:assert";
 import {
+  canonicalScanningIdentity,
+  canonicalSonarScope,
   isFindingCleared,
   isScanEvidenceValid,
   type PriorScanEvidence,
@@ -8,15 +10,22 @@ import {
   reconcileScanningSnapshot,
   recoverPriorScanId,
   scanClearanceGate,
+  scopeMatches,
   type ScanEvidence,
   type ScanningFinding,
   type ScanningProvenance,
   type ScanningSnapshot,
   scanningIdentity,
   serializeScanningSnapshot,
+  sonarProjectFromScope,
   validFinding,
   writeScanningProvenance,
 } from "../todos/scanningSnapshot";
+
+/** Most snapshot tests exercise CodeQL findings; the source parameter is
+ * required because URL-free provenance is SonarQube-specific. */
+const validCodeqlFinding = (finding: ScanningFinding): boolean =>
+  validFinding(finding, "codeql");
 
 const PROVENANCE: ScanningProvenance = {
   source: "codeql",
@@ -80,46 +89,235 @@ suite("scanningSnapshot", () => {
   });
 
   test("validFinding accepts well-formed finding", () => {
-    assert.ok(validFinding(BASE_FINDING));
+    assert.ok(validCodeqlFinding(BASE_FINDING));
+  });
+
+  test("canonicalSonarScope canonicalizes legacy raw-URL scopes", () => {
+    const serverScope = canonicalSonarScope("https://sonar.example.com/#project-key");
+    assert.strictEqual(canonicalSonarScope("sonarqube:project-key"), "sonarqube:project-key");
+    assert.match(serverScope ?? "", /^sonarqube:[a-f0-9]{64}:project-key$/);
+    assert.strictEqual(canonicalSonarScope("https://sonar.example.com/project-key"), undefined);
+    assert.strictEqual(canonicalSonarScope("server#"), undefined);
+    assert.strictEqual(canonicalSonarScope("server#a#b"), undefined);
+    assert.strictEqual(canonicalSonarScope(""), undefined);
+  });
+
+  test("sonarProjectFromScope extracts the project key from both scope formats", () => {
+    assert.strictEqual(sonarProjectFromScope("sonarqube:project-key"), "project-key");
+    assert.strictEqual(
+      sonarProjectFromScope("https://sonar.example.com/#project-key"),
+      "project-key",
+    );
+    assert.strictEqual(sonarProjectFromScope("owner/repo"), undefined);
+  });
+
+  test("scopeMatches canonicalizes legacy SonarQube scopes before comparing", () => {
+    const canonical = canonicalSonarScope("https://sonar.example.com/#project-key");
+    const otherServer = canonicalSonarScope("https://other.example.com/#project-key");
+    assert.ok(canonical);
+    assert.ok(otherServer);
+    assert.ok(
+      scopeMatches("https://sonar.example.com/#project-key", canonical, "sonarqube"),
+    );
+    assert.ok(
+      scopeMatches(canonical, "https://sonar.example.com/#project-key", "sonarqube"),
+    );
+    assert.ok(!scopeMatches(canonical, otherServer, "sonarqube"));
+    assert.ok(!scopeMatches("bad", "also-bad", "sonarqube"));
+    assert.ok(!scopeMatches("sonarqube:other-key", "sonarqube:project-key", "sonarqube"));
+    assert.ok(scopeMatches("owner/repo", "owner/repo", "codeql"));
+    assert.ok(!scopeMatches("owner/repo", "other/repo", "codeql"));
+    assert.ok(!scopeMatches(undefined, "sonarqube:project-key", "sonarqube"));
+  });
+
+  test("canonicalScanningIdentity treats legacy raw-URL SonarQube scopes as equivalent", () => {
+    const legacy: ScanningProvenance = {
+      source: "sonarqube",
+      scope: "https://sonar.example.com/#project-key",
+      grouping: "rule",
+      target: "src/example.ts",
+    };
+    const canonical: ScanningProvenance = {
+      ...legacy,
+      scope: canonicalSonarScope(legacy.scope)!,
+    };
+    assert.strictEqual(canonicalScanningIdentity(legacy), canonicalScanningIdentity(canonical));
+    // Non-Sonar sources keep their plain identity hash.
+    assert.strictEqual(canonicalScanningIdentity(PROVENANCE), scanningIdentity(PROVENANCE));
+  });
+
+  test("validFinding accepts URL-free SonarQube findings but requires URLs elsewhere", () => {
+    const urlFree: ScanningFinding = { ...BASE_FINDING };
+    delete urlFree.url;
+    assert.ok(validFinding(urlFree, "sonarqube"));
+    assert.ok(!validFinding(urlFree, "codeql"));
+    assert.ok(!validFinding(urlFree, "fossa"));
+    // A present URL must still be a valid http(s) URL, even for SonarQube.
+    assert.ok(!validFinding({ ...BASE_FINDING, url: "" }, "sonarqube"));
+    assert.ok(!validFinding({ ...BASE_FINDING, url: "ftp://example.com" }, "sonarqube"));
+    assert.ok(validFinding({ ...BASE_FINDING, url: "https://sonar.example.com/x" }, "sonarqube"));
+  });
+
+  test("recoverPriorScanId fails closed on URL-free SonarQube snapshots", () => {
+    // No finding URL carries a revisionScanId, so recovery cannot establish a
+    // prior scan and must fail closed rather than guess.
+    const snapshot = makeSnapshot([{ ...BASE_FINDING, url: undefined }], NOW, {
+      ...PROVENANCE,
+      source: "sonarqube",
+      scope: "sonarqube:project-key",
+    });
+    assert.strictEqual(recoverPriorScanId(snapshot), undefined);
+    // Legacy snapshots that still carry URLs keep working.
+    assert.strictEqual(recoverPriorScanId(makeSnapshot([BASE_FINDING])), undefined);
+  });
+
+  test("reconcileScanningSnapshot scrubs SonarQube URLs from prior not-returned findings", () => {
+    // A legacy SonarQube todo carries finding URLs in its hidden snapshot. On
+    // refresh the scanner returns a different set, so the stale finding is
+    // carried forward as not-returned. Its URL must be scrubbed or the server
+    // hostname survives the canonical refresh.
+    const sonar: ScanningProvenance = {
+      source: "sonarqube",
+      scope: "sonarqube:project-key",
+      grouping: "file",
+      target: "src/example.ts",
+    };
+    const legacy: ScanningSnapshot = {
+      ...sonar,
+      version: 1,
+      retrievedAt: NOW,
+      findings: [
+        {
+          id: "cql-1",
+          rule: "js/no-unsafe",
+          severity: "warning",
+          message: "Unsafe usage",
+          path: "src/example.ts",
+          line: 10,
+          url: "https://sonar.example.com/project/issues?id=x&issues=1",
+          returned: true,
+        },
+      ],
+      rules: [],
+    };
+    const { snapshot } = reconcileScanningSnapshot(
+      sonar,
+      legacy,
+      [
+        {
+          ...BASE_FINDING,
+          id: "cql-2",
+          url: "https://sonar.example.com/project/issues?id=y&issues=2",
+        },
+      ],
+      true,
+      "2026-10-26T00:00:00.000Z",
+    );
+    assert.strictEqual(snapshot.findings.length, 2);
+    const carried = snapshot.findings.find((finding) => finding.id === "cql-1");
+    assert.ok(carried);
+    assert.strictEqual(carried.returned, false);
+    assert.ok(
+      !("url" in carried),
+      `prior not-returned finding must not carry a scanner URL, got ${JSON.stringify(carried)}`,
+    );
+    const fresh = snapshot.findings.find((finding) => finding.id === "cql-2");
+    assert.ok(fresh);
+    assert.ok(!("url" in fresh), "returned finding must be scrubbed too");
+    assert.ok(!JSON.stringify(snapshot).includes("sonar.example.com"));
+  });
+
+  test("reconcileScanningSnapshot preserves URLs for CodeQL and FOSSA", () => {
+    const codeql = reconcileScanningSnapshot(
+      PROVENANCE,
+      makeSnapshot([BASE_FINDING], NOW),
+      [{ ...BASE_FINDING, id: "cql-2" }],
+      true,
+      "2026-10-26T00:00:00.000Z",
+    );
+    const carried = codeql.snapshot.findings.find((finding) => finding.id === "cql-1");
+    assert.ok(carried);
+    assert.strictEqual(carried.url, BASE_FINDING.url, "CodeQL keeps finding URLs");
+
+    const fossa: ScanningProvenance = { ...PROVENANCE, source: "fossa" };
+    const result = reconcileScanningSnapshot(
+      fossa,
+      makeSnapshot([BASE_FINDING], NOW, fossa),
+      [],
+      true,
+      "2026-10-26T00:00:00.000Z",
+    );
+    const kept = result.snapshot.findings.find((finding) => finding.id === "cql-1");
+    assert.ok(kept);
+    assert.strictEqual(kept.url, BASE_FINDING.url, "FOSSA keeps finding URLs");
+  });
+
+  test("writeScanningProvenance rewrites the identity when a legacy scope is canonicalized", () => {
+    const legacy: ScanningProvenance = {
+      source: "sonarqube",
+      scope: "https://sonar.example.com/#project-key",
+      grouping: "rule",
+      target: "src/example.ts",
+    };
+    const snapshot = makeSnapshot([BASE_FINDING], NOW, { ...legacy, scope: "sonarqube:project-key" });
+    const written = writeScanningProvenance(
+      [
+        "---",
+        "scan_source: sonarqube",
+        'scan_scope: "https://sonar.example.com/#project-key"',
+        `scan_identity: ${scanningIdentity(legacy)}`,
+        "---",
+        "body",
+      ].join("\n"),
+      snapshot,
+      false,
+    );
+    assert.match(written, /scan_scope: "sonarqube:project-key"/);
+    assert.ok(!written.includes("sonar.example.com"));
+    // The rewritten canonical identity must be readable back; a stale legacy
+    // hash would make readScanningProvenance throw.
+    const provenance = readScanningProvenance(written);
+    assert.ok(provenance);
+    assert.strictEqual(provenance.scope, "sonarqube:project-key");
   });
 
   test("validFinding rejects missing required fields", () => {
-    assert.ok(!validFinding({ ...BASE_FINDING, id: "" }));
-    assert.ok(!validFinding({ ...BASE_FINDING, rule: "" }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, id: "" }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, rule: "" }));
   });
 
   test("validFinding rejects invalid URLs", () => {
-    assert.ok(!validFinding({ ...BASE_FINDING, url: "not-a-url" }));
-    assert.ok(!validFinding({ ...BASE_FINDING, url: "ftp://example.com" }));
-    assert.ok(!validFinding({ ...BASE_FINDING, url: "" }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, url: "not-a-url" }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, url: "ftp://example.com" }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, url: "" }));
   });
 
   test("validFinding rejects invalid line values", () => {
-    assert.ok(!validFinding({ ...BASE_FINDING, line: 0 }));
-    assert.ok(!validFinding({ ...BASE_FINDING, line: -1 }));
-    assert.ok(!validFinding({ ...BASE_FINDING, line: 1.5 }));
-    assert.ok(validFinding({ ...BASE_FINDING, line: 1 }));
-    assert.ok(validFinding({ ...BASE_FINDING, line: undefined }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, line: 0 }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, line: -1 }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, line: 1.5 }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, line: 1 }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, line: undefined }));
   });
 
   test("validFinding accepts non-string optional fields as valid", () => {
     const finding = { ...BASE_FINDING, line: undefined };
-    assert.ok(validFinding(finding));
+    assert.ok(validCodeqlFinding(finding));
   });
 
   test("validFinding rejects ignored combined with a resolved flag", () => {
     // Ignored is a distinct disposition; it must not also carry resolved.
-    assert.ok(!validFinding({ ...BASE_FINDING, ignored: true, resolved: true }));
-    assert.ok(!validFinding({ ...BASE_FINDING, ignored: true, resolved: false }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, ignored: true, resolved: true }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, ignored: true, resolved: false }));
   });
 
   test("validFinding accepts mutually exclusive ignored and resolved values", () => {
-    assert.ok(validFinding({ ...BASE_FINDING, ignored: true }));
-    assert.ok(validFinding({ ...BASE_FINDING, ignored: true, resolved: undefined }));
-    assert.ok(validFinding({ ...BASE_FINDING, ignored: false, resolved: true }));
-    assert.ok(validFinding({ ...BASE_FINDING, ignored: false, resolved: false }));
-    assert.ok(validFinding({ ...BASE_FINDING, resolved: true }));
-    assert.ok(validFinding({ ...BASE_FINDING, resolved: false }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, ignored: true }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, ignored: true, resolved: undefined }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, ignored: false, resolved: true }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, ignored: false, resolved: false }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, resolved: true }));
+    assert.ok(validCodeqlFinding({ ...BASE_FINDING, resolved: false }));
   });
 
   test("readScanningSnapshot fails closed on contradictory ignored+resolved finding", () => {
@@ -637,8 +835,8 @@ ${JSON.stringify(tampered)}
   });
 
   test("validFinding rejects non-string fields", () => {
-    assert.ok(!validFinding({ ...BASE_FINDING, id: 123 as never }));
-    assert.ok(!validFinding({ ...BASE_FINDING, severity: null as never }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, id: 123 as never }));
+    assert.ok(!validCodeqlFinding({ ...BASE_FINDING, severity: null as never }));
   });
 
   test("reconcileScanningSnapshot keeps previous returned state for unchanged", () => {

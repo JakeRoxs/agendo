@@ -16,6 +16,57 @@ import type { WorkspaceView } from "../todos/workspaceNavigation";
 
 const importModule = new Function("url", "return import(url)") as (url: string) => Promise<any>;
 
+function fakeMemento(store: Record<string, unknown>): vscode.Memento {
+  return {
+    get: <T>(key: string) => store[key] as T | undefined,
+    update: async () => {},
+    keys: () => Object.keys(store),
+  } as unknown as vscode.Memento;
+}
+
+function folderA(): vscode.WorkspaceFolder {
+  return { name: "folder-a", uri: vscode.Uri.file("/path/a"), index: 0 } as unknown as vscode.WorkspaceFolder;
+}
+
+type ScanIssueInternals = {
+  root: string;
+  registry: { getRoots: () => unknown[]; getActiveRoot: () => { id: string } | undefined };
+  openScanIssue: (message: Record<string, unknown>) => Promise<void>;
+};
+
+function scanIssueInternals(viewer: CanvasViewer): ScanIssueInternals {
+  return viewer as unknown as ScanIssueInternals;
+}
+
+type Mocks = {
+  config: (scope: string, resource?: vscode.WorkspaceFolder) => { get: (key: string) => unknown };
+  openExternal?: (uri: vscode.Uri) => Promise<boolean>;
+  showErrorMessage?: (text: string) => void;
+};
+
+/** Swap the vscode APIs `openScanIssue` touches, restore them after `run`. */
+async function withMocks(mocks: Mocks, run: () => Promise<void>): Promise<void> {
+  const targets: Array<[object, string, unknown, unknown]> = [
+    [vscode.workspace, "getConfiguration", mocks.config, (vscode.workspace as any).getConfiguration],
+  ];
+  if (mocks.openExternal) {
+    targets.push([vscode.env, "openExternal", mocks.openExternal, (vscode.env as any).openExternal]);
+  }
+  if (mocks.showErrorMessage) {
+    targets.push([vscode.window, "showErrorMessage", mocks.showErrorMessage, (vscode.window as any).showErrorMessage]);
+  }
+  for (const [target, key, value] of targets) {
+    Object.defineProperty(target as any, key, { configurable: true, value });
+  }
+  try {
+    await run();
+  } finally {
+    for (const [target, key, , original] of targets) {
+      Object.defineProperty(target as any, key, { configurable: true, value: original });
+    }
+  }
+}
+
 suite("Shared workspace host boundary", () => {
   let root: string;
   let module: any;
@@ -333,6 +384,235 @@ suite("Shared workspace host boundary", () => {
     } finally {
       if (original) Object.defineProperty(vscode.env, "asExternalUri", original);
       if (originalConfig) Object.defineProperty(vscode.workspace, "getConfiguration", originalConfig);
+      viewer.dispose();
+    }
+  });
+
+  test("openScanIssue falls back to the saved CLI import server when no setting exists", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        sonar: { server: "https://cli-server.example.com", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const errors: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      getActiveRoot: () => ({ id: "r1" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => undefined }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+      showErrorMessage: (text: string) => {
+        errors.push(text);
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(errors, [], "a saved CLI server must resolve the click, not error");
+      assert.ok(opened.length === 1, "exactly one finding URL must be opened");
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://cli-server.example.com");
+      assert.strictEqual(issue.searchParams.get("issues"), "42");
+    });
+  });
+
+  test("openScanIssue prefers the active root's setting over the saved CLI server", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        sonar: { server: "https://cli-server.example.com", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      getActiveRoot: () => ({ id: "r1" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => "https://folder-scoped.example.com" }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.ok(opened.length === 1);
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://folder-scoped.example.com");
+    });
+  });
+
+  test("openScanIssue ignores a corrupt saved record and reports a missing server", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        // Not a valid SonarQube URL; must not be trusted from workspaceState.
+        sonar: { server: "https://cli-server.example.com?redirect=evil", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const errors: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      getActiveRoot: () => ({ id: "r1" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => undefined }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+      showErrorMessage: (text: string) => {
+        errors.push(text);
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(opened, [], "a corrupt saved server must not open a URL");
+      assert.strictEqual(errors.length, 1);
+      assert.doesNotMatch(errors[0], /example\.com|http/, "the diagnostic must not leak the server URL");
+    });
+  });
+
+  test("openScanIssue only uses a saved record unambiguously tied to the active root", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        sonar: { server: "https://cli-server.example.com", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const errors: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      // Active root differs from the descriptor serving the canvas.
+      getActiveRoot: () => ({ id: "r2" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => undefined }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+      showErrorMessage: (text: string) => {
+        errors.push(text);
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(opened, [], "a saved record for another root must not be reused");
+      assert.strictEqual(errors.length, 1);
+    });
+  });
+
+  test("openScanIssue resolves the SonarQube URL from the active root's folder scope", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root));
+    const opened: string[] = [];
+    const queries: Array<{ scope: string; folder?: vscode.WorkspaceFolder }> = [];
+    const internals = viewer as unknown as {
+      root: string;
+      registry: { getRoots: () => unknown[] };
+      openScanIssue: (message: Record<string, unknown>) => Promise<void>;
+    };
+    const folder = { name: "folder-a", uri: vscode.Uri.file("/path/a"), index: 0 } as unknown as vscode.WorkspaceFolder;
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder, available: true }],
+    };
+    const originalConfig = Object.getOwnPropertyDescriptor(vscode.workspace, "getConfiguration");
+    const originalOpen = Object.getOwnPropertyDescriptor(vscode.env, "openExternal");
+    Object.defineProperty(vscode.workspace, "getConfiguration", {
+      configurable: true,
+      value: (scope: string, resource?: vscode.WorkspaceFolder) => {
+        queries.push({ scope, folder: resource });
+        const scoped = resource ? "https://folder-scoped.example.com" : "https://workspace-scoped.example.com";
+        return { get: (key: string) => (key === Settings.SonarQubeUrl ? scoped : undefined) };
+      },
+    });
+    Object.defineProperty(vscode.env, "openExternal", {
+      configurable: true,
+      value: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+    });
+    try {
+      await internals.openScanIssue({ key: "42", project: "org:proj", branch: "dev" });
+      assert.deepStrictEqual(
+        queries,
+        [{ scope: Settings.Identifier, folder }],
+        "the lookup must be scoped to the active root's workspace folder",
+      );
+      assert.ok(opened.length === 1, "exactly one finding URL must be opened");
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://folder-scoped.example.com");
+      assert.strictEqual(issue.pathname, "/project/issues");
+      assert.strictEqual(issue.searchParams.get("id"), "org:proj");
+      assert.strictEqual(issue.searchParams.get("issues"), "42");
+      assert.strictEqual(issue.searchParams.get("branch"), "dev");
+    } finally {
+      if (originalConfig) Object.defineProperty(vscode.workspace, "getConfiguration", originalConfig);
+      if (originalOpen) Object.defineProperty(vscode.env, "openExternal", originalOpen);
+      viewer.dispose();
+    }
+  });
+
+  test("openScanIssue falls back to workspace scope for manual roots", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root));
+    const opened: string[] = [];
+    const queries: Array<{ scope: string; folder?: vscode.WorkspaceFolder }> = [];
+    const internals = viewer as unknown as {
+      root: string;
+      registry: { getRoots: () => unknown[] };
+      openScanIssue: (message: Record<string, unknown>) => Promise<void>;
+    };
+    internals.root = "/tmp/manual-root";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: { name: "a", uri: vscode.Uri.file("/path/a"), index: 0 }, available: true }],
+    };
+    const originalConfig = Object.getOwnPropertyDescriptor(vscode.workspace, "getConfiguration");
+    const originalOpen = Object.getOwnPropertyDescriptor(vscode.env, "openExternal");
+    Object.defineProperty(vscode.workspace, "getConfiguration", {
+      configurable: true,
+      value: (scope: string, resource?: vscode.WorkspaceFolder) => {
+        queries.push({ scope, folder: resource });
+        return { get: (key: string) => (key === Settings.SonarQubeUrl ? "https://workspace-scoped.example.com" : undefined) };
+      },
+    });
+    Object.defineProperty(vscode.env, "openExternal", {
+      configurable: true,
+      value: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+    });
+    try {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(queries, [{ scope: Settings.Identifier, folder: undefined }]);
+      assert.ok(opened.length === 1, "exactly one finding URL must be opened");
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://workspace-scoped.example.com");
+      assert.strictEqual(issue.pathname, "/project/issues");
+      assert.strictEqual(issue.searchParams.get("id"), "org:proj");
+      assert.strictEqual(issue.searchParams.get("issues"), "42");
+      assert.strictEqual(issue.searchParams.get("branch"), null);
+    } finally {
+      if (originalConfig) Object.defineProperty(vscode.workspace, "getConfiguration", originalConfig);
+      if (originalOpen) Object.defineProperty(vscode.env, "openExternal", originalOpen);
       viewer.dispose();
     }
   });

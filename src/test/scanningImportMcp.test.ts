@@ -143,7 +143,7 @@ suite("MCP scanner import headless path", () => {
     assert.equal(result.reviewRequiredCount, 1);
     assert.equal(result.todoCount, 1);
     assert.equal(result.outcomes[0].todoId, "cql-001");
-    assert.equal(JSON.stringify(result).includes(codeqlFinding.url), false);
+    assert.equal(JSON.stringify(result).includes(codeqlFinding.url!), false);
     assert.equal(JSON.stringify(result).includes(codeqlFinding.message), false);
     assert.ok(memento.get(secondKey), "successful legacy/config reads remain root-scoped");
   });

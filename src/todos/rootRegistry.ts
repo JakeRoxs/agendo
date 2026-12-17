@@ -138,6 +138,30 @@ function parseManualRootRecord(record: unknown): ManualRootRecord | undefined {
   }
 }
 
+/** Canonical filesystem path of the root a descriptor describes. Workspace
+ * roots describe their associated folder; manual roots carry their own path. */
+function rootPathOf(root: TodoRootDescriptor): string {
+  return root.source === "workspace" ? (root.folder?.uri.fsPath ?? "") : root.uri.fsPath;
+}
+
+/** Workspace folder bound to a root path, for root-scoped settings lookups.
+ * Returns `undefined` for manual roots and for roots the registry does not
+ * know; callers fall back to workspace-level configuration in that case. */
+export function folderForRootPath(
+  roots: readonly TodoRootDescriptor[],
+  rootPath: string,
+): vscode.WorkspaceFolder | undefined {
+  return roots.find((root) => rootPathOf(root) === rootPath)?.folder;
+}
+
+/** Find the root descriptor whose todo directory matches `rootPath`. */
+export function descriptorForRootPath(
+  roots: readonly TodoRootDescriptor[],
+  rootPath: string,
+): TodoRootDescriptor | undefined {
+  return roots.find((root) => rootPathOf(root) === rootPath);
+}
+
 /**
  * Persisted root registry: workspace-folder roots plus manually added roots.
  *

@@ -27,6 +27,8 @@ import {
   fetchSonarQubeCliBranches,
   getTrackedSonarDuplications,
   importScanningFindings,
+  legacySavedScanningImportKey,
+  savedScanningImportKey,
   ScanningImportCancelledError,
   sonarQubeCliServer,
   sonarQubeDefaults,
@@ -55,10 +57,13 @@ import { TodoRootRegistry, type RootContext, type TodoRootDescriptor } from "./t
 import type { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
 import {
+  canonicalSonarScope,
+  sonarProjectFromScope,
   type FindingChanges,
   readScanningProvenance,
   type ScanEvidence,
   type ScanningProvenance,
+  SONAR_SCOPE_PREFIX,
 } from "./todos/scanningSnapshot";
 import type { SkillManager, SkillStatus } from "./todos/skillManager";
 import { StatusService } from "./todos/statusService";
@@ -402,8 +407,8 @@ function readSavedScanningImportForRoot(
   rootId: string,
   source: SavedScanningImport["source"],
 ): { key: string; value?: SavedScanningImport } {
-  const legacyKey = `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
-  const key = `agendo.codeScanningImportBySource.${encodeURIComponent(rootId)}.${source}`;
+  const legacyKey = legacySavedScanningImportKey(rootId);
+  const key = savedScanningImportKey(rootId, source);
   const saved = validateSavedScanningImport(context.workspaceState.get<unknown>(key));
   const legacy = validateSavedScanningImport(context.workspaceState.get<unknown>(legacyKey));
   if (saved?.source === source) return { key, value: saved };
@@ -1255,48 +1260,60 @@ async function resolveSonarServerAndProject(
   workspace: vscode.Uri,
   auth: { cli: boolean },
   defaults: { server: string; project: string },
-  fixed?: { server: string; project: string },
+  fixed?: { server?: string; project?: string },
 ): Promise<{ server: string; project: string } | undefined> {
-  if (fixed) {
-    const server = validateSonarUrl(fixed.server).toString();
-    const project = fixed.project;
-    if (auth.cli) {
-      const active = await sonarQubeCliServer(workspace.fsPath);
-      if (active !== server) {
-        throw new Error(
-          `SonarQube CLI is connected to a different server (${active}). Log in to ${server} and retry.`,
-        );
-      }
+  // A fixed server (legacy todo scope or saved import) pins the server and
+  // aborts on a CLI mismatch before any further prompting. A fixed project
+  // key pins the project; the server may still be prompted when no validated
+  // fixed server is available.
+  const fixedProject = fixed?.project;
+  const fixedServer = fixed?.server ? validateSonarUrl(fixed.server).toString() : undefined;
+  if (fixedServer && auth.cli) {
+    const active = await sonarQubeCliServer(workspace.fsPath);
+    if (active !== fixedServer) {
+      throw new Error(
+        `SonarQube CLI is connected to a different server (${active}). Log in to ${fixedServer} and retry.`,
+      );
     }
-    return { server, project };
   }
-  const urlInput = auth.cli
-    ? await sonarQubeCliServer(workspace.fsPath)
-    : await vscode.window.showInputBox({
-        prompt: "SonarQube server URL",
-        value: get<string>(Settings.SonarQubeUrl) || defaults.server,
-        validateInput: (value) => {
-          try {
-            validateSonarUrl(value);
-            return undefined;
-          } catch {
-            return "Enter an HTTPS URL, or HTTP on loopback";
-          }
-        },
-      });
-  if (!urlInput) {
+  let server: string;
+  if (fixedServer) {
+    server = fixedServer;
+  } else if (auth.cli) {
+    server = await sonarQubeCliServer(workspace.fsPath);
+  } else {
+    const input = await vscode.window.showInputBox({
+      prompt: "SonarQube server URL",
+        value:
+          get<string>(Settings.SonarQubeUrl, vscode.workspace.getWorkspaceFolder(workspace)) ||
+          defaults.server,
+      validateInput: (value) => {
+        try {
+          validateSonarUrl(value);
+          return undefined;
+        } catch {
+          return "Enter an HTTPS URL, or HTTP on loopback";
+        }
+      },
+    });
+    if (!input) {
+      return undefined;
+    }
+    server = validateSonarUrl(input).toString();
+  }
+  const project =
+    fixedProject ??
+    (await vscode.window.showInputBox({
+      prompt: `SonarQube project key (${server})`,
+    value:
+      get<string>(Settings.SonarQubeProjectKey, vscode.workspace.getWorkspaceFolder(workspace)) ||
+      defaults.project,
+      validateInput: (value) => (value.trim() ? undefined : "Enter the project key"),
+    }));
+  if (!project?.trim()) {
     return undefined;
   }
-  const server = validateSonarUrl(urlInput).toString();
-  const projectInput = await vscode.window.showInputBox({
-    prompt: `SonarQube project key (${server})`,
-    value: get<string>(Settings.SonarQubeProjectKey) || defaults.project,
-    validateInput: (value) => (value.trim() ? undefined : "Enter the project key"),
-  });
-  if (!projectInput) {
-    return undefined;
-  }
-  return { server, project: projectInput.trim() };
+  return { server, project: project.trim() };
 }
 
 async function promptForSonarToken(
@@ -1329,7 +1346,7 @@ async function promptForSonarToken(
 async function promptSonarQubeSettings(
   context: vscode.ExtensionContext,
   workspace: vscode.Uri,
-  fixed?: { server: string; project: string; cli?: boolean },
+  fixed?: { server?: string; project: string; cli?: boolean },
 ): Promise<{ server: string; project: string; token: string; cli: boolean } | undefined> {
   const defaults = await sonarQubeDefaults(workspace);
   const auth = fixed?.cli !== undefined
@@ -1670,12 +1687,33 @@ async function refreshSonarTodo(
   provenance: ScanningProvenance,
   workspace: vscode.WorkspaceFolder,
 ): Promise<void> {
-  const parts = provenance.scope.split("#");
-  const server = validateSonarUrl(parts[0]).toString();
-  const project = parts.slice(1).join("#");
+  // URL-free provenance: canonical scopes (`sonarqube:<projectKey>`) carry only
+  // the project key; the server URL comes from the workspace SonarQube
+  // settings. Legacy raw-URL scopes still pin their own server so todos
+  // imported before canonicalization keep refreshing against the server they
+  // were imported from; a legacy scope without `#` falls back to the whole
+  // scope as server, matching the historical `<server>#<project>` split.
+  const isCanonical = provenance.scope.startsWith(SONAR_SCOPE_PREFIX);
+  const hashIndex = provenance.scope.indexOf("#");
+  const project = isCanonical
+    ? sonarProjectFromScope(provenance.scope) ?? ""
+    : hashIndex >= 0
+      ? provenance.scope.slice(hashIndex + 1)
+      : "";
+  let server: string | undefined;
+  if (isCanonical) {
+    const configured = get<string>(Settings.SonarQubeUrl, workspace)?.trim() ?? "";
+    try {
+      server = validateSonarUrl(configured).toString();
+    } catch {
+      // Not configured or invalid: resolveSonarServerAndProject will prompt.
+    }
+  } else {
+    server = hashIndex >= 0 ? provenance.scope.slice(0, hashIndex) : provenance.scope;
+  }
   const sonar = await promptSonarQubeSettings(context, workspace.uri, {
-    server,
     project,
+    ...(server ? { server } : {}),
   });
   if (!sonar) {
     return;
@@ -1688,7 +1726,10 @@ async function refreshSonarTodo(
         sonar, undefined, provenance.branch, { target: provenance.target, grouping: provenance.grouping },
       );
       if (!scan) return;
-      if (scan.scope !== provenance.scope || scan.branch !== provenance.branch) {
+      if (
+        canonicalSonarScope(scan.scope) !== canonicalSonarScope(provenance.scope) ||
+        scan.branch !== provenance.branch
+      ) {
         throw new Error(
           `SonarQube target ${scan.scope} (${scan.branch || "default branch"}) does not match todo ${todo.id} (${provenance.scope}, ${provenance.branch || "default branch"}).`,
         );

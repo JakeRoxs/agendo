@@ -125,6 +125,7 @@ function readLinkDestination(context, start) {
   let scheme = '';
   if (text.startsWith('https://', start)) scheme = 'https://';
   else if (text.startsWith('http://', start)) scheme = 'http://';
+  else if (text.startsWith('sonarqube-issue://', start)) scheme = 'sonarqube-issue://';
   if (scheme) {
     const urlStart = start + scheme.length;
     const end = findStop(context, urlStart);

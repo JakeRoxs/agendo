@@ -17,6 +17,29 @@
   document.addEventListener('click', event => {
     const link = event.target instanceof Element ? event.target.closest('a[target="_blank"]') : null;
     if (!link) return;
+    if (link.href.startsWith('sonarqube-issue://')) {
+      // URL-free scanner reference: the extension host resolves the scanner
+      // server URL from workspace settings at click time. The finding key and
+      // project travel in the query so no hostname is ever persisted.
+      event.preventDefault();
+      let key;
+      let project;
+      let branch;
+      try {
+        const url = new URL(link.href);
+        key = url.searchParams.get('key') ?? '';
+        project = url.searchParams.get('project') ?? '';
+        branch = url.searchParams.get('branch') ?? undefined;
+      } catch {
+        return;
+      }
+      if (window.parent !== window && parentOrigin) {
+        window.parent.postMessage({ type: 'agendo:openScanIssue', key, project, branch }, parentOrigin);
+      } else {
+        message.textContent = 'Open this finding from the Agendo extension to resolve the scanner URL.';
+      }
+      return;
+    }
     const url = new URL(link.href, location.href);
     if (url.protocol !== 'https:') return;
     event.preventDefault();
