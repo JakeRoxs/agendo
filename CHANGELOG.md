@@ -8,6 +8,12 @@ Includes work-session canvas **0.1.26**
 ### Changed
 
 - Use standard Back/Forward history navigation instead of a dedicated return-to-board button in the work-session canvas
+- Keep SonarQube server URLs out of imported todos and resolve finding links when opened in the canvas using workspace settings or saved imports
+- Show installed and available skill and canvas versions in Settings and distinguish updates from reinstalls
+
+### Fixed
+
+- Wrap long acceptance criteria in narrow canvas panels so they no longer cause horizontal scrolling
 
 ## [0.3.8] - 2026-12-16
 Includes Agendo skill **1.11.1** and work-session canvas **0.1.25**
