@@ -185,10 +185,10 @@ describe('canvas board browser smoke', () => {
       assert.match(markdown, new RegExp(`- \\[x\\] ${FIXTURE_CRITERION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), 'markdown criterion is checked');
       assert.match(markdown, /- \[ \] Criterion two remains unchecked/, 'untouched criterion stays unchecked');
 
-      // Return to board through the rendered return link.
-      const returnButton = page.locator('[data-return-board]');
-      await returnButton.waitFor({ timeout: 15_000 });
-      await returnButton.click();
+      // Return to the board through the ordinary Back control; the dedicated
+      // return link was removed as redundant with history navigation.
+      const backButton = page.locator('[data-nav="back"]');
+      await backButton.click();
       await card.waitFor({ timeout: 15_000 });
 
       // Reopen the same todo from the board, then send Space to a rendered

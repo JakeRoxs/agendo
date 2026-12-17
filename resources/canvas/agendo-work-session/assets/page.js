@@ -111,21 +111,6 @@
     });
   }
 
-  document.querySelector('[data-return-board]')?.addEventListener('click', async e => {
-    const button = e.currentTarget;
-    button.disabled = true;
-    try {
-      const res = await post('/return-board', {});
-      if (!res.ok) throw new Error(await res.text());
-      const result = await res.json();
-      if (result.view?.kind === 'board') location.reload();
-    } catch (err) {
-      message.textContent = 'Could not return to board: ' + err.message;
-    } finally {
-      button.disabled = false;
-    }
-  });
-
   for (const btn of document.querySelectorAll('[data-nav]')) {
     btn.addEventListener('click', async () => {
       try {

@@ -30,7 +30,6 @@ import { TodoRepository } from "./todos/todoRepository";
 import { TreeStateService } from "./todos/treeStateService";
 import { MultiRootTreeProvider } from "./todos/multiRootTreeProvider";
 import { TodoRootRegistry, type TodoRootDescriptor } from "./todos/rootRegistry";
-import type { BoardReturnTarget } from "./todos/workspaceNavigation";
 import {
   CANVAS_NOTIFIED_VERSION_KEY,
   getNotifiedBundledVersion,
@@ -196,7 +195,6 @@ export async function activate(context: vscode.ExtensionContext) {
   // config's opener and by every root context's config opener.
   const openCanvasForRoot = async (
     todoId: string,
-    returnTo: BoardReturnTarget | undefined,
     workspaceRoot: string,
     rootMode: "workspace" | "manual",
   ): Promise<boolean> => {
@@ -221,7 +219,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await config.writeConfigFile();
     await config.applyGitignore();
     try {
-      await canvasViewer.open(workspaceRoot, todoId, returnTo, rootMode);
+      await canvasViewer.open(workspaceRoot, todoId, rootMode);
       return true;
     } catch (error) {
       out`Could not open the work-session canvas: ${error}`;
@@ -234,7 +232,7 @@ export async function activate(context: vscode.ExtensionContext) {
   registry.setCanvasOpener(openCanvasForRoot);
   // The base (active) config's opener delegates to the same root-aware path so
   // the active-root case goes through setActiveRoot / rebindRoot / sync as well.
-  config.setCanvasOpener(async (uri, returnTo) => {
+  config.setCanvasOpener(async (uri) => {
     const todoId = todoIdFromFileName(path.basename(uri.fsPath));
     if (!todoId) {
       return false;
@@ -252,7 +250,7 @@ export async function activate(context: vscode.ExtensionContext) {
       );
       return false;
     }
-    return openCanvasForRoot(todoId, returnTo, workspaceRoot, rootMode);
+    return openCanvasForRoot(todoId, workspaceRoot, rootMode);
   });
   const treeProvider = new MultiRootTreeProvider(registry, context.workspaceState, busy, "todos");
   const scanningTreeProvider = new MultiRootTreeProvider(

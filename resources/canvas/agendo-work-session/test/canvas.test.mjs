@@ -603,7 +603,7 @@ describe('Acceptance criteria layout', () => {
 
 describe('Navigation and filter actions', () => {
   for (const scope of ['todos', 'code-scanning']) {
-    it(`only shows a ${scope} return link for a todo opened from that board`, async () => {
+    it(`never renders a dedicated ${scope} return control; Back history replaces it`, async () => {
       const root = join(testDir, `return-${scope}`);
       const dir = join(root, 'docs', 'todos');
       mkdirSync(dir, { recursive: true });
@@ -626,39 +626,29 @@ describe('Navigation and filter actions', () => {
         navigate(entry, '001');
         assert.doesNotMatch(await html(), /data-return-board/);
         await open({ kind: 'board', scope });
-        assert.strictEqual(entry.returnTo, undefined);
         await open({ kind: 'todo', todoId: '001' });
-        assert.deepStrictEqual(entry.returnTo, { kind: 'board', scope });
-        assert.match(await html(), /data-return-board/);
-
-        // Unrelated todos must not inherit the panel's old board origin.
-        await open({ kind: 'todo', todoId: '002' });
+        // Opening a todo from a board must not add a special return control.
         assert.doesNotMatch(await html(), /data-return-board/);
-        step(entry, 'back');
-        assert.deepStrictEqual(entry.returnTo, { kind: 'board', scope });
-        assert.match(await html(), /data-return-board/);
-        step(entry, 'back');
-        assert.strictEqual(entry.returnTo, undefined);
-        step(entry, 'back');
-        assert.doesNotMatch(await html(), /data-return-board/);
-        step(entry, 'forward');
-        step(entry, 'forward');
-        assert.match(await html(), /data-return-board/);
-
-        // Reopening even the same todo directly clears its previous origin.
-        navigate(entry, '001', null);
-        assert.doesNotMatch(await html(), /data-return-board/);
-        navigate(entry, '002', { kind: 'board', scope });
-        assert.match(await html(), /data-return-board/);
-        await open({ kind: 'board', scope });
-        await open({ kind: 'group', groupName: 'test-group' });
-        assert.doesNotMatch(await html(), /data-return-board/);
-        await open({ kind: 'todo', todoId: '001' });
-        assert.doesNotMatch(await html(), /data-return-board/);
-        const rejected = await fetch(new URL('/return-board', entry.url), {
+        assert.doesNotMatch(await html(), /Return to/);
+        // The dedicated mutation route is gone; only ordinary /nav remains.
+        const removed = await fetch(new URL('/return-board', entry.url), {
           method: 'POST', headers: { 'X-Agendo-Canvas': '1' }, body: '{}',
         });
-        assert.strictEqual(rejected.status, 400);
+        assert.strictEqual(removed.status, 404);
+
+        // Ordinary Back/Forward navigation still restores the originating board.
+        step(entry, 'back');
+        assert.deepStrictEqual(entry.view, { kind: 'board', scope });
+        assert.match(await html(), /data-nav="back"/);
+        step(entry, 'forward');
+        assert.deepStrictEqual(entry.view, { kind: 'todo', todoId: '001' });
+
+        // Unrelated todos do not inherit the panel's old board origin.
+        await open({ kind: 'todo', todoId: '002' });
+        assert.doesNotMatch(await html(), /data-return-board/);
+        assert.doesNotMatch(await html(), /Return to/);
+        await open({ kind: 'group', groupName: 'test-group' });
+        assert.doesNotMatch(await html(), /data-return-board/);
       } finally {
         await new Promise(resolve => entry.server.close(resolve));
       }
@@ -749,7 +739,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('repeated navigation to same todo does not duplicate history', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     navigate(entry, '001');
     navigate(entry, '001');
     navigate(entry, '001');
@@ -758,7 +748,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('navigation between different todos builds history', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     navigate(entry, '001');
     navigate(entry, '002');
     navigate(entry, '003');
@@ -769,7 +759,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('back navigation restores previous view', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     navigate(entry, '001');
     navigate(entry, '002');
     step(entry, 'back');
@@ -781,7 +771,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('group navigation stores group view in history', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     navigate(entry, { kind: 'group', groupName: 'testing' });
     assert.strictEqual(entry.view.kind, 'group');
     assert.strictEqual(entry.view.groupName, 'testing');
@@ -789,7 +779,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('board navigation sets board scope', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     navigate(entry, { kind: 'board', scope: 'code-scanning' });
     assert.strictEqual(entry.view.kind, 'board');
     assert.strictEqual(entry.view.scope, 'code-scanning');
@@ -851,7 +841,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('mixed scanner IDs navigate correctly', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     navigate(entry, 'sq-123');
     assert.strictEqual(entry.view.todoId, 'sq-123');
     navigate(entry, 'cql-456');
@@ -861,7 +851,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('stale todo navigation throws appropriate error', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     // normalizeView validates format but not existence
     navigate(entry, '001');
     assert.strictEqual(entry.view.kind, 'todo');
@@ -869,7 +859,7 @@ describe('Navigation and filter actions', () => {
   });
 
   it('history is bounded to MAX_HISTORY entries', () => {
-    const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
+    const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {} };
     for (let i = 1; i <= 35; i++) {
       navigate(entry, `0${i}`.padStart(3, '0'));
     }
@@ -1099,7 +1089,7 @@ describe('History slot navigation', () => {
   for (const id of ['001', '002', '003']) {
     writeFileSync(join(dir, `${id}-pending-p2-slot.md`), `---\nstatus: pending\npriority: p2\n---\n# Slot ${id}\n`);
   }
-  const makeEntry = () => ({ todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], historyReturnTargets: [], pos: -1, url: '', server: null, filters: {}, workspaceRoot: historyRoot, rootMode: 'workspace' });
+  const makeEntry = () => ({ todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {}, workspaceRoot: historyRoot, rootMode: 'workspace' });
 
   it('selectHistorySlot jumps without truncating forward history', () => {
     const entry = makeEntry();
@@ -1115,21 +1105,18 @@ describe('History slot navigation', () => {
     assert.strictEqual(entry.view.todoId, '003');
   });
 
-  it('selectHistorySlot restores the board return target captured for the slot', () => {
+  it('selectHistorySlot restores the typed view captured for the slot', () => {
     const entry = makeEntry();
     navigate(entry, { kind: 'board', scope: 'todos' });
     navigate(entry, '001');
-    assert.deepStrictEqual(entry.returnTo, { kind: 'board', scope: 'todos' });
-    // Opening another todo directly clears its inherited origin.
     navigate(entry, '002');
-    assert.strictEqual(entry.returnTo, undefined);
     selectHistorySlot(entry, 1);
     assert.strictEqual(entry.view.todoId, '001');
-    assert.deepStrictEqual(entry.returnTo, { kind: 'board', scope: 'todos' });
-    // Forward slots keep their own captured targets; the jump must not leak one.
+    // Forward slots keep their own captured views; the jump must not leak one.
     step(entry, 'forward');
     assert.strictEqual(entry.view.todoId, '002');
-    assert.strictEqual(entry.returnTo, undefined);
+    selectHistorySlot(entry, 0);
+    assert.deepStrictEqual(entry.view, { kind: 'board', scope: 'todos' });
   });
 
   it('rejects out-of-range and non-integer indexes', () => {

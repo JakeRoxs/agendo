@@ -85,7 +85,6 @@ import {
   type TreeNode,
 } from "./todos/todoTreeProvider";
 import type { TreeStateService } from "./todos/treeStateService";
-import { boardReturnTarget } from "./todos/workspaceNavigation";
 
 /** Hardcoded FOSSA API server. Tokens are stored per project locator in
  * VS Code SecretStorage and never in workspace settings. */
@@ -1789,7 +1788,7 @@ function registerBoardCommands(
           if (!root) {
             return;
           }
-          await services.canvasViewer.open(root, { kind: "board", scope }, undefined, rootMode);
+          await services.canvasViewer.open(root, { kind: "board", scope }, rootMode);
         },
         `${prefix}.openingBoard`,
       );
@@ -1881,7 +1880,7 @@ function registerFilterCommands(
           if (!root) {
             return;
           }
-          await services.canvasViewer.open(root, { kind: "digest", scope }, undefined, rootMode);
+          await services.canvasViewer.open(root, { kind: "digest", scope }, rootMode);
         },
         `${prefix}.digestLoading`,
       );
@@ -2085,11 +2084,7 @@ function registerTodoCommands(
     if (!todo) {
       return;
     }
-    const returnTo = boardReturnTarget(
-      arg && typeof arg === "object" ? (arg as Record<string, unknown>).returnTo : undefined,
-    );
-    if (returnTo && !matchesTodoScope(todo, returnTo.scope)) return;
-    await config.openInCanvas(todo.uri, returnTo);
+    await config.openInCanvas(todo.uri);
   });
 
   for (const targetStatus of TODO_STATUSES) {

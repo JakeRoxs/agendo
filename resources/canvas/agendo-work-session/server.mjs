@@ -207,35 +207,23 @@ export function selectHistorySlot(entry, index) {
     throw new CanvasError('invalid_input', 'History index is out of range');
   }
   entry.pos = index;
-  selectView(entry, entry.history[index], entry.historyReturnTargets[index]);
+  selectView(entry, entry.history[index]);
 }
 
-function selectView(entry, view, returnTo) {
+function selectView(entry, view) {
   entry.view = view;
   entry.todoId = view.kind === 'todo' ? view.todoId : undefined;
   entry.groupName = view.kind === 'group' ? view.groupName : undefined;
-  entry.returnTo = view.kind === 'todo' ? returnTo : undefined;
 }
 
 // History stores typed selections, never fabricated todo IDs for groups or boards.
-export function navigate(entry, target, returnTo) {
+export function navigate(entry, target) {
   const view = normalizeView(target);
-  if (returnTo !== undefined && returnTo !== null && (returnTo.kind !== 'board' || !['todos', 'code-scanning'].includes(returnTo.scope))) {
-    throw new CanvasError('invalid_input', 'Invalid board return target');
-  }
-  // A return link belongs to this opening of a todo, not to the shared panel.
-  const previousBoard = entry.view?.kind === 'board' ? entry.view : undefined;
-  const origin = returnTo === undefined ? previousBoard : returnTo;
-  const boardReturn = view.kind === 'todo' && origin ? { kind: 'board', scope: origin.scope } : undefined;
-  entry.historyReturnTargets ??= [];
   if (viewKey(entry.history[entry.pos]) !== viewKey(view)) {
     entry.history = [...entry.history.slice(0, entry.pos + 1), view].slice(-MAX_HISTORY);
-    entry.historyReturnTargets = [...entry.historyReturnTargets.slice(0, entry.pos + 1), boardReturn].slice(-MAX_HISTORY);
     entry.pos = entry.history.length - 1;
-  } else {
-    entry.historyReturnTargets[entry.pos] = boardReturn;
   }
-  selectView(entry, view, boardReturn);
+  selectView(entry, view);
 }
 
 export function step(entry, direction) {
@@ -244,7 +232,7 @@ export function step(entry, direction) {
     throw new CanvasError('invalid_input', `Cannot go ${direction}`);
   }
   entry.pos = next;
-  selectView(entry, entry.history[next], entry.historyReturnTargets[next]);
+  selectView(entry, entry.history[next]);
 }
 
 export function buildNav(entry, workspaceRoot) {
@@ -260,7 +248,7 @@ export function buildNav(entry, workspaceRoot) {
   for (let i = entry.pos - 1; i >= 0; i--) back.push(historyEntry(entry.history[i], i));
   const forward = [];
   for (let i = entry.pos + 1; i < entry.history.length; i++) forward.push(historyEntry(entry.history[i], i));
-  return { canBack: entry.pos > 0, canForward: entry.pos < entry.history.length - 1, back, forward, returnTo: entry.view?.kind === 'board' ? undefined : entry.returnTo };
+  return { canBack: entry.pos > 0, canForward: entry.pos < entry.history.length - 1, back, forward };
 }
 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -327,7 +315,7 @@ async function serveStaticAsset(res, path) {
  */
 export function createInstanceServer(workspaceRoot, actions = {}, options = {}) {
   const settingsOnly = options.settingsOnly === true;
-  const entry = { todoId: undefined, view: undefined, groupName: undefined, returnTo: undefined, history: [], historyReturnTargets: [], pos: -1, url: '', server: null, filters: {}, workspaceRoot, rootMode: options.rootMode ?? "workspace" };
+  const entry = { todoId: undefined, view: undefined, groupName: undefined, history: [], pos: -1, url: '', server: null, filters: {}, workspaceRoot, rootMode: options.rootMode ?? "workspace" };
   // Per-instance capability segment for the /asset route. It is embedded only in
   // URLs the server itself generates from validated todo asset references, so
   // forged or guessed URLs are rejected; loopback Host validation still applies.
@@ -390,7 +378,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
 
   const LOOPBACK_HOST_RE = /^(127\.0\.0\.1|localhost)(:\d+)?$/;
   const SETTINGS_ONLY_ROUTES = new Set(['/settings', '/settings/action', '/settings.js', '/page.css']);
-  const WRITE_ROUTES = new Set(['/toggle', '/open', '/nav', '/status', '/priority', '/group', '/edit', '/return-board', '/board-message', '/context', '/search', '/agent/preview', '/agent/send', '/agent/state', '/report/preview', '/report/generate', '/proposals/create', '/proposals/list', '/proposals/apply', '/proposals/reject', '/proposals/policy']);
+  const WRITE_ROUTES = new Set(['/toggle', '/open', '/nav', '/status', '/priority', '/group', '/edit', '/board-message', '/context', '/search', '/agent/preview', '/agent/send', '/agent/state', '/report/preview', '/report/generate', '/proposals/create', '/proposals/list', '/proposals/apply', '/proposals/reject', '/proposals/policy']);
   const TODO_MUTATION_ROUTES = new Set(['/toggle', '/status', '/priority', '/group', '/edit']);
 
   // --- GET routes ---
@@ -517,7 +505,6 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
 
   async function renderDefaultIndex() {
     const nav = buildNav(entry, workspaceRoot);
-    if (!actions.returnToBoard && !hasBoard) nav.returnTo = undefined;
     if (entry.groupName !== undefined) {
       // Group overview view
       return renderGroupCanvas(entry.groupName, groupMembers(entry.groupName), nav, { ...actions, showAskAgent: showAskAgent() }, entry.filters);
@@ -763,18 +750,6 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     }));
   }
 
-  async function handleReturnBoard(res) {
-    if (!entry.returnTo || (!actions.returnToBoard && !hasBoard)) {
-      throw new CanvasError('unsupported', 'No board return action is available in this host');
-    }
-    if (hasBoard) {
-      navigate(entry, entry.returnTo);
-      return send(res, 200, 'application/json', JSON.stringify({ success: true, view: entry.view }));
-    }
-    await actions.returnToBoard(entry.returnTo.scope);
-    return send(res, 200, 'application/json', JSON.stringify({ success: true }));
-  }
-
   function handleNavigation(payload) {
     if (payload.index !== undefined) {
       selectHistorySlot(entry, payload.index);
@@ -798,7 +773,6 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
   async function handleTodoMiscRoutes(req, res, path, payload) {
     if (path === '/board-message') return handleBoardMessage(req, res, payload);
     if (path === '/context') return handleTodoContext(res);
-    if (path === '/return-board') return handleReturnBoard(res);
     if (path === '/nav') handleNavigation(payload);
     else if (path === '/search') return send(res, 200, 'application/json', JSON.stringify(searchTodos(payload.query, workspaceRoot, entry.rootMode)));
     else handleTodoNavigation(payload);

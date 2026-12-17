@@ -3,7 +3,6 @@ import type { Server } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
-import { Command } from "../commands";
 import { get, Settings } from "../configuration";
 import { out } from "../output";
 import { createCanvasHostActions } from "./canvasHostActions";
@@ -15,7 +14,7 @@ import { BoardViewProvider } from "./boardViewProvider";
 import { buildTodoDigest } from "./digestService";
 import { matchesTodoScope } from "./todoModel";
 import type { TodoRootRegistry } from "./rootRegistry";
-import type { BoardReturnTarget, WorkspaceView } from "./workspaceNavigation";
+import type { WorkspaceView } from "./workspaceNavigation";
 import { InMemoryMemento } from "./inMemoryMemento";
 import { rootFilterKey } from "./multiRootTreeProvider";
 
@@ -34,7 +33,6 @@ interface CanvasServerModule {
     workspaceRoot: string | undefined,
     actions?: Partial<CanvasHostActions> & {
       edit?: (filePath: string) => Promise<void>;
-      returnToBoard?: (scope: "todos" | "code-scanning") => Promise<void>;
       getBoardSnapshot?: (scope: "todos" | "code-scanning") => Promise<unknown>;
       handleBoardMessage?: (scope: "todos" | "code-scanning", message: unknown) => Promise<void>;
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
@@ -46,11 +44,7 @@ interface CanvasServerModule {
     options?: { rootMode?: "workspace" | "manual"; settingsOnly?: boolean },
   ): InstanceServer;
   listen(entry: InstanceServer): Promise<void>;
-  navigate(
-    entry: InstanceServer,
-    target: string | WorkspaceView,
-    returnTo?: BoardReturnTarget | null,
-  ): void;
+  navigate(entry: InstanceServer, target: string | WorkspaceView): void;
 }
 
 /** Settings actions reachable without a todo root: global defaults, update
@@ -113,28 +107,27 @@ export class CanvasViewer implements vscode.Disposable {
   async open(
     workspaceRoot: string,
     target: string | WorkspaceView,
-    returnTo?: BoardReturnTarget,
     rootMode: "workspace" | "manual" = "workspace",
   ): Promise<void> {
     // Reuse an already-open server for the same root without rebuilding
     // root-scoped host actions (which subscribe to the root's repository).
     if (this.entry && this.root === workspaceRoot && this.rootMode === rootMode) {
       const server = this.entry;
-      this.module?.navigate(server, target, returnTo ?? null);
+      this.module?.navigate(server, target);
       const external = await vscode.env.asExternalUri(vscode.Uri.parse(server.url));
       this.show(external.toString());
       return;
     }
     const actions = this.registry ? this.rootActions(workspaceRoot) : this.actions;
     const server = await this.ensureServer(workspaceRoot, rootMode, actions);
-    this.module?.navigate(server, target, returnTo ?? null);
+    this.module?.navigate(server, target);
     const external = await vscode.env.asExternalUri(vscode.Uri.parse(server.url));
     this.show(external.toString());
   }
 
   async openSettings(
     workspaceRoot: string | undefined,
-    returnView?: WorkspaceView,
+    seedView?: WorkspaceView,
     rootMode: "workspace" | "manual" = "workspace",
   ): Promise<void> {
     if (workspaceRoot === undefined) {
@@ -143,8 +136,8 @@ export class CanvasViewer implements vscode.Disposable {
     }
     const actions = this.registry ? this.rootActions(workspaceRoot) : this.actions;
     const server = await this.ensureServer(workspaceRoot, rootMode, actions);
-    if (returnView) {
-      this.module?.navigate(server, returnView, null);
+    if (seedView) {
+      this.module?.navigate(server, seedView);
     }
     const external = await vscode.env.asExternalUri(
       vscode.Uri.parse(new URL("/settings", server.url).href),
@@ -240,11 +233,6 @@ export class CanvasViewer implements vscode.Disposable {
     const entry = this.module.createInstanceServer(workspaceRoot, {
       ...(actions ?? this.actions),
       getShowAskAgent: () => get<boolean>(Settings.ShowAskAgent) !== false,
-      returnToBoard: async (scope) => {
-        await vscode.commands.executeCommand(
-          scope === "code-scanning" ? Command.CodeScanningOpenBoard : Command.OpenBoard,
-        );
-      },
       edit: async (filePath) => {
         const document = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
         await vscode.window.showTextDocument(document, vscode.ViewColumn.Beside);

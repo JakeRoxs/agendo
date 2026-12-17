@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "068"
 tags: [config, naming, backlogged, canvas, skill]
@@ -28,7 +28,7 @@ The completed-folder alignment and todo 061 renamed lifecycle/config keys, but t
 - [x] Board/Settings labels and bundled skill documentation reflect canonical naming
 - [x] Workspace todos 028, 029, 030, and 032 live under the configured `backlogged/` folder, unchanged in content
 - [x] Regression suites, compile, lint, and bundles pass
-- [ ] Rebuilt extension and installed skill/canvas use the updated default in the live host
+- [x] Rebuilt extension and installed skill/canvas use the updated default in the live host
 
 ## Resume Context
 

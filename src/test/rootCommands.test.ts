@@ -577,7 +577,7 @@ suite("root commands", () => {
 
     assert.strictEqual(canvasOpenCalls.length, 1, "canvasViewer.open should be called once");
     assert.strictEqual(canvasOpenCalls[0][0], manualDir, "Board should open against the manual root path");
-    assert.strictEqual(canvasOpenCalls[0][3], "manual", "Board should open in manual root mode");
+    assert.strictEqual(canvasOpenCalls[0][2], "manual", "Board should open in manual root mode");
   });
 
   test("OpenBoard opens the board for the active workspace root in workspace mode", async () => {
@@ -601,7 +601,7 @@ suite("root commands", () => {
 
     assert.strictEqual(canvasOpenCalls.length, 1, "canvasViewer.open should be called once");
     assert.strictEqual(canvasOpenCalls[0][0], "/path/a", "Board should open against the workspace folder path");
-    assert.strictEqual(canvasOpenCalls[0][3], "workspace", "Board should open in workspace root mode");
+    assert.strictEqual(canvasOpenCalls[0][2], "workspace", "Board should open in workspace root mode");
   });
 
   test("ShowDigest opens the digest for the active manual root in manual mode", async () => {
@@ -620,7 +620,7 @@ suite("root commands", () => {
 
     assert.strictEqual(canvasOpenCalls.length, 1, "canvasViewer.open should be called once");
     assert.strictEqual(canvasOpenCalls[0][0], manualDir, "Digest should open against the manual root path");
-    assert.strictEqual(canvasOpenCalls[0][3], "manual", "Digest should open in manual root mode");
+    assert.strictEqual(canvasOpenCalls[0][2], "manual", "Digest should open in manual root mode");
   });
 
   test("OpenSettings opens settings for the active manual root in manual mode", async () => {

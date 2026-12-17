@@ -262,7 +262,7 @@ suite("board view scope", () => {
     );
   });
 
-  test("openCanvas dispatches OpenCanvas with board return target for regular board", async () => {
+  test("openCanvas dispatches OpenCanvas with the selected regular todo", async () => {
     const state = memoryState();
     const repo = makeRepository([regularTodo]);
     const filter = new FilterService(memoryState());
@@ -283,9 +283,7 @@ suite("board view scope", () => {
       await controls.handleMessage({ type: "openCanvas", todoId: "001" });
       const openCanvasCall = executeCalls.find((c) => c.id === Command.OpenCanvas);
       assert.ok(openCanvasCall);
-      assert.deepStrictEqual(openCanvasCall.args, [
-        { todoId: "001", returnTo: { kind: "board", scope: "todos" } },
-      ]);
+      assert.deepStrictEqual(openCanvasCall.args, [{ todoId: "001" }]);
     } finally {
       board.dispose();
       Object.defineProperty(vscode.commands, "executeCommand", {
@@ -295,7 +293,7 @@ suite("board view scope", () => {
     }
   });
 
-  test("openCanvas dispatches OpenCanvas with code-scanning return target for scanning board", async () => {
+  test("openCanvas dispatches OpenCanvas with the selected scanning todo", async () => {
     const state = memoryState();
     const repo = makeRepository([codeqlTodo]);
     const filter = new FilterService(memoryState());
@@ -316,12 +314,7 @@ suite("board view scope", () => {
       await controls.handleMessage({ type: "openCanvas", todoId: "cql-001" });
       const openCanvasCall = executeCalls.find((c) => c.id === Command.OpenCanvas);
       assert.ok(openCanvasCall);
-      assert.deepStrictEqual(openCanvasCall.args, [
-        {
-          todoId: "cql-001",
-          returnTo: { kind: "board", scope: "code-scanning" },
-        },
-      ]);
+      assert.deepStrictEqual(openCanvasCall.args, [{ todoId: "cql-001" }]);
     } finally {
       board.dispose();
       Object.defineProperty(vscode.commands, "executeCommand", {

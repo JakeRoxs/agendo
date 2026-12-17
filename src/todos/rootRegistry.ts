@@ -4,7 +4,6 @@ import * as vscode from "vscode";
 import { ConfigService } from "./configService";
 import { TodoRepository } from "./todoRepository";
 import { todoIdFromFileName, type Todo } from "./todoModel";
-import type { BoardReturnTarget } from "./workspaceNavigation";
 import { InMemoryMemento } from "./inMemoryMemento";
 
 /** Keys used to persist root registry state per workspace in Memento. */
@@ -165,7 +164,7 @@ export class TodoRootRegistry {
   private treeMode: TreeMode = "single";
   private readonly contexts = new Map<string, RootContext>();
   /** Callback invoked by every root context's config to open a todo in the canvas. */
-  private canvasOpener?: (todoId: string, returnTo: BoardReturnTarget | undefined, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>;
+  private canvasOpener?: (todoId: string, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>;
 
   constructor(config: ConfigService, workspaceState: vscode.Memento) {
     this.config = config;
@@ -178,7 +177,7 @@ export class TodoRootRegistry {
   }
 
   /** Set the callback used by every root context's config to open a todo in the canvas. */
-  setCanvasOpener(opener: (todoId: string, returnTo: BoardReturnTarget | undefined, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>): void {
+  setCanvasOpener(opener: (todoId: string, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>): void {
     this.canvasOpener = opener;
   }
 
@@ -224,7 +223,7 @@ export class TodoRootRegistry {
       ? descriptor.folder?.uri.fsPath
       : descriptor.uri.fsPath;
     const rootMode = descriptor.source === "workspace" ? "workspace" : "manual";
-    config.setCanvasOpener(async (uri, returnTo) => {
+    config.setCanvasOpener(async (uri) => {
       const todoId = todoIdFromFileName(path.basename(uri.fsPath));
       if (!todoId || !workspaceRoot) {
         return false;
@@ -241,7 +240,7 @@ export class TodoRootRegistry {
           return false;
         }
       }
-      return await this.canvasOpener?.(todoId, returnTo, workspaceRoot, rootMode) ?? false;
+      return await this.canvasOpener?.(todoId, workspaceRoot, rootMode) ?? false;
     });
     return config;
   }

@@ -569,9 +569,9 @@ suite("root registry", () => {
     const registry = new TodoRootRegistry(new ConfigService(), memento);
     registry.addManualRoot(vscode.Uri.file(manualDir), "Manual Root");
 
-    let captured: [string, string, string, string] | undefined;
-    registry.setCanvasOpener(async (todoId, returnTo, workspaceRoot, rootMode) => {
-      captured = [todoId, JSON.stringify(returnTo), workspaceRoot, rootMode];
+    let captured: [string, string, string] | undefined;
+    registry.setCanvasOpener(async (todoId, workspaceRoot, rootMode) => {
+      captured = [todoId, workspaceRoot, rootMode];
       return true;
     });
 
@@ -581,22 +581,22 @@ suite("root registry", () => {
     const workspaceCtx = contexts.find((c) => c.descriptor.source === "workspace");
     assert.ok(workspaceCtx);
     const wsUri = vscode.Uri.file(path.join("/path/a", "docs", "todos", "001-pending-p2-first.md"));
-    await workspaceCtx.config.openInCanvas(wsUri, { kind: "board", scope: "todos" });
+    await workspaceCtx.config.openInCanvas(wsUri);
     assert.ok(captured);
     assert.strictEqual(captured[0], "001");
-    assert.strictEqual(captured[2], "/path/a");
-    assert.strictEqual(captured[3], "workspace");
+    assert.strictEqual(captured[1], "/path/a");
+    assert.strictEqual(captured[2], "workspace");
 
     // Manual root context: manual root dir + "manual" mode.
     captured = undefined;
     const manualCtx = contexts.find((c) => c.descriptor.source === "manual");
     assert.ok(manualCtx);
     const manualUri = vscode.Uri.file(path.join(manualDir, "001-pending-p2-first.md"));
-    await manualCtx.config.openInCanvas(manualUri, { kind: "board", scope: "todos" });
+    await manualCtx.config.openInCanvas(manualUri);
     assert.ok(captured);
     assert.strictEqual(captured[0], "001");
-    assert.strictEqual(captured[2], manualDir);
-    assert.strictEqual(captured[3], "manual");
+    assert.strictEqual(captured[1], manualDir);
+    assert.strictEqual(captured[2], "manual");
 
     // FOSSA-scanned todo: the fossa- prefix must reach the canvas opener
     // unchanged (regression: the host extractor previously dropped it).
@@ -604,11 +604,11 @@ suite("root registry", () => {
     const fossaUri = vscode.Uri.file(
       path.join("/path/a", "docs", "todos", "code-scanning", "fossa", "fossa-001-pending-p1-npm-diff-8-0-4.md"),
     );
-    await workspaceCtx.config.openInCanvas(fossaUri, { kind: "board", scope: "todos" });
+    await workspaceCtx.config.openInCanvas(fossaUri);
     assert.ok(captured);
     assert.strictEqual(captured[0], "fossa-001");
-    assert.strictEqual(captured[2], "/path/a");
-    assert.strictEqual(captured[3], "workspace");
+    assert.strictEqual(captured[1], "/path/a");
+    assert.strictEqual(captured[2], "workspace");
 
     registry.dispose();
   });

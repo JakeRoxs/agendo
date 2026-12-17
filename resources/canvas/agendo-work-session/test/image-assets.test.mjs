@@ -297,7 +297,7 @@ describe('digest image rewriting', () => {
 });
 
 describe('digest client renderer alt escaping', () => {
-  const nav = { back: [], forward: [], canBack: false, canForward: false, returnTo: undefined };
+  const nav = { back: [], forward: [], canBack: false, canForward: false };
 
   function extractFunctionSource(html, name) {
     const start = html.indexOf(`function ${name}(`);

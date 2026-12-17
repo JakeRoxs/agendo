@@ -2,7 +2,6 @@ import * as vscode from "vscode";
 import { FILENAME_RE } from "../../resources/canvas/agendo-work-session/statusLifecycle.js";
 import { get, Settings } from "../configuration";
 import { out } from "../output";
-import type { BoardReturnTarget } from "./workspaceNavigation";
 import { SCANNING_SOURCES } from "./todoModel";
 
 /**
@@ -83,7 +82,7 @@ export class ConfigService {
   private activeFolder: vscode.WorkspaceFolder | undefined;
   private readonly explicitRootUri?: vscode.Uri;
   private manualRootUri: vscode.Uri | undefined;
-  private canvasOpener?: (uri: vscode.Uri, returnTo?: BoardReturnTarget) => Promise<boolean>;
+  private canvasOpener?: (uri: vscode.Uri) => Promise<boolean>;
 
   /**
    * Constructs the config service. When `workspaceState` is provided, the
@@ -214,14 +213,12 @@ export class ConfigService {
     return isViewMode(configured) ? configured : "default";
   }
 
-  setCanvasOpener(
-    opener: (uri: vscode.Uri, returnTo?: BoardReturnTarget) => Promise<boolean>,
-  ): void {
+  setCanvasOpener(opener: (uri: vscode.Uri) => Promise<boolean>): void {
     this.canvasOpener = opener;
   }
 
-  async openInCanvas(uri: vscode.Uri, returnTo?: BoardReturnTarget): Promise<void> {
-    const opened = await this.canvasOpener?.(uri, returnTo);
+  async openInCanvas(uri: vscode.Uri): Promise<void> {
+    const opened = await this.canvasOpener?.(uri);
     if (!opened) {
       await vscode.window.showTextDocument(uri, { preview: true });
     }

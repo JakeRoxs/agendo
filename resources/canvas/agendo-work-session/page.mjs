@@ -670,13 +670,9 @@ function renderHistoryMenu(direction, entries) {
 
 export function renderNavigation(nav, currentTodo) {
   if (!nav) return '';
-  const returnButton = nav.returnTo
-    ? `<button type="button" data-return-board>Return to ${boardTitle(nav.returnTo.scope)}</button>`
-    : '';
 
   return `<nav class="history" aria-label="Workspace history">
       <div class="history-controls">
-        ${returnButton}
         <button type="button" data-nav="back" aria-label="Back" title="Go back one step. Right-click for history"${nav.canBack ? '' : ' disabled'}>&larr;</button>
         ${renderHistoryMenu('back', nav.back)}
         <button type="button" data-nav="forward" aria-label="Forward" title="Go forward one step. Right-click for history"${nav.canForward ? '' : ' disabled'}>&rarr;</button>

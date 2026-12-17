@@ -6,13 +6,3 @@ export type WorkspaceView =
   | { kind: "group"; groupName: string }
   | { kind: "board"; scope: TodoViewScope }
   | { kind: "digest"; scope: TodoViewScope };
-
-export type BoardReturnTarget = Extract<WorkspaceView, { kind: "board" }>;
-
-export function boardReturnTarget(value: unknown): BoardReturnTarget | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const target = value as Record<string, unknown>;
-  return target.kind === "board" && (target.scope === "todos" || target.scope === "code-scanning")
-    ? { kind: "board", scope: target.scope }
-    : undefined;
-}

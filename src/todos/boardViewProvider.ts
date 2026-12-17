@@ -679,7 +679,6 @@ export class BoardViewProvider implements vscode.Disposable {
       case "openCanvas":
         await vscode.commands.executeCommand(Command.OpenCanvas, {
           todoId: todo.id,
-          returnTo: { kind: "board", scope: this.scope },
         });
         break;
       case "setStatus":

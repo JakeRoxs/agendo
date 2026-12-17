@@ -13,7 +13,6 @@ import { rootFilterKey } from "../todos/multiRootTreeProvider";
 import { StatusService } from "../todos/statusService";
 import { parseTodo } from "../todos/todoModel";
 import type { WorkspaceView } from "../todos/workspaceNavigation";
-import { boardReturnTarget } from "../todos/workspaceNavigation";
 
 const importModule = new Function("url", "return import(url)") as (url: string) => Promise<any>;
 
@@ -97,31 +96,27 @@ suite("Shared workspace host boundary", () => {
     assert.strictEqual((await post(entry, "/open", { todoId: "group:team" })).status, 400);
   });
 
-  test("board return is capability-checked and uses host-owned scope, not caller payload", async () => {
-    const scopes: string[] = [];
-    const entry = await start({
-      returnToBoard: async (scope: string) => {
-        scopes.push(scope);
-      },
-    });
-    module.navigate(entry, "001", { kind: "board", scope: "code-scanning" });
+  test("a todo opened from a board returns through ordinary history, not a dedicated control", async () => {
+    const entry = await start();
+    module.navigate(entry, { kind: "board", scope: "code-scanning" });
+    module.navigate(entry, "001");
     const html = await (await fetch(entry.url)).text();
-    assert.match(html, /Return to Code Scanning Board/);
-    assert.strictEqual((await post(entry, "/return-board", { scope: "todos" }, false)).status, 403);
-    assert.strictEqual((await post(entry, "/return-board", { scope: "todos" })).status, 200);
-    assert.deepStrictEqual(scopes, ["code-scanning"]);
+    assert.doesNotMatch(html, /data-return-board/);
+    assert.doesNotMatch(html, /Return to/);
+    assert.strictEqual((await post(entry, "/return-board", {})).status, 404);
+    await post(entry, "/nav", { direction: "back" });
+    assert.deepStrictEqual(entry.view, { kind: "board", scope: "code-scanning" });
+    await post(entry, "/nav", { direction: "forward" });
     assert.strictEqual(entry.todoId, "001");
-    module.navigate(entry, "001", null);
-    assert.doesNotMatch(await (await fetch(entry.url)).text(), /data-return-board/);
   });
 
   test("standalone host retains todo access without inventing VS Code board capabilities", async () => {
     const entry = await start();
-    module.navigate(entry, "001", { kind: "board", scope: "todos" });
+    module.navigate(entry, "001");
     const html = await (await fetch(entry.url)).text();
     assert.match(html, /First/);
     assert.doesNotMatch(html, /data-return-board/);
-    assert.strictEqual((await post(entry, "/return-board", {})).status, 400);
+    assert.strictEqual((await post(entry, "/return-board", {})).status, 404);
   });
 
   test("native lifecycle operations replace, rather than accompany, direct server file writes", async () => {
@@ -168,26 +163,17 @@ suite("Shared workspace host boundary", () => {
     assert.strictEqual((await post(entry, "/open", null)).status, 400);
   });
 
-  test("board return target contract rejects arbitrary commands and scopes", () => {
-    assert.deepStrictEqual(
-      boardReturnTarget({ kind: "board", scope: "todos", command: "anything" }),
-      { kind: "board", scope: "todos" },
-    );
-    assert.strictEqual(boardReturnTarget({ kind: "board", scope: "unknown" }), undefined);
-    assert.strictEqual(boardReturnTarget({ kind: "todo", todoId: "001" }), undefined);
-  });
-
-  test("explicit canvas navigation forwards return context without changing the normal view preference", async () => {
+  test("opening a todo in the canvas forwards only the URI and keeps the view preference", async () => {
     const config = new ConfigService();
     const previous = config.viewMode;
-    const opened: unknown[] = [];
-    config.setCanvasOpener(async (uri, returnTo) => {
-      opened.push([uri.toString(), returnTo]);
+    const opened: string[] = [];
+    config.setCanvasOpener(async (uri) => {
+      opened.push(uri.toString());
       return true;
     });
     const uri = vscode.Uri.file(todoFile());
-    await config.openInCanvas(uri, { kind: "board", scope: "todos" });
-    assert.deepStrictEqual(opened, [[uri.toString(), { kind: "board", scope: "todos" }]]);
+    await config.openInCanvas(uri);
+    assert.deepStrictEqual(opened, [uri.toString()]);
     assert.strictEqual(config.viewMode, previous);
   });
 
@@ -204,13 +190,13 @@ suite("Shared workspace host boundary", () => {
     }
   });
 
-  test("opening Settings reuses the canvas server and preserves or seeds the return view", async () => {
+  test("opening Settings reuses the canvas server and seeds the requested view", async () => {
     const viewer = new CanvasViewer(vscode.Uri.file(root));
     const server = { url: "http://127.0.0.1:12345/" };
     const navigated: WorkspaceView[] = [];
     const shown: string[] = [];
     const internals = viewer as unknown as {
-      module: { navigate: (entry: unknown, target: WorkspaceView, returnTo: null) => void };
+      module: { navigate: (entry: unknown, target: WorkspaceView) => void };
       ensureServer: (workspaceRoot: string) => Promise<typeof server>;
       show: (url: string) => void;
     };
@@ -219,9 +205,8 @@ suite("Shared workspace host boundary", () => {
       return server;
     };
     internals.module = {
-      navigate: (entry, target, returnTo) => {
+      navigate: (entry, target) => {
         assert.strictEqual(entry, server);
-        assert.strictEqual(returnTo, null);
         navigated.push(target);
       },
     };
@@ -357,7 +342,7 @@ suite("Shared workspace host boundary", () => {
     const server = { url: "http://127.0.0.1:12345/" };
     const captured: [string, string][] = [];
     const internals = viewer as unknown as {
-      module: { navigate: (entry: unknown, target: unknown, returnTo: unknown) => void };
+      module: { navigate: (entry: unknown, target: unknown) => void };
       ensureServer: (workspaceRoot: string, rootMode: string, actions: unknown) => Promise<typeof server>;
       show: (url: string) => void;
     };
@@ -373,9 +358,9 @@ suite("Shared workspace host boundary", () => {
       value: async (uri: vscode.Uri) => uri,
     });
     try {
-      await viewer.open("/tmp/manual-root", "001", undefined, "manual");
+      await viewer.open("/tmp/manual-root", "001", "manual");
       assert.deepStrictEqual(captured, [["/tmp/manual-root", "manual"]]);
-      await viewer.open("/path/a", "002", undefined, "workspace");
+      await viewer.open("/path/a", "002", "workspace");
       assert.deepStrictEqual(captured, [["/tmp/manual-root", "manual"], ["/path/a", "workspace"]]);
     } finally {
       if (original) Object.defineProperty(vscode.env, "asExternalUri", original);
@@ -509,8 +494,7 @@ suite("Shared workspace host boundary", () => {
         calls.push([scope, message]);
       },
     });
-    module.navigate(entry, "001", { kind: "board", scope: "code-scanning" });
-    assert.strictEqual((await post(entry, "/return-board", {})).status, 200);
+    module.navigate(entry, { kind: "board", scope: "code-scanning" });
     assert.deepStrictEqual(entry.view, { kind: "board", scope: "code-scanning" });
     const response = await fetch(entry.url);
     const html = await response.text();

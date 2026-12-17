@@ -19,6 +19,16 @@ code-scanning imports provide a workflow around them.
 - Digests summarize next actions, blockers, and recent changes; duplicate IDs are surfaced instead of guessed
 - Optional CodeQL, SonarQube, and FOSSA imports bring findings into the same workflow
 
+## Screenshots
+
+Product views shown with fictional demo data.
+
+![Agendo task board with work grouped by lifecycle status](docs/images/agendo-board.png)
+
+| Work-session canvas | Code-scanning board |
+| --- | --- |
+| ![Todo detail with resume context, acceptance criteria, dependencies, and work log](docs/images/agendo-work-session.png) | ![Scanner findings grouped by CodeQL, SonarQube, and FOSSA](docs/images/agendo-code-scanning.png) |
+
 ## Install and get started
 
 Download a `.vsix` from [GitHub Releases](https://github.com/JakeRoxs/agendo/releases). Releases may
