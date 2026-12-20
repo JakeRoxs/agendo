@@ -1,6 +1,6 @@
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, rmSync, readFileSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -12,7 +12,7 @@ try {
 }
 
 function makeTestDir() {
-  const dir = join(tmpdir(), `agendo-proposals-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const dir = mkdtempSync(join(tmpdir(), 'agendo-proposals-test-'));
   mkdirSync(join(dir, 'docs', 'todos'), { recursive: true });
   return dir;
 }

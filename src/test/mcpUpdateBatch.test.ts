@@ -42,7 +42,7 @@ suite("mcp update_todos batch isolation", () => {
   });
 
   setup(async () => {
-    workspace = path.join(os.tmpdir(), `agendo-batch-${crypto.randomUUID()}`);
+    workspace = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-batch-"));
     todosDir = path.join(workspace, "docs", "todos");
     await fs.mkdir(todosDir, { recursive: true });
     for (const id of ["001", "003"]) {

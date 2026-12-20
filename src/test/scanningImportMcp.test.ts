@@ -2,6 +2,7 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
 import { suite, test } from "mocha";
 import {
@@ -46,6 +47,70 @@ const codeqlFinding: ScanningFinding = {
   path: "src/private.ts",
   url: "https://github.com/example/private/security/1",
 };
+
+/** Three explicitly open alerts on one file: file grouping collapses them into
+ * a single todo. */
+const trackedFindings: ScanningFinding[] = [
+  {
+    id: "101",
+    rule: "js/test-rule",
+    severity: "high",
+    message: "First tracked alert.",
+    path: "src/private.ts",
+    resolved: false,
+    url: "https://github.com/example/private/security/101",
+  },
+  {
+    id: "102",
+    rule: "js/test-rule",
+    severity: "high",
+    message: "Second tracked alert.",
+    path: "src/private.ts",
+    resolved: false,
+    url: "https://github.com/example/private/security/102",
+  },
+  {
+    id: "103",
+    rule: "js/test-rule",
+    severity: "high",
+    message: "Third tracked alert.",
+    path: "src/private.ts",
+    resolved: false,
+    url: "https://github.com/example/private/security/103",
+  },
+];
+
+const loadModule = new Function("url", "return import(url)") as (url: string) => Promise<any>;
+
+/** Scanner todos are written directly under the source folder; only terminal
+ * statuses move into subfolders. */
+async function findScannerTodo(root: string, id: string): Promise<string> {
+  const base = path.join(root, "code-scanning", "codeql");
+  for (const dir of ["", "pending", "backlogged", "completed", "cancelled"]) {
+    let entries: string[];
+    try {
+      entries = await fs.readdir(path.join(base, dir));
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      if (name.startsWith(`${id}-`)) return path.join(base, dir, name);
+    }
+  }
+  throw new Error(`No scanner todo ${id} under ${base}`);
+}
+
+/** The importer's persisted scanner summary as the MCP read path reports it. */
+async function scannerSummary(root: string, id: string) {
+  const todos = await loadModule(
+    pathToFileURL(path.resolve(__dirname, "../../resources/canvas/agendo-work-session/todos.mjs")).href,
+  );
+  const record = todos
+    .listTodoRecords(path.join(root, "code-scanning", "codeql"), "manual")
+    .get(id);
+  assert.ok(record, `the MCP read path sees ${id}`);
+  return { status: record.status, scanner: record.scanner };
+}
 
 suite("MCP scanner import headless path", () => {
   let tempRoot: string;
@@ -146,6 +211,65 @@ suite("MCP scanner import headless path", () => {
     assert.equal(JSON.stringify(result).includes(codeqlFinding.url!), false);
     assert.equal(JSON.stringify(result).includes(codeqlFinding.message), false);
     assert.ok(memento.get(secondKey), "successful legacy/config reads remain root-scoped");
+  });
+
+  test("leaves todos unchanged when a CodeQL alert fetch fails mid-pagination", async () => {
+    const [root] = registry.getRoots();
+    const folder = root.folder;
+    assert.ok(folder, "workspace roots have a folder");
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(root.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "release",
+      grouping: "file",
+    });
+
+    const service = require("../todos/codeScanningService") as typeof import("../todos/codeScanningService");
+    let fetches = 0;
+    mock(service, "fetchCodeQL", async () => {
+      fetches++;
+      // The first retrieval succeeds; the next one fails after the simulated
+      // first page, so the importer never sees a complete alert set.
+      if (fetches > 1) {
+        throw new Error("GitHub code-scanning pagination failed after page 1.");
+      }
+      return { scope: "owner/repo", branch: "release", findings: trackedFindings };
+    }, restore);
+
+    const request = {
+      source: "codeql" as const,
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace" as const,
+    };
+
+    // A complete retrieval establishes the file-grouped todo with three open
+    // findings.
+    const baseline = await runScanningImportForMcp(context, registry, request);
+    assert.equal(baseline.created, 1);
+    assert.equal(baseline.outcomes[0].todoId, "cql-001");
+    assert.deepStrictEqual(baseline.outcomes[0].findingCounts, {
+      resolved: 0,
+      ignored: 0,
+      open: 3,
+      unknown: 0,
+      clearedByAbsence: 0,
+    });
+
+    const todoPath = await findScannerTodo(folder.uri.fsPath, "cql-001");
+    const before = await fs.readFile(todoPath, "utf8");
+    const baselineSummary = await scannerSummary(folder.uri.fsPath, "cql-001");
+
+    // The failed retrieval must abort before any reconciliation or write.
+    await assert.rejects(
+      runScanningImportForMcp(context, registry, request),
+      (error: unknown) =>
+        error instanceof ScanningImportError && error.code === "scanner_failed",
+    );
+    assert.equal(fetches, 2, "the second import reached the scanner fetch and failed there");
+
+    const after = await fs.readFile(todoPath, "utf8");
+    assert.equal(after, before, "a failed retrieval must not rewrite the todo");
+    assert.deepStrictEqual(await scannerSummary(folder.uri.fsPath, "cql-001"), baselineSummary);
   });
 
   test("returns a stable missing-config error without invoking scanner tools", async () => {

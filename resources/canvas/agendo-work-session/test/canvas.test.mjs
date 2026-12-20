@@ -7,8 +7,7 @@ import { writeFileSync, rmSync, mkdirSync, mkdtempSync, existsSync, readFileSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-const testDir = join(tmpdir(), 'agendo-canvas-test-' + Date.now());
-mkdirSync(testDir, { recursive: true });
+const testDir = mkdtempSync(join(tmpdir(), 'agendo-canvas-test-'));
 
 function createTodoFile(id, frontmatter = '', body = '') {
   const dir = join(testDir, 'docs', 'todos');

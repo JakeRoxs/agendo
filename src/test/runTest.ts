@@ -41,7 +41,7 @@ async function findFreePort(attempts = 25): Promise<number> {
  * fixture-workspace phase does not re-run the whole suite (several existing
  * tests assume no workspace folder is open).
  */
-async function writeUiOnlyRunner(projectRoot: string): Promise<string> {
+async function writeUiOnlyRunner(projectRoot: string): Promise<{ dir: string; file: string }> {
   const testsRoot = path.resolve(projectRoot, "out", "test");
   const runner = `const path = require("node:path");
 const Mocha = require(${JSON.stringify(path.join(projectRoot, "node_modules", "mocha"))});
@@ -61,9 +61,10 @@ module.exports.run = function run() {
   });
 };
 `;
-  const runnerPath = path.join(os.tmpdir(), `agendo-ui-runner-${Date.now()}.cjs`);
-  await fs.writeFile(runnerPath, runner, "utf8");
-  return runnerPath;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-ui-runner-"));
+  const file = path.join(dir, "runner.cjs");
+  await fs.writeFile(file, runner, "utf8");
+  return { dir, file };
 }
 
 async function main() {
@@ -72,6 +73,7 @@ async function main() {
   const projectRoot = path.resolve(__dirname, "../..");
   let fixtureRoot: string | undefined;
   let uiRunnerPath: string | undefined;
+  let uiRunnerDir: string | undefined;
   try {
     const extensionDevelopmentPath = projectRoot;
     const extensionTestsPath = path.resolve(__dirname, "./suite/index");
@@ -111,7 +113,9 @@ async function main() {
     await fs.mkdir(todoDir, { recursive: true });
     await fs.writeFile(path.join(todoDir, "001-pending-p2-example.md"), FIXTURE_TODO, "utf8");
     const cdpPort = await findFreePort();
-    uiRunnerPath = await writeUiOnlyRunner(projectRoot);
+    const uiRunner = await writeUiOnlyRunner(projectRoot);
+    uiRunnerDir = uiRunner.dir;
+    uiRunnerPath = uiRunner.file;
 
     await runTests({
       extensionDevelopmentPath,
@@ -137,8 +141,8 @@ async function main() {
     if (fixtureRoot) {
       await fs.rm(fixtureRoot, { recursive: true, force: true });
     }
-    if (uiRunnerPath) {
-      await fs.rm(uiRunnerPath, { force: true });
+    if (uiRunnerDir) {
+      await fs.rm(uiRunnerDir, { recursive: true, force: true });
     }
   }
 }

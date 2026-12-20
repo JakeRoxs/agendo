@@ -2,12 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { renderDigestCanvas } from '../digest.mjs';
 import { createInstanceServer, listen, navigate } from '../server.mjs';
-import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-const testDir = join(tmpdir(), 'agendo-digest-test-' + Date.now());
-mkdirSync(testDir, { recursive: true });
+const testDir = mkdtempSync(join(tmpdir(), 'agendo-digest-test-'));
 
 function createTodoFile(id, frontmatter = '', body = '') {
   const dir = join(testDir, 'docs', 'todos');

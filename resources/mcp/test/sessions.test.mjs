@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, mkdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -98,6 +98,52 @@ describe('MCP session storage roots', () => {
     const result = await archiveSessions({ ids: [captured.id] }, workspace, 'workspace');
     assert.deepStrictEqual(result.results, [{ id: captured.id, status: 'conflict' }]);
     assert.strictEqual((await getSession({ id: captured.id }, workspace, 'workspace')).archived, false);
+  });
+
+  it('ignores an oversized note and a directory named like a session note', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-limits-'));
+    await mkdir(join(workspace, 'todos'));
+    const captured = await captureSession({
+      title: 'Oversized note',
+      topic: 'review',
+      summary: 'Session content.',
+    }, workspace, 'workspace');
+
+    const note = join(workspace, 'todos', 'sessions', `${captured.id}.md`);
+    await writeFile(note, 'x'.repeat(128 * 1024 + 1));
+    await assert.rejects(getSession({ id: captured.id }, workspace, 'workspace'), /Session not found/);
+    assert.strictEqual((await listSessions({}, workspace, 'workspace')).total, 0);
+
+    await rm(note, { force: true });
+    await mkdir(note);
+    await assert.rejects(getSession({ id: captured.id }, workspace, 'workspace'), /Session not found/);
+    assert.strictEqual((await listSessions({}, workspace, 'workspace')).total, 0);
+
+    await rm(note, { recursive: true, force: true });
+    await writeFile(note, '# Still a note\n\nContent.');
+    assert.strictEqual((await getSession({ id: captured.id }, workspace, 'workspace')).id, captured.id);
+    assert.strictEqual((await listSessions({}, workspace, 'workspace')).total, 1);
+  });
+
+  it('does not read a session note through a symbolic link', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-symlink-'));
+    await mkdir(join(workspace, 'todos'));
+    const captured = await captureSession({
+      title: 'Linked note',
+      topic: 'review',
+      summary: 'Session content.',
+    }, workspace, 'workspace');
+    const note = join(workspace, 'todos', 'sessions', `${captured.id}.md`);
+    const target = join(workspace, 'outside.md');
+    await writeFile(target, '# Outside note\n\nContent.');
+    await rm(note, { force: true });
+    await symlink(target, note);
+
+    assert.strictEqual(
+      await getSession({ id: captured.id }, workspace, 'workspace').then(() => 'read', () => 'not-found'),
+      'not-found',
+    );
+    assert.strictEqual((await listSessions({}, workspace, 'workspace')).total, 0);
   });
 
   it('rejects invalid session IDs before accessing storage', async () => {

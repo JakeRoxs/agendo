@@ -1957,7 +1957,7 @@ suite("todoModel", () => {
   });
 
   test("skill manager installs bundled skill files and reports version status", async () => {
-    const homeDir = path.join(os.tmpdir(), "agendo-skill-tests");
+    const homeDir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-skill-tests-"));
     const extensionDir = path.join(homeDir, "extension");
     const skillDir = path.join(extensionDir, "resources", "skill");
     await fs.mkdir(skillDir, { recursive: true });

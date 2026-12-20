@@ -56,10 +56,20 @@ async function readSession(directory, id) {
   if (!sessionIdPattern.test(id)) throw new Error('Invalid session ID.');
   if (!directory) return null;
   const file = join(directory, `${id}.md`);
+  let handle;
   try {
-    const info = await lstat(file);
-    if (!info.isFile() || info.size > maxNoteBytes) return null;
-    const markdown = await readFile(file, 'utf8');
+    // Open once and validate the opened handle so metadata and content come from the same inode.
+    handle = await open(file, 'r');
+    const info = await handle.stat();
+    const pathInfo = await lstat(file);
+    if (
+      !info.isFile() ||
+      !pathInfo.isFile() ||
+      pathInfo.dev !== info.dev ||
+      pathInfo.ino !== info.ino ||
+      info.size > maxNoteBytes
+    ) return null;
+    const markdown = await handle.readFile('utf8');
     const header = /^<!-- agendo-session (.+) -->\r?\n/.exec(markdown);
     const parsed = header ? JSON.parse(header[1]) : null;
     const metadata = {
@@ -73,6 +83,8 @@ async function readSession(directory, id) {
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
+  } finally {
+    if (handle) await handle.close();
   }
 }
 
