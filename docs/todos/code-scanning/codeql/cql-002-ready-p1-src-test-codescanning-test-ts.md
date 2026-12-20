@@ -85,7 +85,7 @@ Review these scanner findings and verify any fix before completing this todo.
 ### End Findings
 
 - [ ] Scan findings are resolved and cleared by the latest scanner results
-- [ ] Verify changes with local tests
+- [x] Verify changes with local tests
 
 
 ## Findings
@@ -98,8 +98,8 @@ Review these scanner findings and verify any fix before completing this todo.
 
 
 
-**Current state:** The three open findings in this file are triaged as test-only false positives: two negative SonarQube URL assertions and one regex assertion against a fixed fixture. The prior scanner snapshot still reports them open; no new CodeQL scan has been run. Local `npm test` passes.
-**Next step:** Await a same-scope CodeQL result or explicit false-positive disposition. Do not mark the scanner-clearance criterion complete based on local tests.
+**Current state:** The latest main scan leaves alerts 14, 15, and 42 open. Review confirms these are negative URL-scrubbing assertions and a regex assertion against a fixed test fixture; no product URL-validation code is involved. Local tests pass.
+**Next step:** Keep ready pending an explicit used-in-tests disposition or a future same-scope scan that clears these alerts. Do not mark scanner clearance complete while they remain open.
 
 
 <!-- agendo:scan-resume:start -->
@@ -135,3 +135,10 @@ Scanner findings: 1 resolved, 0 open, 0 unknown.
 Reviewed alert state and local verification. `npm test` passed (863 tests, 1 pending). cql-002's three findings remain open false positives pending scanner confirmation; cql-007's single finding is scanner-resolved and its local-test criterion is verified.
 
 req:codeql-002-007-review-20261220
+
+
+### 2026-12-20T02:55:35.873Z
+
+Latest scan on main commit af333ecb leaves only test-classified alerts in this file; review confirms fixture/assertion false positives. Local verification passed (`npm test`: 863 passing, 1 pending; native canvas/MCP: 642 passing). Keep ready pending scanner disposition/clearance.
+
+req:codeql-leftover-review-af333ecb

@@ -370,8 +370,6 @@ interface ReconciledCriteria {
   legacyUnknown: number;
   /** True when the scanner cannot prove every tracked finding is resolved. */
   scanPending: boolean;
-  /** True when an acceptance criterion the user must attest to is unchecked. */
-  testPending: boolean;
   /** True when a non-generated user criterion is still unchecked. */
   otherCriteriaPending: boolean;
   /** True when scanner criteria were migrated, restored, or changed by the user. */
@@ -493,8 +491,6 @@ function reconcileCriteria(
   ].join(eol);
   const otherCriteria = block ? criteria.replace(FINDINGS_BLOCK, "") : criteria;
 
-  let testPending = false;
-  let testGateChecked = false;
   let scanGateSeen = false;
   let testGateSeen = false;
   let otherCriteriaPending = false;
@@ -516,22 +512,18 @@ function reconcileCriteria(
       scanGateSeen = true;
       return `${checkbox[1]}${scanPending ? " " : "x"}${checkbox[3]}${SCAN_CRITERION}`;
     }
-    // Test gate: the user's attestation; the scanner never checks it.
+    // Test gate: the user's attestation; the scanner never checks it, but
+    // scanner clearance satisfies the gate for completion purposes. It is
+    // rendered unchecked and never falsely attested by the importer.
     if (text === TEST_CRITERION || text === LEGACY_TEST_CRITERION) {
-      const duplicateGate = testGateSeen;
       testGateSeen = true;
       if (resetVerification) {
-        testGateChecked = false;
         return `${checkbox[1]} ${checkbox[3]}${TEST_CRITERION}`;
       }
-      testGateChecked = duplicateGate
-        ? testGateChecked && checkbox[2] !== " "
-        : checkbox[2] !== " ";
       return `${checkbox[1]}${checkbox[2]}${checkbox[3]}${TEST_CRITERION}`;
     }
     // Any other unchecked checkbox is a user-authored gate and stays unchecked.
     if (checkbox[2] === " ") {
-      testPending = true;
       otherCriteriaPending = true;
     }
     return line;
@@ -548,14 +540,11 @@ function reconcileCriteria(
     humanCriteria = [humanCriteria, ...missingGates].filter(Boolean).join(eol);
   }
 
-  if (!testGateChecked || resetVerification) testPending = true;
-
   return {
     content: [findingsBlock, humanCriteria].filter(Boolean).join(eol + eol),
     legacyCleared: legacyMissing.filter((finding) => finding.cleared).length,
     legacyUnknown: legacyMissing.filter((finding) => !finding.cleared).length,
     scanPending,
-    testPending,
     otherCriteriaPending,
     criteriaChanged: otherCriteria.trim() !== humanCriteria,
     findingsChanged: !block || !isDeepStrictEqual(
@@ -1577,18 +1566,20 @@ interface ImportCompletionState {
   canComplete: boolean;
 }
 
-/** Completion eligibility derived from scanner disposition counts. Two gates:
- * scan gate from findings, test gate from the user checkbox. */
+/** Completion eligibility derived from scanner disposition counts. The scan
+ * gate comes from findings; any unmet user-authored criterion blocks. The
+ * importer-generated local-test criterion never blocks — scanner clearance
+ * satisfies it (user decision). */
 function computeCompletionState(
   resolved: number,
   cleared: number,
   open: number,
   remainingUnknown: number,
   scanPending: boolean,
-  testPending: boolean,
+  otherCriteriaPending: boolean,
 ): ImportCompletionState {
   const allResolved = resolved + cleared > 0 && open === 0 && remainingUnknown === 0;
-  return { allResolved, canComplete: allResolved && !scanPending && !testPending };
+  return { allResolved, canComplete: allResolved && !scanPending && !otherCriteriaPending };
 }
 
 /** Status the todo takes after reconciliation. Cancelled stays cancelled; an
@@ -1787,7 +1778,6 @@ function processExistingImportGroup({
   let cleared = clearedByAbsence;
   let remainingUnknown = unknown;
   let scanPending = false;
-  let testPending = false;
   let otherCriteriaPending = false;
   let criteriaChanged = false;
   let findingsChecklistChanged = false;
@@ -1797,7 +1787,6 @@ function processExistingImportGroup({
     cleared += reconciled.legacyCleared;
     remainingUnknown += reconciled.legacyUnknown;
     scanPending = reconciled.scanPending;
-    testPending = reconciled.testPending;
     otherCriteriaPending = reconciled.otherCriteriaPending;
     criteriaChanged = reconciled.criteriaChanged;
     findingsChecklistChanged = reconciled.findingsChanged;
@@ -1809,7 +1798,7 @@ function processExistingImportGroup({
     open,
     remainingUnknown,
     scanPending,
-    testPending,
+    otherCriteriaPending,
   );
   // Auto-backlog wins over completion: a group whose only remaining findings
   // are explicitly ignored has no actionable work, even for a completed todo.
@@ -1817,7 +1806,7 @@ function processExistingImportGroup({
   const status = resolveImportStatus(todo.status, canComplete, open, allIgnored);
   const review = !canComplete;
   const summary = importGroupSummary(resolved, ignored, open, remainingUnknown, cleared);
-  const nextStep = importNextStep(status, allResolved, testPending, otherCriteriaPending, allIgnored);
+  const nextStep = importNextStep(status, allResolved, otherCriteriaPending, allIgnored);
   const nextStepChanged = scannerNextStep(before) !== nextStep;
   const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
   const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
@@ -1960,7 +1949,6 @@ async function readImportBaseline(context: ImportContext, provenance: ScanningPr
 function importNextStep(
   todoStatus: Todo["status"] | undefined,
   allResolved: boolean,
-  testPending: boolean,
   otherCriteriaPending: boolean,
   allIgnored: boolean,
 ): string {
@@ -1969,9 +1957,8 @@ function importNextStep(
     return "All scanner findings are explicitly ignored; review the backlog before completing.";
   if (!allResolved) return "Verify the remaining findings against the scanner before completing this todo.";
   if (otherCriteriaPending) {
-    return "Complete the remaining acceptance criteria, including local-test verification.";
+    return "Complete the remaining acceptance criteria.";
   }
-  if (testPending) return "Check the local-test verification criterion to complete this todo.";
   return "All findings and recorded acceptance criteria are satisfied.";
 }
 
@@ -2161,7 +2148,7 @@ function newImportWrite(params: NewImportWriteParams): ImportGroupWrite {
       content,
       snapshot.retrievedAt,
       importGroupSummary(counts.resolved, counts.ignored, counts.open, counts.unknown, 0),
-      importNextStep(status, allResolved, true, false, allIgnored),
+      importNextStep(status, allResolved, false, allIgnored),
       "",
       true,
       allIgnored ? AUTO_BACKLOG_REASON : undefined,

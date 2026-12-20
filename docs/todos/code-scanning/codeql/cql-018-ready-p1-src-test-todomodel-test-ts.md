@@ -9,7 +9,7 @@ scan_source: codeql
 scan_scope: "JakeRoxs/agendo"
 scan_grouping: file
 scan_target: "src/test/todoModel.test.ts"
-scan_refreshed_at: "2026-12-20T02:28:51.564Z"
+scan_refreshed_at: "2026-12-20T02:51:53.655Z"
 scan_review_required: true
 ---
 
@@ -20,7 +20,7 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-12-20T02:28:51.564Z
+**Retrieved:** 2026-12-20T02:51:53.655Z
 
 **Branch:** Default branch
 
@@ -89,7 +89,7 @@ Review these scanner findings and verify any fix before completing this todo.
 [View finding 41](<https://github.com/JakeRoxs/agendo/security/code-scanning/41>)
 
 <!-- agendo:scan-snapshot
-{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/todoModel.test.ts","version":1,"retrievedAt":"2026-12-20T02:28:51.564Z","findings":[{"id":"34","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1966,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/34","resolved":false,"returned":true},{"id":"35","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1969,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/35","resolved":false,"returned":true},{"id":"36","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1970,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/36","resolved":false,"returned":true},{"id":"37","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1971,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/37","resolved":false,"returned":true},{"id":"38","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1972,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/38","resolved":false,"returned":true},{"id":"41","rule":"js/file-system-race","severity":"high","message":"The file may have changed since it was checked.","path":"src/test/todoModel.test.ts","line":2048,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/41","resolved":false,"returned":true}],"rules":[]}
+{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/todoModel.test.ts","version":1,"retrievedAt":"2026-12-20T02:51:53.655Z","findings":[{"id":"34","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1966,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/34","resolved":true,"returned":true},{"id":"35","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1969,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/35","resolved":true,"returned":true},{"id":"36","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1970,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/36","resolved":true,"returned":true},{"id":"37","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1971,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/37","resolved":true,"returned":true},{"id":"38","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"src/test/todoModel.test.ts","line":1972,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/38","resolved":true,"returned":true},{"id":"41","rule":"js/file-system-race","severity":"high","message":"The file may have changed since it was checked.","path":"src/test/todoModel.test.ts","line":2048,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/41","resolved":false,"returned":true}],"rules":[]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -97,20 +97,24 @@ Review these scanner findings and verify any fix before completing this todo.
 
 ### Findings
 
-- [ ] [34] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1966)
-- [ ] [35] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1969)
-- [ ] [36] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1970)
-- [ ] [37] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1971)
-- [ ] [38] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1972)
+- [x] [34] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1966)
+- [x] [35] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1969)
+- [x] [36] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1970)
+- [x] [37] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1971)
+- [x] [38] `js/insecure-temporary-file` — Insecure creation of file in the os temp dir. (src/test/todoModel.test.ts:1972)
 - [ ] [41] `js/file-system-race` — The file may have changed since it was checked. (src/test/todoModel.test.ts:2048)
 
 ### End Findings
 
-
 - [ ] Scan findings are resolved and cleared by the latest scanner results
-- [ ] Verify changes with local tests
+- [x] Verify changes with local tests
+
 
 ## Work Log
+
+### 2026-12-20T02:51:53.655Z - Scanner import
+
+Scanner findings: 5 resolved, 1 open, 0 unknown.
 
 ### 2026-12-20T02:28:51.564Z - Scanner import
 
@@ -124,15 +128,23 @@ Local triage and applicable fixes/tests completed. `npm test` passed (863, 1 pen
 
 req:codeql-alert-review-20261220
 
+
+
+### 2026-12-20T02:55:35.878Z
+
+Latest scan on main commit af333ecb leaves only test-classified alerts in this file; review confirms fixture/assertion false positives. Local verification passed (`npm test`: 863 passing, 1 pending; native canvas/MCP: 642 passing). Keep ready pending scanner disposition/clearance.
+
+req:codeql-leftover-review-af333ecb
+
 ## Resume Context
 
 
 
-**Current state:** Alert triage and applicable local fixes/tests are complete. The stored CodeQL evidence is still from the 2026-12-20 scan; no later same-scope scan has confirmed clearance.
-**Next step:** Reconcile against a new same-scope CodeQL result. Keep scanner criteria unmarked and this todo ready until clearance is confirmed.
+**Current state:** The latest main scan cleared the five insecure-temporary-file findings after the fixture root moved to mkdtemp. Alert 41 remains open on a test that reads back its own fixture after a stat assertion; no production code path is involved. Local tests pass.
+**Next step:** Keep ready pending an explicit used-in-tests disposition or a future same-scope scan that clears alert 41. Do not mark scanner clearance complete while it remains open.
 
 
 <!-- agendo:scan-resume:start -->
-**Current state:** Scanner results retrieved at 2026-12-20T02:28:51.564Z. Scanner findings: 0 resolved, 6 open, 0 unknown.
+**Current state:** Scanner results retrieved at 2026-12-20T02:51:53.655Z. Scanner findings: 5 resolved, 1 open, 0 unknown.
 **Next step:** Verify the remaining findings against the scanner before completing this todo.
 <!-- agendo:scan-resume:end -->

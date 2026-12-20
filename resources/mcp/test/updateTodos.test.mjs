@@ -346,7 +346,7 @@ ${snapshotFixture({ resolvedIds: ['1', '2'], openIds: [] })}
   }
 });
 
-test('update_todos blocks completion on an unmet criterion even when findings are resolved', async () => {
+test('update_todos blocks completion on an unmet user criterion even when findings are resolved', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agendo-mcp-update-'));
   const { call, close } = await makeClient([root]);
   try {
@@ -359,7 +359,7 @@ test('update_todos blocks completion on an unmet criterion even when findings ar
 ## Acceptance Criteria
 
 - [x] Review each finding
-- [ ] Verify changes with tests and a new scan
+- [ ] Update dependent documentation
 
 <!-- agendo:scan-evidence:start -->
 
@@ -379,6 +379,46 @@ ${snapshotFixture({ resolvedIds: ['1'], openIds: [] })}
     assert.equal(result.items[0].outcome, 'blocked');
     assert.equal(result.items[0].code, 'unmet_criterion');
     assert.match(result.items[0].message, /Criterion 2 unmet/);
+  } finally {
+    await close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('update_todos does not block on the importer-generated verification criteria', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agendo-mcp-update-'));
+  const { call, close } = await makeClient([root]);
+  try {
+    // All findings resolved, but the generated verification criteria remain
+    // unchecked. Scanner clearance satisfies them; completion must apply.
+    await writeTodo(root, 'docs/todos/code-scanning/sonarqube', 'sq-001-ready-p1-scan.md', {
+      status: 'ready',
+      priority: 'p1',
+      frontmatter: 'scan_source: sonarqube\n',
+      body: `# Finding
+
+## Acceptance Criteria
+
+- [ ] Review each finding and address or document its disposition
+- [ ] Verify changes with local tests
+
+<!-- agendo:scan-evidence:start -->
+
+## Scanner Evidence
+
+<!-- agendo:scan-snapshot
+${snapshotFixture({ resolvedIds: ['1'], openIds: [] })}
+-->
+
+<!-- agendo:scan-evidence:end -->
+`,
+    });
+    const context = await call('get_todo_context', { todoId: 'sq-001' });
+    const result = await call('update_todos', {
+      items: [{ todoId: 'sq-001', expectedRevision: revisionOf(context), complete: true }],
+    });
+    assert.equal(result.items[0].outcome, 'applied');
+    assert.deepEqual(result.items[0].completion, { from: 'ready', to: 'completed' });
   } finally {
     await close();
     await rm(root, { recursive: true, force: true });

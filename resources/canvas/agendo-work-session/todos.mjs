@@ -1150,17 +1150,32 @@ function blockingFindings(snapshot) {
 }
 
 /**
- * Completion prerequisites for a ready todo. Scanner resolution and human
- * verification stay distinct: open or unknown scanner findings and any unmet
- * criterion (including importer-generated verification criteria) block the
- * ready→completed transition.
+ * Importer-generated acceptance criteria (see the extension's code-scanning
+ * service). Scanner clearance satisfies these gates, so they never block the
+ * ready→completed transition; only user-authored criteria do.
+ */
+const GENERATED_CRITERION_TEXTS = new Set([
+  'Scan findings are resolved and cleared by the latest scanner results',
+  'Review each finding and address or document its disposition',
+  'Verify changes with local tests',
+  'Verify changes with tests and a new scan',
+]);
+
+/**
+ * Completion prerequisites for a ready todo. Open or unknown scanner findings
+ * and any unmet user-authored criterion block the ready→completed transition.
+ * Importer-generated verification criteria are satisfied by scanner clearance
+ * and are never counted as blockers.
  */
 function completionBlockers(todoId, todo, criteria) {
   const blockers = [];
   if (todo.status !== 'ready') {
     blockers.push({ code: 'not_ready', message: `Todo ${todoId} is "${todo.status}", not ready` });
   }
-  const unmet = criteria.filter((criterion) => !criterion.met);
+  const scannerTodo = SCANNER_SOURCES.includes(todo.scanSource);
+  const unmet = criteria.filter(
+    (criterion) => !criterion.met && !(scannerTodo && GENERATED_CRITERION_TEXTS.has(criterion.text)),
+  );
   if (unmet.length > 0) {
     const index = criteria.indexOf(unmet[0]) + 1;
     blockers.push({ code: 'unmet_criterion', message: `Criterion ${index} unmet: ${unmet[0].text}` });

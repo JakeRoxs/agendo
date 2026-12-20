@@ -1344,7 +1344,11 @@ suite("native code scanning", () => {
     );
     await importScanningFindings(config, repository, "codeql", "owner/repo", []);
     assert.strictEqual(repository.getTodos().length, 1);
-    const reopened = await status.setStatus(todo, "pending");
+    // The empty import clears the finding by absence and auto-completes the
+    // todo, so re-resolve the current file before reopening it.
+    await repository.refresh();
+    const current = repository.getTodos()[0];
+    const reopened = await status.setStatus(current, "pending");
     assert.ok(
       reopened?.path.endsWith("/code-scanning/codeql/cql-001-pending-p3-src-example-ts.md"),
     );
@@ -1456,38 +1460,14 @@ suite("native code scanning", () => {
       unknown: 0,
       clearedByAbsence: 1,
     });
-    assert.strictEqual(result.outcomes[0].lifecycle.action, "updated");
+    // Clearance by absence satisfies the scan gate; the generated local-test
+    // criterion no longer blocks completion.
+    assert.strictEqual(result.outcomes[0].lifecycle.action, "auto_completed");
   });
 
-  test("resolved scanner findings alone do not complete a todo with pending verification", async () => {
+  test("resolved scanner findings alone auto-complete the todo", async () => {
     const resolvedFinding = { ...finding, resolved: true };
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
-    const todo = repository.getTodos()[0];
-    const pendingVerification = await importScanningFindings(
-      config,
-      repository,
-      "codeql",
-      "owner/repo",
-      [resolvedFinding],
-    );
-    assert.strictEqual(pendingVerification.outcomes[0].completionEligible, false);
-    assert.strictEqual(pendingVerification.outcomes[0].findingCounts.resolved, 1);
-    assert.strictEqual(pendingVerification.outcomes[0].lifecycle.action, "updated");
-
-    const content = await readText(todo.uri);
-    const checked = content
-      .replace(
-        "- [ ] Scan findings are resolved and cleared by the latest scanner results",
-        "- [x] Scan findings are resolved and cleared by the latest scanner results",
-      )
-      .replace(
-        "- [ ] Verify changes with local tests",
-        "- [x] Verify changes with local tests",
-      );
-    assert.notStrictEqual(checked, content);
-    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(checked));
-    await repository.refresh();
-
     const completed = await importScanningFindings(
       config,
       repository,
@@ -1497,6 +1477,7 @@ suite("native code scanning", () => {
     );
     const outcome = completed.outcomes[0];
     assert.strictEqual(outcome.completionEligible, true);
+    assert.strictEqual(outcome.findingCounts.resolved, 1);
     assert.strictEqual(outcome.lifecycle.action, "auto_completed");
     assert.strictEqual(outcome.lifecycle.before, "pending");
     assert.strictEqual(outcome.lifecycle.after, "completed");
@@ -1515,40 +1496,10 @@ suite("native code scanning", () => {
     assert.strictEqual(reopened.outcomes[0].completionEligible, false);
   });
 
-  test("resolved findings with an unchecked local-test gate stay active and name the test gate as the next step", async () => {
+  test("resolved findings auto-complete even when the generated local-test gate is unchecked", async () => {
     const resolvedFinding = { ...finding, resolved: true };
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
     const todo = repository.getTodos()[0];
-    const refreshed = await importScanningFindings(
-      config,
-      repository,
-      "codeql",
-      "owner/repo",
-      [resolvedFinding],
-    );
-    assert.strictEqual(refreshed.outcomes[0].completionEligible, false);
-    assert.strictEqual(refreshed.outcomes[0].lifecycle.action, "updated");
-
-    const content = await readText(todo.uri);
-    // The scan gate is auto-satisfied by the scanner; the test gate is the user's job.
-    assert.match(
-      content,
-      /- \[x\] Scan findings are resolved and cleared by the latest scanner results/,
-    );
-    assert.match(content, /- \[ \] Verify changes with local tests/);
-    assert.match(
-      content,
-      /\*\*Next step:\*\* Check the local-test verification criterion to complete this todo\./,
-    );
-
-    // Once the user attests to local tests, the next refresh auto-completes.
-    const checked = content.replace(
-      "- [ ] Verify changes with local tests",
-      "- [x] Verify changes with local tests",
-    );
-    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(checked));
-    await repository.refresh();
-
     const completed = await importScanningFindings(
       config,
       repository,
@@ -1558,6 +1509,21 @@ suite("native code scanning", () => {
     );
     assert.strictEqual(completed.outcomes[0].completionEligible, true);
     assert.strictEqual(completed.outcomes[0].lifecycle.action, "auto_completed");
+
+    // Scanner clearance satisfies the generated test gate for completion, but
+    // the importer never attests to it: the gate stays rendered unchecked.
+    // The completed todo moved folders, so re-resolve it.
+    await repository.refresh();
+    const content = await readText(repository.getTodos()[0].uri);
+    assert.match(
+      content,
+      /- \[x\] Scan findings are resolved and cleared by the latest scanner results/,
+    );
+    assert.match(content, /- \[ \] Verify changes with local tests/);
+    assert.match(
+      content,
+      /\*\*Next step:\*\* All findings and recorded acceptance criteria are satisfied\./,
+    );
   });
 
   test("unknown findings keep the scan gate pending even when the test gate is checked", async () => {
@@ -1594,10 +1560,9 @@ suite("native code scanning", () => {
     assert.strictEqual(result.outcomes[0].lifecycle.action, "updated");
   });
 
-  test("restores a missing local-test gate without auto-completing", async () => {
+  test("restores a missing generated gate and auto-completes the todo", async () => {
     const resolvedFinding = { ...finding, resolved: true };
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
-    await importScanningFindings(config, repository, "codeql", "owner/repo", [resolvedFinding]);
     const todo = repository.getTodos()[0];
     const content = await readText(todo.uri);
     const missingTestGate = content.replace("- [ ] Verify changes with local tests\n", "");
@@ -1612,8 +1577,8 @@ suite("native code scanning", () => {
       "owner/repo",
       [resolvedFinding],
     );
-    assert.strictEqual(result.outcomes[0].completionEligible, false);
-    assert.strictEqual(result.outcomes[0].lifecycle.after, "pending");
+    assert.strictEqual(result.outcomes[0].completionEligible, true);
+    assert.strictEqual(result.outcomes[0].lifecycle.after, "completed");
     const restored = await readText(repository.getTodos()[0].uri);
     assert.match(restored, /- \[ \] Verify changes with local tests/);
   });
@@ -1642,7 +1607,7 @@ suite("native code scanning", () => {
     const updated = await readText(repository.getTodos()[0].uri);
     assert.match(
       updated,
-      /\*\*Next step:\*\* Complete the remaining acceptance criteria, including local-test verification\./,
+      /\*\*Next step:\*\* Complete the remaining acceptance criteria\./,
     );
     assert.match(updated, /- \[ \] Update dependent documentation/);
   });
@@ -1683,7 +1648,9 @@ suite("native code scanning", () => {
       "finding",
       { analyzedAt: "2026-12-03T00:00:00.000Z" },
     );
-    assert.strictEqual(completed.outcomes[0].lifecycle.action, "auto_completed");
+    // The previous import already auto-completed the todo; this newer-timestamp
+    // refresh is a stable no-op, not a second completion.
+    assert.strictEqual(completed.outcomes[0].lifecycle.action, "refreshed");
     await repository.refresh();
     const completedTodo = repository.getTodos().find((candidate) => candidate.status === "completed");
     assert.ok(completedTodo);
@@ -2199,7 +2166,8 @@ suite("native code scanning", () => {
     const second = await fetchSonarQube("https://sonar.example", "project", "", request);
     const refreshed = await importScanningFindings(config, repository, "sonarqube", second.scope, second.findings);
     assert.strictEqual(refreshed.created, 0);
-    assert.strictEqual(refreshed.autoCompleted, 0);
+    // Scanner clearance alone satisfies the generated local-test gate.
+    assert.strictEqual(refreshed.autoCompleted, 1);
     assert.strictEqual(refreshed.changes.changed, 1);
     const content = await readText(repository.getTodos()[0].uri);
     assert.match(content, /- \[x\] \[tracked\]/);
@@ -3251,9 +3219,18 @@ suite("native code scanning", () => {
       assert.strictEqual(scan.findings.length, expected === undefined ? 0 : 1);
       assert.strictEqual(scan.findings[0]?.resolved, expected);
       const result = await importScanningFindings(config, repository, "sonarqube", scope, scan.findings, "file", { branch });
-      assert.strictEqual(result.autoCompleted, 0);
+      // A resolved duplication clears the group; open/unknown responses do not.
+      // Once completed, further resolved refreshes are no-ops.
+      const before = result.outcomes[0].lifecycle.before;
+      assert.strictEqual(
+        result.autoCompleted,
+        expected === true && before !== "completed" ? 1 : 0,
+      );
       const todo = repository.getTodos()[0];
-      assert.strictEqual(todo.frontmatter.scan_review_required, true);
+      assert.strictEqual(
+        todo.frontmatter.scan_review_required,
+        expected === true ? false : true,
+      );
       const content = await readText(todo.uri);
       assert.match(content, expected === true
         ? /- \[x\] \[dup-project-src\/example.ts\]/

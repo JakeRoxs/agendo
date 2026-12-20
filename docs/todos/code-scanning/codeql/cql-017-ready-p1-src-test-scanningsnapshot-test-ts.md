@@ -64,7 +64,7 @@ Review these scanner findings and verify any fix before completing this todo.
 
 
 - [ ] Scan findings are resolved and cleared by the latest scanner results
-- [ ] Verify changes with local tests
+- [x] Verify changes with local tests
 
 ## Work Log
 
@@ -80,12 +80,19 @@ Local triage and applicable fixes/tests completed. `npm test` passed (863, 1 pen
 
 req:codeql-alert-review-20261220
 
+
+### 2026-12-20T02:55:35.877Z
+
+Latest scan on main commit af333ecb leaves only test-classified alerts in this file; review confirms fixture/assertion false positives. Local verification passed (`npm test`: 863 passing, 1 pending; native canvas/MCP: 642 passing). Keep ready pending scanner disposition/clearance.
+
+req:codeql-leftover-review-af333ecb
+
 ## Resume Context
 
 
 
-**Current state:** Alert triage and applicable local fixes/tests are complete. The stored CodeQL evidence is still from the 2026-12-20 scan; no later same-scope scan has confirmed clearance.
-**Next step:** Reconcile against a new same-scope CodeQL result. Keep scanner criteria unmarked and this todo ready until clearance is confirmed.
+**Current state:** The latest main scan leaves alerts 16 and 17 open. Both are negative assertions checking that test output excludes a sample hostname, not URL sanitization logic. Local tests pass.
+**Next step:** Keep ready pending an explicit used-in-tests disposition or a future same-scope scan that clears these alerts. Do not mark scanner clearance complete while they remain open.
 
 
 <!-- agendo:scan-resume:start -->
