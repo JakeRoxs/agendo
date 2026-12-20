@@ -2,7 +2,7 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.3.9] - Unreleased
+## [0.3.9] - 2026-12-19
 Includes work-session canvas **0.1.26**
 
 ### Changed
@@ -10,6 +10,7 @@ Includes work-session canvas **0.1.26**
 - Use standard Back/Forward history navigation instead of a dedicated return-to-board button in the work-session canvas
 - Keep SonarQube server URLs out of imported todos and resolve finding links when opened in the canvas using workspace settings or saved imports
 - Show installed and available skill and canvas versions in Settings and distinguish updates from reinstalls
+- Codescanning todo imports can move a todo to "completed"
 
 ### Fixed
 
