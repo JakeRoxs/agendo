@@ -221,7 +221,6 @@ suite("shared board presentation", () => {
       ],
       canBack: false,
       canForward: false,
-      returnTo: undefined,
     };
     const nonce = "test-nonce-123";
     const csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-test-nonce-123';";
@@ -299,7 +298,6 @@ suite("shared board presentation", () => {
       ],
       canBack: false,
       canForward: false,
-      returnTo: undefined,
     };
     const nonce = "scanning-nonce";
     const csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-scanning-nonce';";
@@ -733,7 +731,6 @@ suite("shared board presentation", () => {
       ],
       canBack: false,
       canForward: false,
-      returnTo: undefined,
     };
     const httpHtml = mod.renderBoardCanvas("todos", nav, "nonce", "script-src 'nonce-nonce';");
 

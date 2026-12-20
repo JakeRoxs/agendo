@@ -131,7 +131,6 @@ const canvas = createCanvas({
           view: entry.view,
           todoId: entry.todoId,
           groupName: entry.groupName,
-          returnTo: entry.returnTo,
           filters: entry.filters,
           historyLength: entry.history.length,
           position: entry.pos

@@ -128,7 +128,7 @@ describe('Digest canvas server flow', () => {
   });
 
   it('renderDigestCanvas includes navigation and bootstrap', () => {
-    const nav = { back: [], forward: [], canBack: false, canForward: false, returnTo: undefined };
+    const nav = { back: [], forward: [], canBack: false, canForward: false };
     const html = renderDigestCanvas('todos', nav, 'nonce123', 'csp');
     assert.ok(html.includes('Task Digest'), 'Should have digest heading');
     assert.ok(html.includes('digest-content'), 'Should have content container');
@@ -139,13 +139,13 @@ describe('Digest canvas server flow', () => {
   });
 
   it('renderDigestCanvas rejects invalid scope', () => {
-    const nav = { back: [], forward: [], canBack: false, canForward: false, returnTo: undefined };
+    const nav = { back: [], forward: [], canBack: false, canForward: false };
     assert.throws(() => renderDigestCanvas('invalid', nav, 'nonce', 'csp'), /Invalid digest scope/);
   });
 
   for (const scope of ['todos', 'code-scanning']) {
     it(`${scope} digest uses the shared toolbar without a status paragraph above it`, () => {
-      const nav = { back: [], forward: [], canBack: false, canForward: false, returnTo: undefined };
+      const nav = { back: [], forward: [], canBack: false, canForward: false };
       const html = renderDigestCanvas(scope, nav, 'nonce123', 'csp');
       assert.match(html, /<body>\s*<div class="canvas-toolbar">/);
       assert.ok(!html.includes('workspace-navigation'));

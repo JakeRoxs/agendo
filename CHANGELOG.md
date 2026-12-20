@@ -2,7 +2,20 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.3.8] - Unreleased
+## [0.3.9] - Unreleased
+Includes work-session canvas **0.1.26**
+
+### Changed
+
+- Use standard Back/Forward history navigation instead of a dedicated return-to-board button in the work-session canvas
+- Keep SonarQube server URLs out of imported todos and resolve finding links when opened in the canvas using workspace settings or saved imports
+- Show installed and available skill and canvas versions in Settings and distinguish updates from reinstalls
+
+### Fixed
+
+- Wrap long acceptance criteria in narrow canvas panels so they no longer cause horizontal scrolling
+
+## [0.3.8] - 2026-12-16
 Includes Agendo skill **1.11.1** and work-session canvas **0.1.25**
 
 ### Added
@@ -175,7 +188,7 @@ Includes Agendo skill **1.6.2** and work-session canvas **0.1.10**.
 
 ### Added
 
-- Shared canvas workspace for todos, scoped boards, group overviews, task digests, and settings, with back/forward history and explicit Return to Board actions that preserve the originating board without changing todo-opening preferences
+- Shared canvas workspace for todos, scoped boards, group overviews, task digests, and settings, with back/forward history for returning to the originating board
 - Group overviews with member counts by lifecycle state, progress indicators, blocker context, and navigation into individual todos
 - Canvas task digests with rendered Markdown, Resume Context grouped by status, clickable todo references, and independent regular/code-scanning scopes
 - **Open Settings and About** surface with workspace settings, user defaults, per-board visibility controls, component versions, and skill/canvas update actions

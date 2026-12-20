@@ -1,7 +1,7 @@
 # Agendo skill guide
 
 Use the Agendo skill to create, triage, resume, and review the Markdown todos in a repository.
-It works with regular todos and imported CodeQL and SonarQube findings. With filesystem access,
+It works with regular todos and imported CodeQL, SonarQube, and FOSSA findings. With filesystem access,
 the skill can also work in repositories where the VS Code extension is unavailable.
 
 ## Install and start
@@ -76,15 +76,19 @@ Use **Agendo: Show MCP Configuration** or **Agendo: Show Kilo MCP Configuration*
 the server entry for your agent host. Once connected, the skill uses MCP first for supported
 operations, including todo creation and guarded lifecycle updates. It falls back to the standalone
 filesystem workflow only when MCP is unavailable or lacks the requested operation; rejected writes
-and validation errors are not bypassed.
+and validation errors are not bypassed. See the [MCP server guide](mcp.md) for the full tool
+reference, root routing, result formats, and guarded-write codes.
+
+Common operations:
 
 | Tool | Use it for |
 | --- | --- |
 | `get_todo_context` | Read the todo path and root, technical details, criteria progress, dependency relations, resume context, recent work log, and scanner evidence |
-| `get_todo_file` | Find the file path when that is all you need |
-| `get_dependencies` | Inspect blockers and dependents without fetching full todo context |
-| `list_groups`, `list_group_members` | Inspect group status counts, paths, and member progress |
-| `set_status`, `set_priority`, `set_group`, `toggle_criterion` | Update lifecycle, priority, group, or a checklist item |
+| `list_todos`, `get_work_queue` | Filtered inventories and active-work summaries with next steps |
+| `create_todo` | Create a regular todo; the server allocates the ID |
+| `update_todos` | Guarded batch updates of explicit todo IDs, checked against revisions |
+| `set_status`, `set_priority`, `set_group`, `toggle_criterion` | Single-field updates |
+| `import_scanning` | Request a scanner import or refresh when the user asks for it |
 
 `get_todo_context` returns the five newest work-log entries by default. Check
 `workLogTruncated` to see if there is more history. Set `workLogLimit` to a value from 0 to
@@ -94,8 +98,8 @@ do not call `get_dependencies` immediately afterward for the same todo unless yo
 relationship check after state may have changed.
 
 For todo MCP calls, `workspaceFolder` accepts a registered workspace or manual root by name
-or absolute path. Use the absolute path when names collide. Always pass the full scanner todo
-ID, such as `sq-027` or `cql-001`.
+or absolute path. Use the absolute path when names collide; ambiguous selectors are rejected.
+Always pass the full scanner todo ID, such as `sq-027` or `cql-001`.
 
 Keep supporting artifacts created for a todo (for example, screenshots, repro scripts, and logs)
 in the owning todo root's `assets/<full-todo-id>/` directory. Regular todos use
@@ -107,7 +111,14 @@ local-only artifacts to the appropriate `.gitignore` rather than assuming the fo
 Never store secrets there. The todo canvas and digest render local raster images; board cards remain
 text-only. Use the native Markdown preview or open the asset directly for unsupported formats.
 
-### Check live VS Code diagnostics
+## Sessions
+
+The skill can capture, recap, and archive Markdown session notes in the selected root via
+`capture_session`, `list_sessions`, `get_session`, and `archive_sessions`. This requires the
+`agendo.sessions.enabled` setting; when disabled, the tools report `sessions_disabled` and the
+standalone filesystem fallback is also disabled.
+
+## Check live VS Code diagnostics
 
 1. Identify the target VS Code window, workspace folder, and file
 2. Open the file in that window and confirm the analyzer has processed its current contents
@@ -128,22 +139,25 @@ or its ID is stale, list the bridges again.
 ## Work with scanner imports
 
 Run **Agendo: Import Code-Scanning Todos…** in VS Code to retrieve server results. Choose
-CodeQL or SonarQube, then reuse that scanner's last successful configuration for the active
-root or choose a new branch and grouping. The skill can work on the resulting todos through
-MCP. Their `cql-` and `sq-` IDs and lifecycle folders stay with their scanner source.
+CodeQL, SonarQube, or FOSSA, then reuse that scanner's last successful configuration for the active
+root or choose a new branch and grouping. The skill can work on the resulting todos through MCP.
+Their `cql-`, `sq-`, and `fossa-` IDs and lifecycle folders stay with their scanner source.
 
 Refreshing the same source, branch, and grouping updates existing todos by stable finding ID.
-A successful refresh clears ordinary findings absent from that scope. A successful direct
-SonarQube duplication response with no blocks also clears the tracked duplication. Open
-findings and failed duplication checks still require review.
+Use the [scanner-specific clearance rules](code-scanning.md#refresh-and-reconciliation) when
+reviewing missing findings, ignored dependencies, or failed duplication checks.
 
 Scanner findings and test verification have separate criteria. An import can complete the todo
 once all findings clear and the remaining criteria are checked. A completed todo reopens in
 progress when it no longer meets those conditions. Preserve `scan_identity` and the managed
-evidence and resume markers. Keep human verification notes in the Work Log.
+evidence and resume markers. Keep human verification notes in the Work Log. See the
+[code-scanning guide](code-scanning.md) for authentication, grouping, reconciliation, and URL
+privacy details.
 
 ## Further reading
 
 - [Agendo extension overview](../README.md)
+- [MCP server guide](mcp.md)
+- [Code-scanning guide](code-scanning.md)
 - [Bundled skill instructions](../resources/skill/SKILL.md)
 - [Todo reconciliation workflow](../resources/skill/reconcile.md)

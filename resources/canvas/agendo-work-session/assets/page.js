@@ -17,6 +17,29 @@
   document.addEventListener('click', event => {
     const link = event.target instanceof Element ? event.target.closest('a[target="_blank"]') : null;
     if (!link) return;
+    if (link.href.startsWith('sonarqube-issue://')) {
+      // URL-free scanner reference: the extension host resolves the scanner
+      // server URL from workspace settings at click time. The finding key and
+      // project travel in the query so no hostname is ever persisted.
+      event.preventDefault();
+      let key;
+      let project;
+      let branch;
+      try {
+        const url = new URL(link.href);
+        key = url.searchParams.get('key') ?? '';
+        project = url.searchParams.get('project') ?? '';
+        branch = url.searchParams.get('branch') ?? undefined;
+      } catch {
+        return;
+      }
+      if (window.parent !== window && parentOrigin) {
+        window.parent.postMessage({ type: 'agendo:openScanIssue', key, project, branch }, parentOrigin);
+      } else {
+        message.textContent = 'Open this finding from the Agendo extension to resolve the scanner URL.';
+      }
+      return;
+    }
     const url = new URL(link.href, location.href);
     if (url.protocol !== 'https:') return;
     event.preventDefault();
@@ -110,21 +133,6 @@
       }
     });
   }
-
-  document.querySelector('[data-return-board]')?.addEventListener('click', async e => {
-    const button = e.currentTarget;
-    button.disabled = true;
-    try {
-      const res = await post('/return-board', {});
-      if (!res.ok) throw new Error(await res.text());
-      const result = await res.json();
-      if (result.view?.kind === 'board') location.reload();
-    } catch (err) {
-      message.textContent = 'Could not return to board: ' + err.message;
-    } finally {
-      button.disabled = false;
-    }
-  });
 
   for (const btn of document.querySelectorAll('[data-nav]')) {
     btn.addEventListener('click', async () => {

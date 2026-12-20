@@ -3,9 +3,16 @@ import type { Server } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
-import { Command } from "../commands";
 import { get, Settings } from "../configuration";
 import { out } from "../output";
+import {
+  buildSonarIssueUrl,
+  legacySavedScanningImportKey,
+  savedScanningImportKey,
+  savedSonarServer,
+  validSonarProjectKey,
+  validateSonarUrl,
+} from "./codeScanningService";
 import { createCanvasHostActions } from "./canvasHostActions";
 import type { CanvasHostActions } from "./canvasHostActions";
 import { FilterService } from "./filterService";
@@ -14,8 +21,9 @@ import { StatusService } from "./statusService";
 import { BoardViewProvider } from "./boardViewProvider";
 import { buildTodoDigest } from "./digestService";
 import { matchesTodoScope } from "./todoModel";
+import { descriptorForRootPath, folderForRootPath } from "./rootRegistry";
 import type { TodoRootRegistry } from "./rootRegistry";
-import type { BoardReturnTarget, WorkspaceView } from "./workspaceNavigation";
+import type { WorkspaceView } from "./workspaceNavigation";
 import { InMemoryMemento } from "./inMemoryMemento";
 import { rootFilterKey } from "./multiRootTreeProvider";
 
@@ -34,7 +42,6 @@ interface CanvasServerModule {
     workspaceRoot: string | undefined,
     actions?: Partial<CanvasHostActions> & {
       edit?: (filePath: string) => Promise<void>;
-      returnToBoard?: (scope: "todos" | "code-scanning") => Promise<void>;
       getBoardSnapshot?: (scope: "todos" | "code-scanning") => Promise<unknown>;
       handleBoardMessage?: (scope: "todos" | "code-scanning", message: unknown) => Promise<void>;
       getDigest?: (scope: "todos" | "code-scanning") => Promise<{ content: string }>;
@@ -46,11 +53,7 @@ interface CanvasServerModule {
     options?: { rootMode?: "workspace" | "manual"; settingsOnly?: boolean },
   ): InstanceServer;
   listen(entry: InstanceServer): Promise<void>;
-  navigate(
-    entry: InstanceServer,
-    target: string | WorkspaceView,
-    returnTo?: BoardReturnTarget | null,
-  ): void;
+  navigate(entry: InstanceServer, target: string | WorkspaceView): void;
 }
 
 /** Settings actions reachable without a todo root: global defaults, update
@@ -113,28 +116,27 @@ export class CanvasViewer implements vscode.Disposable {
   async open(
     workspaceRoot: string,
     target: string | WorkspaceView,
-    returnTo?: BoardReturnTarget,
     rootMode: "workspace" | "manual" = "workspace",
   ): Promise<void> {
     // Reuse an already-open server for the same root without rebuilding
     // root-scoped host actions (which subscribe to the root's repository).
     if (this.entry && this.root === workspaceRoot && this.rootMode === rootMode) {
       const server = this.entry;
-      this.module?.navigate(server, target, returnTo ?? null);
+      this.module?.navigate(server, target);
       const external = await vscode.env.asExternalUri(vscode.Uri.parse(server.url));
       this.show(external.toString());
       return;
     }
     const actions = this.registry ? this.rootActions(workspaceRoot) : this.actions;
     const server = await this.ensureServer(workspaceRoot, rootMode, actions);
-    this.module?.navigate(server, target, returnTo ?? null);
+    this.module?.navigate(server, target);
     const external = await vscode.env.asExternalUri(vscode.Uri.parse(server.url));
     this.show(external.toString());
   }
 
   async openSettings(
     workspaceRoot: string | undefined,
-    returnView?: WorkspaceView,
+    seedView?: WorkspaceView,
     rootMode: "workspace" | "manual" = "workspace",
   ): Promise<void> {
     if (workspaceRoot === undefined) {
@@ -143,8 +145,8 @@ export class CanvasViewer implements vscode.Disposable {
     }
     const actions = this.registry ? this.rootActions(workspaceRoot) : this.actions;
     const server = await this.ensureServer(workspaceRoot, rootMode, actions);
-    if (returnView) {
-      this.module?.navigate(server, returnView, null);
+    if (seedView) {
+      this.module?.navigate(server, seedView);
     }
     const external = await vscode.env.asExternalUri(
       vscode.Uri.parse(new URL("/settings", server.url).href),
@@ -240,11 +242,6 @@ export class CanvasViewer implements vscode.Disposable {
     const entry = this.module.createInstanceServer(workspaceRoot, {
       ...(actions ?? this.actions),
       getShowAskAgent: () => get<boolean>(Settings.ShowAskAgent) !== false,
-      returnToBoard: async (scope) => {
-        await vscode.commands.executeCommand(
-          scope === "code-scanning" ? Command.CodeScanningOpenBoard : Command.OpenBoard,
-        );
-      },
       edit: async (filePath) => {
         const document = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
         await vscode.window.showTextDocument(document, vscode.ViewColumn.Beside);
@@ -275,10 +272,7 @@ export class CanvasViewer implements vscode.Disposable {
   } {
     const registry = this.registry;
     if (!registry) return this.actions;
-    const descriptor = registry.getRoots().find(
-      (root) =>
-        (root.source === "workspace" ? root.folder?.uri.fsPath : root.uri.fsPath) === workspaceRoot,
-    );
+    const descriptor = descriptorForRootPath(registry.getRoots(), workspaceRoot);
     if (!descriptor) return this.actions;
     const context = registry.getContext(descriptor.id);
     if (!context) return this.actions;
@@ -366,6 +360,8 @@ export class CanvasViewer implements vscode.Disposable {
         if (url) {
           void vscode.env.openExternal(vscode.Uri.parse(url));
         }
+      } else if (msg.type === "openScanIssue") {
+        void this.openScanIssue(message as Record<string, unknown>);
       } else if (msg.type === "copyToClipboard" && typeof msg.text === "string") {
         void vscode.env.clipboard.writeText(msg.text).then(
           () => {
@@ -420,6 +416,13 @@ window.addEventListener('message', event => {
     } catch {}
   } else if (event.data?.type === 'agendo:copyToClipboard') {
     vscode.postMessage({ type: 'copyToClipboard', text: event.data.text });
+  } else if (event.data?.type === 'agendo:openScanIssue') {
+    vscode.postMessage({
+      type: 'openScanIssue',
+      key: event.data.key,
+      project: event.data.project,
+      branch: event.data.branch ?? null,
+    });
   }
 });
 </script></body></html>`;
@@ -433,6 +436,84 @@ window.addEventListener('message', event => {
       entry.disposeProposals?.();
       await new Promise<void>((resolve) => entry.server.close(() => resolve()));
     }
+  }
+
+  /** Workspace folder for the root the canvas is currently serving, so
+   * root-scoped settings (SonarQube URL) resolve against the right folder.
+   * Manual roots and unknown roots return `undefined`, falling back to
+   * workspace-level configuration. */
+  private settingsFolder(): vscode.WorkspaceFolder | undefined {
+    const root = this.root;
+    const registry = this.registry;
+    if (!root || !registry) return undefined;
+    return folderForRootPath(registry.getRoots(), root);
+  }
+
+  /** Server URL from the root's saved SonarQube import record. CLI-authenticated
+   * imports do not write `agendo.codeScanning.sonarqube.url`; the server lives
+   * only in the saved record, so finding navigation must read it from here.
+   * The record is re-validated rather than trusted, and is only consulted when
+   * the descriptor is unambiguously the active root. */
+  private savedImportServer(): string | undefined {
+    const root = this.root;
+    const registry = this.registry;
+    if (!root || !registry) return undefined;
+    const descriptor = descriptorForRootPath(registry.getRoots(), root);
+    if (!descriptor || descriptor.id !== registry.getActiveRoot()?.id) return undefined;
+    const saved =
+      this.workspaceState.get<unknown>(savedScanningImportKey(descriptor.id, "sonarqube")) ??
+      this.workspaceState.get<unknown>(legacySavedScanningImportKey(descriptor.id));
+    return savedSonarServer(saved);
+  }
+
+  /** Resolve the SonarQube server for finding navigation: the active root's
+   * setting wins when present and valid, otherwise the saved import record.
+   * Returns `undefined` when neither is available. */
+  private resolveSonarServer(): string | undefined {
+    const configured = get<string>(Settings.SonarQubeUrl, this.settingsFolder());
+    if (configured) {
+      try {
+        return validateSonarUrl(configured).toString();
+      } catch {
+        // Invalid setting: fall through to the saved record rather than
+        // failing the click outright.
+      }
+    }
+    return this.savedImportServer();
+  }
+
+  /** Resolves a URL-free SonarQube finding reference (issue key, project key,
+   * optional branch) into the full project/issues URL using the workspace
+   * SonarQube settings. The todo file never stores the server hostname. */
+  private async openScanIssue(message: Record<string, unknown>): Promise<void> {
+    const key = typeof message.key === "string" ? message.key.trim() : "";
+    const project = typeof message.project === "string" ? message.project.trim() : "";
+    const rawBranch = typeof message.branch === "string" ? message.branch.trim() : "";
+    if (!key || key.length > 200 || /[\s\0]/.test(key)) {
+      vscode.window.showErrorMessage("Could not open the finding: invalid issue key.");
+      return;
+    }
+    if (!validSonarProjectKey(project)) {
+      vscode.window.showErrorMessage("Could not open the finding: invalid SonarQube project key.");
+      return;
+    }
+    if (rawBranch && (rawBranch.length > 200 || /[\s\0]/.test(rawBranch))) {
+      vscode.window.showErrorMessage("Could not open the finding: invalid branch name.");
+      return;
+    }
+    const server = this.resolveSonarServer();
+    if (!server) {
+      vscode.window.showErrorMessage(
+        "The SonarQube server URL is not configured. Set agendo.codeScanning.sonarqube.url in settings.",
+      );
+      return;
+    }
+    const url = buildSonarIssueUrl(server, {
+      key,
+      project,
+      branch: rawBranch || undefined,
+    });
+    void vscode.env.openExternal(vscode.Uri.parse(url));
   }
 
   dispose(): void {

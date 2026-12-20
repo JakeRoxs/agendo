@@ -11,6 +11,8 @@ import type { ConfigService } from "./configService";
 import { readText } from "./fileSystem";
 import { validateFossaUrl } from "./fossaApi";
 import {
+  canonicalScanningIdentity,
+  canonicalSonarScope,
   DUPLICATION_RULE,
   type FindingChanges,
   isFindingCleared,
@@ -20,11 +22,12 @@ import {
   reconcileScanningSnapshot,
   recoverPriorScanId,
   scanClearanceGate,
+  scopeMatches,
   type ClearanceGate,
   type ScanEvidence,
   type ScanningProvenance,
   type ScanningSnapshot,
-  scanningIdentity,
+  sonarProjectFromScope,
   serializeScanningSnapshot,
   validFinding,
   writeScanningProvenance,
@@ -59,7 +62,11 @@ export interface ScanningFinding {
   message: string;
   path: string;
   line?: number;
-  url: string;
+  /** Full scanner issue URL. Required for CodeQL/FOSSA findings; omitted in
+   * persisted SonarQube snapshots so the server hostname is never written to
+   * todo files. The canvas host resolves it at click time from workspace
+   * settings. Legacy snapshots may still carry it. */
+  url?: string;
   ruleTitle?: string;
   ruleDescription?: string;
   /** True when the scanner reports this finding as resolved/fixed/closed. */
@@ -383,6 +390,74 @@ export function buildFindingsChecklist(findings: ScanningFinding[]): string {
   ].join("\n");
 }
 
+/** Custom link scheme for SonarQube findings. The todo file persists only the
+ * issue key, project key, and branch; the extension host resolves the full
+ * `project/issues` URL at click time from the workspace SonarQube settings, so
+ * the server hostname never appears in todo files. */
+export const SONAR_ISSUE_SCHEME = "sonarqube-issue://";
+
+/** Accepted charset for a SonarQube project key. Colons are legitimate
+ * (`org:project`); control characters, whitespace, and URL-significant
+ * characters are rejected so a hand-edited `scan_scope` cannot smuggle a
+ * second parameter or break out of the query string it is encoded into. */
+const SONAR_PROJECT_KEY = /^[A-Za-z0-9_.:-]{1,100}$/;
+
+/** True when `project` is a bounded, injection-safe SonarQube project key. */
+export function validSonarProjectKey(project: string): boolean {
+  return SONAR_PROJECT_KEY.test(project);
+}
+
+/** Workspace-state key holding a root's saved SonarQube import record. Shared
+ * with the import command so both derive the same key from the same root id. */
+export function savedScanningImportKey(rootId: string, source: ScanningSource): string {
+  return `agendo.codeScanningImportBySource.${encodeURIComponent(rootId)}.${source}`;
+}
+
+/** Legacy per-root import key, read as a fallback for records written before
+ * the per-source key existed. */
+export function legacySavedScanningImportKey(rootId: string): string {
+  return `agendo.codeScanningImport.${encodeURIComponent(rootId)}`;
+}
+
+/** Validate the server URL stored in a saved import record. Unknown or
+ * malformed records yield `undefined`, and the stored URL is re-validated so
+ * a corrupt workspaceState value cannot steer finding navigation. */
+export function savedSonarServer(record: unknown): string | undefined {
+  if (!record || typeof record !== "object") return undefined;
+  const candidate = record as { source?: unknown; sonar?: unknown };
+  if (candidate.source !== "sonarqube") return undefined;
+  const sonar = candidate.sonar as { server?: unknown } | undefined;
+  if (!sonar || typeof sonar.server !== "string") return undefined;
+  try {
+    return validateSonarUrl(sonar.server).toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/** URL-free evidence link for one SonarQube finding. The finding key travels
+ * in the query so the canvas click handler can recover it without relying on
+ * URL host/pathname semantics. */
+export function sonarIssueReference(findingId: string, project: string, branch?: string): string {
+  const params = new URLSearchParams({ key: findingId, project });
+  if (branch) params.set("branch", branch);
+  return `${SONAR_ISSUE_SCHEME}open?${params.toString()}`;
+}
+
+/** Reconstructs the full SonarQube issue URL from workspace settings and the
+ * URL-free reference persisted in the todo file. */
+export function buildSonarIssueUrl(
+  server: string,
+  ref: { key: string; project: string; branch?: string },
+): string {
+  const base = validateSonarUrl(server);
+  const url = new URL("project/issues", base);
+  const params = new URLSearchParams({ id: ref.project, issues: ref.key });
+  if (ref.branch) params.set("branch", ref.branch);
+  url.search = params.toString();
+  return url.toString();
+}
+
 function reconcileCriteria(
   criteria: string,
   snapshot: ScanningSnapshot,
@@ -540,7 +615,18 @@ function evidence(
         const target = snapshot?.source === "fossa"
           ? targetDescription
           : `${targetDescription} | Line: ${finding.line || "not reported"}`;
-        return `${target}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${observation}[View finding ${text(finding.id)}](<${finding.url.replace(/[<>\r\n]/g, "")}>)`;
+        // SonarQube findings persist a URL-free reference resolved at click
+        // time; other sources keep their full scanner URL.
+        const link =
+          snapshot?.source === "sonarqube"
+            ? (() => {
+                const project = sonarProjectFromScope(snapshot.scope);
+                return project
+                  ? `[View finding ${text(finding.id)}](${sonarIssueReference(finding.id, project, snapshot.branch)})`
+                  : `View finding ${text(finding.id)}`;
+              })()
+            : `[View finding ${text(finding.id)}](<${(finding.url ?? "").replace(/[<>\r\n]/g, "")}>)`;
+        return `${target}\n\n**Rule:** ${text(finding.rule)}\n\n**Problem:** ${text(finding.message)}\n\n**Severity:** ${text(finding.severity)}\n\n${observation}${link}`;
       },
     );
   let latestAnalysis = "";
@@ -1147,11 +1233,13 @@ export async function getTrackedSonarDuplications(
   target?: string,
 ): Promise<ScanningFinding[]> {
   await repository.refresh();
-  const scope = `${validateSonarUrl(server)}#${project}`;
+  const scope = canonicalSonarScope(`${validateSonarUrl(server)}#${project}`) ??
+    `${validateSonarUrl(server)}#${project}`;
   const tracked = new Map<string, ScanningFinding>();
   for (const todo of repository.getTodos()) {
     const fields = todo.frontmatter;
-    if (getTodoSource(todo) !== "sonarqube" || fields.scan_scope !== scope ||
+    if (getTodoSource(todo) !== "sonarqube" ||
+        !scopeMatches(fields.scan_scope, scope, "sonarqube") ||
         fields.scan_grouping !== grouping || fields.scan_branch !== branch ||
         (target !== undefined && fields.scan_target !== target)) {
       continue;
@@ -1844,9 +1932,14 @@ interface ImportContext {
 }
 
 async function readImportBaseline(context: ImportContext, provenance: ScanningProvenance) {
-  const identity = scanningIdentity(provenance);
+  const identity = canonicalScanningIdentity(provenance);
   const matches = context.existing.filter(
-    (candidate) => candidate.frontmatter.scan_identity === identity,
+    (candidate) =>
+      candidate.frontmatter.scan_source === provenance.source &&
+      candidate.frontmatter.scan_grouping === provenance.grouping &&
+      candidate.frontmatter.scan_target === provenance.target &&
+      (candidate.frontmatter.scan_branch as string | undefined) === provenance.branch &&
+      scopeMatches(candidate.frontmatter.scan_scope, provenance.scope, provenance.source),
   );
   if (matches.length > 1)
     throw new Error("Duplicate scanner import identity; reconcile it before refreshing.");
@@ -1857,7 +1950,7 @@ async function readImportBaseline(context: ImportContext, provenance: ScanningPr
     throw new Error("The imported refresh target no longer exists.");
   const before = todo ? await readText(todo.uri) : undefined;
   const oldProvenance = before ? readScanningProvenance(before) : undefined;
-  if (oldProvenance && scanningIdentity(oldProvenance) !== identity)
+  if (oldProvenance && canonicalScanningIdentity(oldProvenance) !== identity)
     throw new Error("Scanner refresh scope does not match its provenance.");
   const owned = before?.slice(before.indexOf(START), before.indexOf(END) + END.length);
   const previous = owned ? readScanningSnapshot(owned, provenance) : undefined;
@@ -1919,10 +2012,18 @@ async function processImportGroup(
   // Always persist the scan as baseline (even when the gate is closed) so a
   // subsequent newer scan can be compared; the gate only controls clearance.
   const priorCleared = new Set(previous?.clearedIds ?? []);
+  // URL-free provenance: persisted SonarQube snapshots must not carry the
+  // scanner server hostname. The canvas host resolves finding URLs at click
+  // time from the workspace SonarQube settings. Legacy snapshots may still
+  // carry URLs; they are scrubbed by the first canonical refresh.
+  const importFindings =
+    provenance.source === "sonarqube"
+      ? alerts.map(({ url: _url, ...rest }) => rest)
+      : alerts;
   const { snapshot: reconciled, changes } = reconcileScanningSnapshot(
     provenance,
     previous,
-    alerts,
+    importFindings,
     Boolean(todo),
     context.retrievedAt,
     { ...context.analysis, ...(context.scan ? { scan: context.scan } : {}) },
@@ -2007,7 +2108,7 @@ function importTitle(grouping: ScanningGrouping, key: string, finding: ScanningF
 function newImportWrite(params: NewImportWriteParams): ImportGroupWrite {
   const { context, provenance, snapshot, observations, alerts, id, gate, allIgnored } = params;
   const { source, grouping, target: key } = provenance;
-  const identity = scanningIdentity(provenance);
+  const identity = canonicalScanningIdentity(provenance);
   const title = importTitle(grouping, key, alerts[0]);
   const priority = alerts
     .map((alert) => scanningPriority(alert.severity))
@@ -2177,11 +2278,15 @@ async function writeScannerTodo(
   }
 }
 
-function groupImportFindings(findings: ScanningFinding[], grouping: ScanningGrouping) {
+function groupImportFindings(
+  findings: ScanningFinding[],
+  grouping: ScanningGrouping,
+  source: ScanningSource,
+) {
   const groups = new Map<string, ScanningFinding[]>();
   const findingIds = new Set<string>();
   for (const finding of findings) {
-    if (!validFinding(finding) || findingIds.has(finding.id)) {
+    if (!validFinding(finding, source) || findingIds.has(finding.id)) {
       throw new Error("Scanner returned an invalid finding. No todos were imported.");
     }
     findingIds.add(finding.id);
@@ -2209,7 +2314,7 @@ async function addExistingImportGroups(
   for (const todo of existing) {
     if (
       getTodoSource(todo) !== scope.source ||
-      todo.frontmatter.scan_scope !== scope.scope ||
+      !scopeMatches(todo.frontmatter.scan_scope, scope.scope, scope.source) ||
       todo.frontmatter.scan_grouping !== scope.grouping ||
       todo.frontmatter.scan_branch !== scope.branch
     ) {
@@ -2340,10 +2445,15 @@ export async function importScanningFindings(
   const root = validateImportRequest(config, source, scope, grouping, options);
   await repository.refresh();
   const existing = repository.getTodos();
-  const groups = groupImportFindings(findings, grouping);
+  // URL-free provenance: canonicalize the SonarQube scope before any matching
+  // or persistence so legacy `<server>#<project>` scopes migrate on write and
+  // canonical scopes match canonical identities.
+  const canonicalScope =
+    source === "sonarqube" ? canonicalSonarScope(scope) ?? scope : scope;
+  const groups = groupImportFindings(findings, grouping, source);
   const provenance = {
     source,
-    scope,
+    scope: canonicalScope,
     grouping,
     ...(options.branch === undefined ? {} : { branch: options.branch }),
     ...(options.revision === undefined ? {} : { revision: options.revision }),

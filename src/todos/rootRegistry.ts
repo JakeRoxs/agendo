@@ -4,7 +4,6 @@ import * as vscode from "vscode";
 import { ConfigService } from "./configService";
 import { TodoRepository } from "./todoRepository";
 import { todoIdFromFileName, type Todo } from "./todoModel";
-import type { BoardReturnTarget } from "./workspaceNavigation";
 import { InMemoryMemento } from "./inMemoryMemento";
 
 /** Keys used to persist root registry state per workspace in Memento. */
@@ -139,6 +138,30 @@ function parseManualRootRecord(record: unknown): ManualRootRecord | undefined {
   }
 }
 
+/** Canonical filesystem path of the root a descriptor describes. Workspace
+ * roots describe their associated folder; manual roots carry their own path. */
+function rootPathOf(root: TodoRootDescriptor): string {
+  return root.source === "workspace" ? (root.folder?.uri.fsPath ?? "") : root.uri.fsPath;
+}
+
+/** Workspace folder bound to a root path, for root-scoped settings lookups.
+ * Returns `undefined` for manual roots and for roots the registry does not
+ * know; callers fall back to workspace-level configuration in that case. */
+export function folderForRootPath(
+  roots: readonly TodoRootDescriptor[],
+  rootPath: string,
+): vscode.WorkspaceFolder | undefined {
+  return roots.find((root) => rootPathOf(root) === rootPath)?.folder;
+}
+
+/** Find the root descriptor whose todo directory matches `rootPath`. */
+export function descriptorForRootPath(
+  roots: readonly TodoRootDescriptor[],
+  rootPath: string,
+): TodoRootDescriptor | undefined {
+  return roots.find((root) => rootPathOf(root) === rootPath);
+}
+
 /**
  * Persisted root registry: workspace-folder roots plus manually added roots.
  *
@@ -165,7 +188,7 @@ export class TodoRootRegistry {
   private treeMode: TreeMode = "single";
   private readonly contexts = new Map<string, RootContext>();
   /** Callback invoked by every root context's config to open a todo in the canvas. */
-  private canvasOpener?: (todoId: string, returnTo: BoardReturnTarget | undefined, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>;
+  private canvasOpener?: (todoId: string, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>;
 
   constructor(config: ConfigService, workspaceState: vscode.Memento) {
     this.config = config;
@@ -178,7 +201,7 @@ export class TodoRootRegistry {
   }
 
   /** Set the callback used by every root context's config to open a todo in the canvas. */
-  setCanvasOpener(opener: (todoId: string, returnTo: BoardReturnTarget | undefined, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>): void {
+  setCanvasOpener(opener: (todoId: string, workspaceRoot: string, rootMode: "workspace" | "manual") => Promise<boolean>): void {
     this.canvasOpener = opener;
   }
 
@@ -224,7 +247,7 @@ export class TodoRootRegistry {
       ? descriptor.folder?.uri.fsPath
       : descriptor.uri.fsPath;
     const rootMode = descriptor.source === "workspace" ? "workspace" : "manual";
-    config.setCanvasOpener(async (uri, returnTo) => {
+    config.setCanvasOpener(async (uri) => {
       const todoId = todoIdFromFileName(path.basename(uri.fsPath));
       if (!todoId || !workspaceRoot) {
         return false;
@@ -241,7 +264,7 @@ export class TodoRootRegistry {
           return false;
         }
       }
-      return await this.canvasOpener?.(todoId, returnTo, workspaceRoot, rootMode) ?? false;
+      return await this.canvasOpener?.(todoId, workspaceRoot, rootMode) ?? false;
     });
     return config;
   }

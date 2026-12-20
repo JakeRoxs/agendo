@@ -6,8 +6,8 @@ import {
   checkSourceVersion,
   compareVersions,
   isValidComponentVersion,
-  shouldInstallBundled,
   type SourceVersion,
+  shouldInstallBundled,
 } from "./componentVersions";
 import { readText } from "./fileSystem";
 import { fetchText } from "./skillManager";
@@ -60,7 +60,10 @@ export interface CanvasStatus extends SourceVersion {
  */
 export class CanvasManager {
   private sourceStatus?: SourceVersion;
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly fetchSourceText: typeof fetchText = fetchText,
+  ) {}
 
   private get bundledDir(): vscode.Uri {
     return vscode.Uri.joinPath(this.extensionUri, "resources", "canvas", CANVAS_NAME);
@@ -185,16 +188,19 @@ export class CanvasManager {
     }
     const sourceUrl = (get<string>(Settings.CanvasUpdateSource) || "").trim();
     if (checkSource) this.sourceStatus = await checkSourceVersion(sourceUrl, META_FILE, fetchText);
+    const bundledPayloadComplete = await this.isCanvasComplete(this.bundledDir);
     return {
       installed,
       installedVersion,
       bundledVersion,
-      updateAvailable: shouldInstallBundled({
-        bundledVersion,
-        installedVersion,
-        hasCopy: installed,
-        installMissing: false,
-      }),
+      updateAvailable:
+        bundledPayloadComplete &&
+        shouldInstallBundled({
+          bundledVersion,
+          installedVersion,
+          hasCopy: installed,
+          installMissing: false,
+        }),
       ...(this.sourceStatus?.sourceUrl === sourceUrl ? this.sourceStatus : { sourceUrl }),
     };
   }
@@ -238,10 +244,23 @@ export class CanvasManager {
       throw new Error("No canvas update source configured (agendo.canvasUpdateSource).");
     }
     const baseUrl = stripTrailingSlashes(base);
+    const bundledMetaText = await readText(vscode.Uri.joinPath(this.bundledDir, META_FILE));
+    const bundledMeta = JSON.parse(bundledMetaText);
+    const sourceMetaText = await this.fetchSourceText(`${baseUrl}/${META_FILE}`);
+    const sourceMeta = JSON.parse(sourceMetaText);
+    if (
+      !isValidComponentVersion(bundledMeta.version) ||
+      !isValidComponentVersion(sourceMeta.version) ||
+      sourceMeta.version !== bundledMeta.version
+    ) {
+      throw new Error(
+        `Canvas source version ${String(sourceMeta.version)} does not match bundled version ${String(bundledMeta.version)}; refusing a partial or mismatched update.`,
+      );
+    }
     const files = await Promise.all(
-      CANVAS_FILES.map(async (relative) => ({
+      CANVAS_FILES.filter((relative) => relative !== META_FILE).map(async (relative) => ({
         relative,
-        body: await fetchText(`${baseUrl}/${relative}`),
+        body: await this.fetchSourceText(`${baseUrl}/${relative}`),
       })),
     );
     const dir = this.installDir;
@@ -258,6 +277,13 @@ export class CanvasManager {
         // Already absent
       }
     }
+    // Always retain the bundled metadata bytes after verifying the source
+    // version. A mirror may reformat metadata, but must not stamp a partial
+    // source payload as a distinct bundled release.
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(dir, META_FILE),
+      Buffer.from(bundledMetaText, "utf8"),
+    );
     out`Updated ${CANVAS_NAME} canvas from ${baseUrl}`;
     await this.removeLegacyCopy();
   }

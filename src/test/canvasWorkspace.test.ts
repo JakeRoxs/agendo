@@ -13,9 +13,59 @@ import { rootFilterKey } from "../todos/multiRootTreeProvider";
 import { StatusService } from "../todos/statusService";
 import { parseTodo } from "../todos/todoModel";
 import type { WorkspaceView } from "../todos/workspaceNavigation";
-import { boardReturnTarget } from "../todos/workspaceNavigation";
 
 const importModule = new Function("url", "return import(url)") as (url: string) => Promise<any>;
+
+function fakeMemento(store: Record<string, unknown>): vscode.Memento {
+  return {
+    get: <T>(key: string) => store[key] as T | undefined,
+    update: async () => {},
+    keys: () => Object.keys(store),
+  } as unknown as vscode.Memento;
+}
+
+function folderA(): vscode.WorkspaceFolder {
+  return { name: "folder-a", uri: vscode.Uri.file("/path/a"), index: 0 } as unknown as vscode.WorkspaceFolder;
+}
+
+type ScanIssueInternals = {
+  root: string;
+  registry: { getRoots: () => unknown[]; getActiveRoot: () => { id: string } | undefined };
+  openScanIssue: (message: Record<string, unknown>) => Promise<void>;
+};
+
+function scanIssueInternals(viewer: CanvasViewer): ScanIssueInternals {
+  return viewer as unknown as ScanIssueInternals;
+}
+
+type Mocks = {
+  config: (scope: string, resource?: vscode.WorkspaceFolder) => { get: (key: string) => unknown };
+  openExternal?: (uri: vscode.Uri) => Promise<boolean>;
+  showErrorMessage?: (text: string) => void;
+};
+
+/** Swap the vscode APIs `openScanIssue` touches, restore them after `run`. */
+async function withMocks(mocks: Mocks, run: () => Promise<void>): Promise<void> {
+  const targets: Array<[object, string, unknown, unknown]> = [
+    [vscode.workspace, "getConfiguration", mocks.config, (vscode.workspace as any).getConfiguration],
+  ];
+  if (mocks.openExternal) {
+    targets.push([vscode.env, "openExternal", mocks.openExternal, (vscode.env as any).openExternal]);
+  }
+  if (mocks.showErrorMessage) {
+    targets.push([vscode.window, "showErrorMessage", mocks.showErrorMessage, (vscode.window as any).showErrorMessage]);
+  }
+  for (const [target, key, value] of targets) {
+    Object.defineProperty(target as any, key, { configurable: true, value });
+  }
+  try {
+    await run();
+  } finally {
+    for (const [target, key, , original] of targets) {
+      Object.defineProperty(target as any, key, { configurable: true, value: original });
+    }
+  }
+}
 
 suite("Shared workspace host boundary", () => {
   let root: string;
@@ -97,31 +147,27 @@ suite("Shared workspace host boundary", () => {
     assert.strictEqual((await post(entry, "/open", { todoId: "group:team" })).status, 400);
   });
 
-  test("board return is capability-checked and uses host-owned scope, not caller payload", async () => {
-    const scopes: string[] = [];
-    const entry = await start({
-      returnToBoard: async (scope: string) => {
-        scopes.push(scope);
-      },
-    });
-    module.navigate(entry, "001", { kind: "board", scope: "code-scanning" });
+  test("a todo opened from a board returns through ordinary history, not a dedicated control", async () => {
+    const entry = await start();
+    module.navigate(entry, { kind: "board", scope: "code-scanning" });
+    module.navigate(entry, "001");
     const html = await (await fetch(entry.url)).text();
-    assert.match(html, /Return to Code Scanning Board/);
-    assert.strictEqual((await post(entry, "/return-board", { scope: "todos" }, false)).status, 403);
-    assert.strictEqual((await post(entry, "/return-board", { scope: "todos" })).status, 200);
-    assert.deepStrictEqual(scopes, ["code-scanning"]);
+    assert.doesNotMatch(html, /data-return-board/);
+    assert.doesNotMatch(html, /Return to/);
+    assert.strictEqual((await post(entry, "/return-board", {})).status, 404);
+    await post(entry, "/nav", { direction: "back" });
+    assert.deepStrictEqual(entry.view, { kind: "board", scope: "code-scanning" });
+    await post(entry, "/nav", { direction: "forward" });
     assert.strictEqual(entry.todoId, "001");
-    module.navigate(entry, "001", null);
-    assert.doesNotMatch(await (await fetch(entry.url)).text(), /data-return-board/);
   });
 
   test("standalone host retains todo access without inventing VS Code board capabilities", async () => {
     const entry = await start();
-    module.navigate(entry, "001", { kind: "board", scope: "todos" });
+    module.navigate(entry, "001");
     const html = await (await fetch(entry.url)).text();
     assert.match(html, /First/);
     assert.doesNotMatch(html, /data-return-board/);
-    assert.strictEqual((await post(entry, "/return-board", {})).status, 400);
+    assert.strictEqual((await post(entry, "/return-board", {})).status, 404);
   });
 
   test("native lifecycle operations replace, rather than accompany, direct server file writes", async () => {
@@ -168,26 +214,17 @@ suite("Shared workspace host boundary", () => {
     assert.strictEqual((await post(entry, "/open", null)).status, 400);
   });
 
-  test("board return target contract rejects arbitrary commands and scopes", () => {
-    assert.deepStrictEqual(
-      boardReturnTarget({ kind: "board", scope: "todos", command: "anything" }),
-      { kind: "board", scope: "todos" },
-    );
-    assert.strictEqual(boardReturnTarget({ kind: "board", scope: "unknown" }), undefined);
-    assert.strictEqual(boardReturnTarget({ kind: "todo", todoId: "001" }), undefined);
-  });
-
-  test("explicit canvas navigation forwards return context without changing the normal view preference", async () => {
+  test("opening a todo in the canvas forwards only the URI and keeps the view preference", async () => {
     const config = new ConfigService();
     const previous = config.viewMode;
-    const opened: unknown[] = [];
-    config.setCanvasOpener(async (uri, returnTo) => {
-      opened.push([uri.toString(), returnTo]);
+    const opened: string[] = [];
+    config.setCanvasOpener(async (uri) => {
+      opened.push(uri.toString());
       return true;
     });
     const uri = vscode.Uri.file(todoFile());
-    await config.openInCanvas(uri, { kind: "board", scope: "todos" });
-    assert.deepStrictEqual(opened, [[uri.toString(), { kind: "board", scope: "todos" }]]);
+    await config.openInCanvas(uri);
+    assert.deepStrictEqual(opened, [uri.toString()]);
     assert.strictEqual(config.viewMode, previous);
   });
 
@@ -204,13 +241,13 @@ suite("Shared workspace host boundary", () => {
     }
   });
 
-  test("opening Settings reuses the canvas server and preserves or seeds the return view", async () => {
+  test("opening Settings reuses the canvas server and seeds the requested view", async () => {
     const viewer = new CanvasViewer(vscode.Uri.file(root));
     const server = { url: "http://127.0.0.1:12345/" };
     const navigated: WorkspaceView[] = [];
     const shown: string[] = [];
     const internals = viewer as unknown as {
-      module: { navigate: (entry: unknown, target: WorkspaceView, returnTo: null) => void };
+      module: { navigate: (entry: unknown, target: WorkspaceView) => void };
       ensureServer: (workspaceRoot: string) => Promise<typeof server>;
       show: (url: string) => void;
     };
@@ -219,9 +256,8 @@ suite("Shared workspace host boundary", () => {
       return server;
     };
     internals.module = {
-      navigate: (entry, target, returnTo) => {
+      navigate: (entry, target) => {
         assert.strictEqual(entry, server);
-        assert.strictEqual(returnTo, null);
         navigated.push(target);
       },
     };
@@ -352,12 +388,241 @@ suite("Shared workspace host boundary", () => {
     }
   });
 
+  test("openScanIssue falls back to the saved CLI import server when no setting exists", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        sonar: { server: "https://cli-server.example.com", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const errors: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      getActiveRoot: () => ({ id: "r1" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => undefined }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+      showErrorMessage: (text: string) => {
+        errors.push(text);
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(errors, [], "a saved CLI server must resolve the click, not error");
+      assert.ok(opened.length === 1, "exactly one finding URL must be opened");
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://cli-server.example.com");
+      assert.strictEqual(issue.searchParams.get("issues"), "42");
+    });
+  });
+
+  test("openScanIssue prefers the active root's setting over the saved CLI server", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        sonar: { server: "https://cli-server.example.com", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      getActiveRoot: () => ({ id: "r1" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => "https://folder-scoped.example.com" }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.ok(opened.length === 1);
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://folder-scoped.example.com");
+    });
+  });
+
+  test("openScanIssue ignores a corrupt saved record and reports a missing server", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        // Not a valid SonarQube URL; must not be trusted from workspaceState.
+        sonar: { server: "https://cli-server.example.com?redirect=evil", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const errors: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      getActiveRoot: () => ({ id: "r1" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => undefined }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+      showErrorMessage: (text: string) => {
+        errors.push(text);
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(opened, [], "a corrupt saved server must not open a URL");
+      assert.strictEqual(errors.length, 1);
+      assert.doesNotMatch(errors[0], /example\.com|http/, "the diagnostic must not leak the server URL");
+    });
+  });
+
+  test("openScanIssue only uses a saved record unambiguously tied to the active root", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root), {}, fakeMemento({
+      "agendo.codeScanningImportBySource.r1.sonarqube": {
+        source: "sonarqube",
+        grouping: "file",
+        sonar: { server: "https://cli-server.example.com", project: "p", cli: true },
+      },
+    }));
+    const opened: string[] = [];
+    const errors: string[] = [];
+    const internals = scanIssueInternals(viewer);
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: folderA(), available: true }],
+      // Active root differs from the descriptor serving the canvas.
+      getActiveRoot: () => ({ id: "r2" }),
+    };
+    await withMocks({
+      config: () => ({ get: () => undefined }),
+      openExternal: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+      showErrorMessage: (text: string) => {
+        errors.push(text);
+      },
+    }, async () => {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(opened, [], "a saved record for another root must not be reused");
+      assert.strictEqual(errors.length, 1);
+    });
+  });
+
+  test("openScanIssue resolves the SonarQube URL from the active root's folder scope", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root));
+    const opened: string[] = [];
+    const queries: Array<{ scope: string; folder?: vscode.WorkspaceFolder }> = [];
+    const internals = viewer as unknown as {
+      root: string;
+      registry: { getRoots: () => unknown[] };
+      openScanIssue: (message: Record<string, unknown>) => Promise<void>;
+    };
+    const folder = { name: "folder-a", uri: vscode.Uri.file("/path/a"), index: 0 } as unknown as vscode.WorkspaceFolder;
+    internals.root = "/path/a";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder, available: true }],
+    };
+    const originalConfig = Object.getOwnPropertyDescriptor(vscode.workspace, "getConfiguration");
+    const originalOpen = Object.getOwnPropertyDescriptor(vscode.env, "openExternal");
+    Object.defineProperty(vscode.workspace, "getConfiguration", {
+      configurable: true,
+      value: (scope: string, resource?: vscode.WorkspaceFolder) => {
+        queries.push({ scope, folder: resource });
+        const scoped = resource ? "https://folder-scoped.example.com" : "https://workspace-scoped.example.com";
+        return { get: (key: string) => (key === Settings.SonarQubeUrl ? scoped : undefined) };
+      },
+    });
+    Object.defineProperty(vscode.env, "openExternal", {
+      configurable: true,
+      value: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+    });
+    try {
+      await internals.openScanIssue({ key: "42", project: "org:proj", branch: "dev" });
+      assert.deepStrictEqual(
+        queries,
+        [{ scope: Settings.Identifier, folder }],
+        "the lookup must be scoped to the active root's workspace folder",
+      );
+      assert.ok(opened.length === 1, "exactly one finding URL must be opened");
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://folder-scoped.example.com");
+      assert.strictEqual(issue.pathname, "/project/issues");
+      assert.strictEqual(issue.searchParams.get("id"), "org:proj");
+      assert.strictEqual(issue.searchParams.get("issues"), "42");
+      assert.strictEqual(issue.searchParams.get("branch"), "dev");
+    } finally {
+      if (originalConfig) Object.defineProperty(vscode.workspace, "getConfiguration", originalConfig);
+      if (originalOpen) Object.defineProperty(vscode.env, "openExternal", originalOpen);
+      viewer.dispose();
+    }
+  });
+
+  test("openScanIssue falls back to workspace scope for manual roots", async () => {
+    const viewer = new CanvasViewer(vscode.Uri.file(root));
+    const opened: string[] = [];
+    const queries: Array<{ scope: string; folder?: vscode.WorkspaceFolder }> = [];
+    const internals = viewer as unknown as {
+      root: string;
+      registry: { getRoots: () => unknown[] };
+      openScanIssue: (message: Record<string, unknown>) => Promise<void>;
+    };
+    internals.root = "/tmp/manual-root";
+    internals.registry = {
+      getRoots: () => [{ id: "r1", label: "a", uri: vscode.Uri.file("/path/a"), source: "workspace", folder: { name: "a", uri: vscode.Uri.file("/path/a"), index: 0 }, available: true }],
+    };
+    const originalConfig = Object.getOwnPropertyDescriptor(vscode.workspace, "getConfiguration");
+    const originalOpen = Object.getOwnPropertyDescriptor(vscode.env, "openExternal");
+    Object.defineProperty(vscode.workspace, "getConfiguration", {
+      configurable: true,
+      value: (scope: string, resource?: vscode.WorkspaceFolder) => {
+        queries.push({ scope, folder: resource });
+        return { get: (key: string) => (key === Settings.SonarQubeUrl ? "https://workspace-scoped.example.com" : undefined) };
+      },
+    });
+    Object.defineProperty(vscode.env, "openExternal", {
+      configurable: true,
+      value: async (uri: vscode.Uri) => {
+        opened.push(uri.toString());
+        return true;
+      },
+    });
+    try {
+      await internals.openScanIssue({ key: "42", project: "org:proj" });
+      assert.deepStrictEqual(queries, [{ scope: Settings.Identifier, folder: undefined }]);
+      assert.ok(opened.length === 1, "exactly one finding URL must be opened");
+      const issue = new URL(decodeURIComponent(opened[0]));
+      assert.strictEqual(issue.origin, "https://workspace-scoped.example.com");
+      assert.strictEqual(issue.pathname, "/project/issues");
+      assert.strictEqual(issue.searchParams.get("id"), "org:proj");
+      assert.strictEqual(issue.searchParams.get("issues"), "42");
+      assert.strictEqual(issue.searchParams.get("branch"), null);
+    } finally {
+      if (originalConfig) Object.defineProperty(vscode.workspace, "getConfiguration", originalConfig);
+      if (originalOpen) Object.defineProperty(vscode.env, "openExternal", originalOpen);
+      viewer.dispose();
+    }
+  });
+
   test("open passes the workspace root and root mode to the canvas server", async () => {
     const viewer = new CanvasViewer(vscode.Uri.file(root));
     const server = { url: "http://127.0.0.1:12345/" };
     const captured: [string, string][] = [];
     const internals = viewer as unknown as {
-      module: { navigate: (entry: unknown, target: unknown, returnTo: unknown) => void };
+      module: { navigate: (entry: unknown, target: unknown) => void };
       ensureServer: (workspaceRoot: string, rootMode: string, actions: unknown) => Promise<typeof server>;
       show: (url: string) => void;
     };
@@ -373,9 +638,9 @@ suite("Shared workspace host boundary", () => {
       value: async (uri: vscode.Uri) => uri,
     });
     try {
-      await viewer.open("/tmp/manual-root", "001", undefined, "manual");
+      await viewer.open("/tmp/manual-root", "001", "manual");
       assert.deepStrictEqual(captured, [["/tmp/manual-root", "manual"]]);
-      await viewer.open("/path/a", "002", undefined, "workspace");
+      await viewer.open("/path/a", "002", "workspace");
       assert.deepStrictEqual(captured, [["/tmp/manual-root", "manual"], ["/path/a", "workspace"]]);
     } finally {
       if (original) Object.defineProperty(vscode.env, "asExternalUri", original);
@@ -509,8 +774,7 @@ suite("Shared workspace host boundary", () => {
         calls.push([scope, message]);
       },
     });
-    module.navigate(entry, "001", { kind: "board", scope: "code-scanning" });
-    assert.strictEqual((await post(entry, "/return-board", {})).status, 200);
+    module.navigate(entry, { kind: "board", scope: "code-scanning" });
     assert.deepStrictEqual(entry.view, { kind: "board", scope: "code-scanning" });
     const response = await fetch(entry.url);
     const html = await response.text();

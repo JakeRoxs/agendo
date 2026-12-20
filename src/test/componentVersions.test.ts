@@ -202,6 +202,71 @@ suite("CanvasManager local status", () => {
     fs.rmSync(fixtureDir, { recursive: true, force: true });
   });
 
+  test("canvas source update rejects a mismatched source version before fetching payload", async () => {
+    const requested: string[] = [];
+    const manager = new CanvasManager(
+      vscode.Uri.file(path.join(fixtureDir, "bundled")),
+      async (url) => {
+        requested.push(url);
+        return JSON.stringify({ version: "2.0.0" });
+      },
+    );
+
+    await assert.rejects(manager.updateFromSource(), /does not match bundled version/);
+    assert.strictEqual(requested.length, 1, "only source metadata should be fetched");
+    assert.strictEqual(
+      fs.existsSync(installDir()),
+      false,
+      "mismatch must not create install files",
+    );
+  });
+
+  test("canvas source update rejects malformed matching source metadata", async () => {
+    const requested: string[] = [];
+    const manager = new CanvasManager(
+      vscode.Uri.file(path.join(fixtureDir, "bundled")),
+      async (url) => {
+        requested.push(url);
+        return JSON.stringify({ version: "not-a-version" });
+      },
+    );
+
+    await assert.rejects(manager.updateFromSource(), /does not match bundled version/);
+    assert.strictEqual(requested.length, 1, "invalid metadata must stop before payload fetches");
+    assert.strictEqual(fs.existsSync(installDir()), false);
+  });
+
+  test("canvas source update writes bundled metadata last after a matching payload", async () => {
+    const bundledMetaPath = path.join(
+      fixtureDir,
+      "bundled",
+      "resources",
+      "canvas",
+      "agendo-work-session",
+      ".canvas-meta.json",
+    );
+    const bundledMeta = fs.readFileSync(bundledMetaPath, "utf8");
+    let metadataRequests = 0;
+    const manager = new CanvasManager(
+      vscode.Uri.file(path.join(fixtureDir, "bundled")),
+      async (url) => {
+        if (url.endsWith("/.canvas-meta.json")) {
+          metadataRequests++;
+          return JSON.stringify({ version: "1.0.0" });
+        }
+        return `source payload for ${path.basename(url)}`;
+      },
+    );
+
+    await manager.updateFromSource();
+    assert.strictEqual(metadataRequests, 1);
+    assert.strictEqual(
+      fs.readFileSync(path.join(installDir(), ".canvas-meta.json"), "utf8"),
+      bundledMeta,
+    );
+    assert.ok(fs.existsSync(path.join(installDir(), "extension.mjs")));
+  });
+
   test("updateAvailable is true only when bundled is newer than installed", async () => {
     const installDir = path.join(fixtureDir, "extensions", "agendo-work-session");
     fs.mkdirSync(installDir, { recursive: true });
@@ -236,6 +301,29 @@ suite("CanvasManager local status", () => {
     assert.strictEqual(newerStatus.installed, true);
     assert.strictEqual(newerStatus.installedVersion, "2.0.0");
     assert.strictEqual(newerStatus.updateAvailable, false);
+  });
+
+  test("getStatus does not advertise a bundled update when required payload files are missing", async () => {
+    const installDir = path.join(fixtureDir, "extensions", "agendo-work-session");
+    fs.mkdirSync(installDir, { recursive: true });
+    fs.writeFileSync(path.join(installDir, "extension.mjs"), "");
+    fs.writeFileSync(
+      path.join(installDir, ".canvas-meta.json"),
+      JSON.stringify({ version: "0.9.0" }),
+    );
+    const bundledEntry = path.join(
+      fixtureDir,
+      "bundled",
+      "resources",
+      "canvas",
+      "agendo-work-session",
+      "extension.mjs",
+    );
+    fs.rmSync(bundledEntry);
+
+    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
+    const status = await manager.getStatus();
+    assert.strictEqual(status.updateAvailable, false);
   });
 
   test("source check is off by default and does not perform network requests", async () => {
