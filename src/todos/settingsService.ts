@@ -7,9 +7,9 @@ import { compareVersions, isValidComponentVersion } from "./componentVersions";
 import {
   type ConfigService,
   DEFAULT_TODOS_CONFIG,
-  isViewMode,
   type ViewMode,
 } from "./configService";
+import { validateCatalogValue } from "./settingsValueValidator";
 import { TODO_STATUSES, type TodoStatus } from "./todoModel";
 import { normalizeSectionOrder } from "./sectionOrder";
 import type { TodoRepository } from "./todoRepository";
@@ -17,9 +17,6 @@ import type { TodoRepository } from "./todoRepository";
 interface RefreshableTreeProvider {
   refresh(): void;
 }
-
-const GROUP_BY_MODES = new Set<string>(["status", "priority", "group", "none"]);
-const DEFAULT_PRIORITIES = new Set<string>(["p1", "p2", "p3"]);
 
 /** Lifecycle statuses used to validate board visibility actions. */
 const TODO_STATUS_SET = new Set<TodoStatus>(TODO_STATUSES);
@@ -338,9 +335,10 @@ export class SettingsService {
     const obj = this.requireObject(payload);
     const value = obj.value;
     const mode = value !== undefined ? value : obj.scope;
-    if (typeof mode !== "string" || !GROUP_BY_MODES.has(mode)) {
+    if (typeof mode !== "string") {
       throw new Error(`Invalid groupBy mode: ${mode}`);
     }
+    this.requireCatalogEnum(Settings.GroupBy, mode, `Invalid groupBy mode: ${mode}`);
     await this.set(Settings.GroupBy, mode);
     this.treeProvider.refresh();
     this.scanningTreeProvider.refresh();
@@ -356,7 +354,7 @@ export class SettingsService {
       this.scanningTreeProvider.refresh();
       return { success: true };
     }
-    const enabled = this.requireBoolean(payload, "value");
+    const enabled = this.requireBoolean(payload, "value", Settings.CriteriaChangesEnabled);
     await this.set(Settings.CriteriaChangesEnabled, enabled);
     this.treeProvider.refresh();
     this.scanningTreeProvider.refresh();
@@ -365,16 +363,15 @@ export class SettingsService {
 
   private async handleViewModeAction(payload: unknown): Promise<SettingsActionResult> {
     const mode = this.requireString(payload, "value");
-    if (!isViewMode(mode)) {
-      throw new Error(`Invalid view mode: ${mode}`);
-    }
+    this.requireCatalogEnum(Settings.ViewMode, mode, `Invalid view mode: ${mode}`);
     await this.set(Settings.ViewMode, mode);
     return { success: true };
   }
 
   private async handleTreeBooleanAction(payload: unknown): Promise<SettingsActionResult> {
     const obj = this.requireObject(payload);
-    const enabled = this.requireBoolean(payload, "value");
+    const action = typeof obj.action === "string" ? obj.action : "";
+    const enabled = this.requireBoolean(payload, "value", this.treeBooleanMember(action));
     if (obj.action === "set-sort-by-date") {
       await this.set(Settings.SortByDate, enabled);
       this.treeProvider.refresh();
@@ -400,8 +397,24 @@ export class SettingsService {
     return { success: true };
   }
 
+  /** The catalog setting each tree boolean action writes. */
+  private treeBooleanMember(action: string): Settings {
+    switch (action) {
+      case "set-sort-by-date":
+        return Settings.SortByDate;
+      case "set-show-dependency-nodes":
+        return Settings.ShowDependencyNodes;
+      case "set-sessions-enabled":
+        return Settings.SessionsEnabled;
+      case "set-mcp-problems-enabled":
+        return Settings.McpProblemsEnabled;
+      default:
+        return Settings.CodeScanningSortByDate;
+    }
+  }
+
   private async handleSkillUpdateCheckAction(payload: unknown): Promise<SettingsActionResult> {
-    const enabled = this.requireBoolean(payload, "value");
+    const enabled = this.requireBoolean(payload, "value", Settings.SkillUpdateCheck);
     await this.set(Settings.SkillUpdateCheck, enabled);
     return { success: true };
   }
@@ -418,7 +431,7 @@ export class SettingsService {
       key = Settings.Root;
       folder = this.config.getWorkspaceFolder();
     } else if (action === "set-gitignored") {
-      value = this.requireBoolean(payload, "value");
+      value = this.requireBoolean(payload, "value", Settings.GitignoreTodos);
       key = Settings.GitignoreTodos;
     } else if (action === "set-backlogged-folder") {
       value = this.requireFolderName(payload, "value");
@@ -466,34 +479,36 @@ export class SettingsService {
     }
     if (action === "set-default-priority") {
       const value = this.requireString(payload, "value");
-      if (!DEFAULT_PRIORITIES.has(value)) {
-        throw new Error(`Invalid default priority: ${value}`);
-      }
+      this.requireCatalogEnum(
+        Settings.DefaultPriority,
+        value,
+        `Invalid default priority: ${value}`,
+      );
       await this.setDefault(Settings.DefaultPriority, value);
       return { success: true };
     }
     if (action === "set-default-update-check") {
-      const enabled = this.requireBoolean(payload, "value");
+      const enabled = this.requireBoolean(payload, "value", Settings.SkillUpdateCheck);
       await this.setDefault(Settings.SkillUpdateCheck, enabled);
       return { success: true };
     }
     if (action === "set-show-ask-agent") {
-      const enabled = this.requireBoolean(payload, "value");
+      const enabled = this.requireBoolean(payload, "value", Settings.ShowAskAgent);
       await this.setDefault(Settings.ShowAskAgent, enabled);
       return { success: true };
     }
     if (action === "set-mcp-result-format") {
       const format = this.requireString(payload, "value");
-      if (format !== "toon" && format !== "json") {
-        throw new Error("MCP result format must be TOON or JSON");
-      }
+      this.requireCatalogEnum(
+        Settings.McpResultFormat,
+        format,
+        "MCP result format must be TOON or JSON",
+      );
       await this.setDefault(Settings.McpResultFormat, format);
       return { success: true };
     }
     const mode = this.requireString(payload, "value");
-    if (!isViewMode(mode)) {
-      throw new Error(`Invalid default preview mode: ${mode}`);
-    }
+    this.requireCatalogEnum(Settings.ViewMode, mode, `Invalid default preview mode: ${mode}`);
     await this.setDefault(Settings.ViewMode, mode);
     return { success: true };
   }
@@ -583,9 +598,17 @@ export class SettingsService {
     return value;
   }
 
-  private requireBoolean(payload: unknown, key: string): boolean {
+  private requireBoolean(payload: unknown, key: string, member?: Settings): boolean {
     const obj = this.requireObject(payload);
     const value = obj[key];
+    if (member !== undefined) {
+      // The catalog's declared type is authoritative when the setting is
+      // cataloged; otherwise fall back to the generic check below.
+      const result = validateCatalogValue(member, value);
+      if (result.ok) {
+        return value as boolean;
+      }
+    }
     if (typeof value !== "boolean") {
       throw new TypeError(`Missing or invalid boolean setting: ${key}`);
     }
@@ -632,6 +655,19 @@ export class SettingsService {
       throw new Error(`Invalid board scope: ${value}`);
     }
     return value;
+  }
+
+  /**
+   * Validates a canvas payload value against the settings catalog's declared
+   * enum domain. Cataloged settings are rejected when the value is not in the
+   * catalog's `enumValues`; uncataloged members fall through to domain-specific
+   * validation in the caller.
+   */
+  private requireCatalogEnum(member: Settings, value: string, message: string): void {
+    const result = validateCatalogValue(member, value);
+    if (!result.ok && result.reason === "enum-value") {
+      throw new Error(message);
+    }
   }
 
   private requireFolderName(payload: unknown, key: string): string {

@@ -1,0 +1,173 @@
+---
+status: in-progress
+priority: p2
+issue_id: "090"
+tags: [settings, configuration, canvas, architecture, ux]
+dependencies: ["066"]
+group: canvas
+---
+
+# Share Agendo Settings Across VS Code and Canvas
+
+## Problem Statement
+
+Agendo settings are presented in VS Code Settings and the work-session canvas, but the surfaces
+are maintained separately. The canvas has its own settings service and board preferences, while
+VS Code settings are declared in `package.json` and use VS Code configuration storage. This can
+lead to settings appearing in only one place, duplicated validation/defaults, and inconsistent
+scope or persistence behavior.
+
+Users should be able to discover and manage Agendo settings from either surface wherever the
+host supports editing them. The implementation should share setting definitions and behavior
+without flattening meaningful differences such as global, workspace, per-board, and host-only
+state into one inappropriate storage scope.
+
+## Findings
+
+- Todo 066 consolidated many settings and board-column controls in the canvas but did not establish
+  a shared settings catalog or make canvas-specific board preferences available in VS Code
+  Settings.
+- `package.json` currently contributes 22 settings; `src/configuration.ts` mirrors their keys,
+  but no test checks manifest/enum parity. Most settings are workspace-scoped; two are
+  application-scoped.
+- `resources/canvas/agendo-work-session/settings.mjs` hand-authors the settings page. Existing
+  `SettingsService` has per-action reads/writes and validators rather than a metadata catalog.
+- `src/todos/settingsService.ts` currently maps canvas action names to configuration updates and
+  board-provider state. `src/configuration.ts` wraps VS Code configuration access.
+- `BoardViewProvider` persists 19 board-preference keys per board scope in workspace state;
+  code-scanning board settings use a parallel key prefix. These are separate from VS Code
+  settings, and the current canvas payload exposes them without a VS Code Settings adapter.
+- Board providers read preferences synchronously from `workspaceState` mementos, including in
+  the host-less canvas. Keep the memento as the runtime source of truth and expose settings as
+  an adapter view; making VS Code configuration canonical would require async read-path changes
+  and break existing reset semantics.
+- The rootless/settings-only canvas intentionally filters out most workspace- and board-scoped
+  actions. Such controls must remain unavailable where no workspace or host adapter exists.
+- VS Code setting definitions must be present in the extension manifest. Keep the shared registry
+  and manifest synchronized, preferably with generation or a regression test. There is currently
+  a parity precedent for section-order data but no settings-manifest parity test.
+- Some canvas controls are actions or host-only capabilities rather than settings. A standalone
+  canvas without its VS Code host cannot update VS Code configuration; it must clearly indicate
+  unavailable or read-only controls instead of implying a successful save.
+
+## Recommended Action
+
+Implement in stages to avoid a broad behavior rewrite:
+
+- First add typed catalog metadata for the existing contributed settings and board preferences,
+  plus bidirectional manifest parity tests; preserve all current keys/defaults/scopes and runtime
+  behavior in this slice.
+- Then make runtime consumers, including `BoardViewProvider`, use the catalog's keys, defaults,
+  and enum domains while leaving board state in mementos. Route settings reads/writes through
+  catalog-driven validation and keep extension, application, workspace, folder, and per-board
+  persistence distinct.
+- Finally make the canvas consume shared metadata and expose all 19 preferences for both Todos
+  and Code Scanning through a bidirectional VS Code adapter. Keep mementos canonical, preserve
+  reset semantics, and do not migrate, merge, or silently reset existing values.
+
+Keep secrets in SecretStorage and out of catalog values and UI payloads. Preserve current keys
+where practical and make host/root limitations explicit rather than presenting unsupported edits.
+
+## Technical Details
+
+- `package.json` — VS Code setting contributions
+- `src/configuration.ts` — typed access and scope-aware updates
+- `src/todos/settingsService.ts` — shared catalog consumer, validation, effective values, and
+  settings actions
+- `src/todos/boardViewProvider.ts` — current per-board persistence and migration
+- `src/todos/settingsCatalog.ts` — staged typed metadata catalog
+- `src/test/settingsCatalogParity.test.ts` — manifest/catalog and board-preference parity checks
+- `src/todos/canvasViewer.ts` — settings host/availability behavior
+- `resources/canvas/agendo-work-session/settings.mjs` and `assets/settings.js` — catalog-driven
+  canvas controls and updates
+- `resources/canvas/agendo-work-session/test/settings.test.mjs`,
+  `src/test/settingsService.test.ts`, and applicable settings/board tests
+- Todo 066 is the existing canvas-consolidation baseline
+
+## Acceptance Criteria
+
+- [ ] Inventory every VS Code setting and canvas/board preference, documenting its type, default,
+      effective scope, storage adapter, and whether it requires the VS Code host
+- [ ] Add a shared typed settings catalog as the canonical source for metadata and validation;
+      keep VS Code manifest contributions synchronized and tested
+- [ ] Make every user-editable setting available from both VS Code Settings and the workspace-aware
+      canvas, including canvas-originated board preferences
+- [ ] Keep global, application, workspace, folder, and per-board scopes distinct and show the
+      effective value and scope in the canvas
+- [ ] Keep board mementos as the runtime source of truth; expose each Todos and Code Scanning
+      board preference through a bidirectional settings adapter without overwriting existing
+      values, merging the two scopes, or changing established memento keys
+- [ ] Preserve reset semantics across the adapter: deleted memento values resolve to catalog
+      defaults, malformed stored values remain safely defaulted, and adapter initialization is
+      idempotent
+- [ ] Validate all writes centrally and ensure invalid values cannot be persisted through either
+      surface
+- [ ] Keep credentials in SecretStorage and out of settings UI payloads, logs, and agent-visible
+      configuration
+- [ ] Make settings-only/rootless and non-VS-Code canvas behavior explicit for settings that need
+      a workspace or VS Code host
+- [ ] Add parity tests that fail when a contributed setting or canvas preference is missing from
+      either applicable surface
+- [ ] Run settings, board, canvas, extension, lint, and asset-validation suites
+
+## Resume Context
+
+**Current state:** Todo 066 provides the canvas settings baseline. The catalog inventory
+contains 22 contributed settings, all 19 board preferences with both board scopes, and
+SecretStorage key patterns for SonarQube/FOSSA. Manifest parity is tested; `BoardViewProvider`
+uses catalog keys/defaults/enum domains, and `SettingsService` uses catalog type/enum metadata
+for simple setting validation. Mementos remain runtime-canonical. The bidirectional VS Code
+board-settings adapter and canvas effective-scope display are not implemented. Todo 066 remains
+`ready` pending its installed-extension smoke check; keep 090 in progress until that dependency
+is terminal.
+
+**Next step:** Design and implement the bidirectional board-settings adapter for both board
+scopes, with explicit handling for reset/default semantics, existing values, hostless canvas,
+and multi-root workspace behavior.
+
+## Work Log
+
+### 2026-12-22 - Start triage
+
+**By:** Agent
+
+**Actions:**
+
+- Started the requested work and moved todo 090 to `in-progress`.
+- Confirmed todo 066 is still `ready` with an installed-extension smoke check outstanding.
+- Launched read-only settings-contract and canvas/persistence inventories before choosing an
+  implementation boundary.
+- Chose a no-runtime-change catalog/parity slice before routing settings or migrating board state.
+- Independent review confirmed the manifest inventory and surfaced two corrections: include
+  FOSSA SecretStorage key patterns and preserve effective scope/enum parity in tests.
+- Adapter review confirmed memento must remain runtime-canonical because `getSnapshot()` is
+  synchronous, rootless canvas uses memento, and reset currently deletes memento keys.
+- Wired `BoardViewProvider` preference keys, defaults, and enum domains directly to typed catalog
+  constants; added structural tests for default snapshots, both memento namespaces, reset, and
+  validation.
+- Routed simple SettingsService boolean and enum checks through catalog metadata while retaining
+  domain-specific validation and existing action/write behavior.
+- Final `npm test` after both integrations passed: 889 passing, 1 pending.
+
+**Learnings:**
+
+- The 066 dependency is not terminal. Preserve its verification state and do not claim 090
+  complete until dependency and acceptance criteria are satisfied.
+- The actual board-settings surface is substantially larger than status visibility: 19 persisted
+  preference keys per scope exist and require inventory before a complete catalog or adapter.
+- All 19 preferences each serve both Todos and Code Scanning; future settings exposure will need
+  38 distinct VS Code keys, derived from the catalog's `boardScopes` metadata.
+
+### 2026-12-13 - Todo Created
+
+**By:** Kilo
+
+**Actions:**
+
+- Recorded the request for a shared settings backend and cross-surface settings parity
+- Inspected existing canvas consolidation todo 066 and current settings/catalog/storage boundaries
+
+**Learnings:**
+
+- Todo 066 covers the canvas settings UI and board-column controls, while this follow-up addresses
+  cross-surface metadata, storage adapters, and parity

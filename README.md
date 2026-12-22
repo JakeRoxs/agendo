@@ -1,7 +1,7 @@
 <h1><img src="resources/images/agendo-icon.png" alt="A" width="44" height="44" align="absmiddle">gendo</h1>
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
-![Extension Version](https://img.shields.io/badge/extension-0.3.9-blue.svg)
+![Extension Version](https://img.shields.io/badge/extension-0.3.10-blue.svg)
 ![Skill Version](https://img.shields.io/badge/skill-1.11.1-orange.svg)
 ![Canvas Version](https://img.shields.io/badge/canvas-0.1.26-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)

@@ -476,6 +476,14 @@ suite("settings service", () => {
     await assert.rejects(service.handleSettingsAction({ action: "set-group-by", value: "bogus" }));
     assert.strictEqual(setCalls.length, 0);
 
+    // "epic" is a valid board grouping value but not a valid groupBy mode;
+    // the catalog's per-setting enum domain must reject it.
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-group-by", value: "epic" }),
+      /Invalid groupBy mode: epic/,
+    );
+    assert.strictEqual(setCalls.length, 0);
+
     await service.handleSettingsAction({ action: "set-group-by", value: "priority" });
     assert.deepStrictEqual(setCalls, [{ key: "groupBy", value: "priority" }]);
 

@@ -6,6 +6,11 @@ import { Command } from "../commands";
 import { type CanvasHostActions, createCanvasHostActions } from "./canvasHostActions";
 import type { FilterService } from "./filterService";
 import type { StatusService } from "./statusService";
+import {
+  BOARD_DEFAULTS,
+  BOARD_ENUM_TUPLES,
+  BOARD_PREFERENCE_KEYS,
+} from "./settingsCatalog";
 import { collisionDetails, findTodoCollisions } from "./todoCollisions";
 import {
   getTodoSource,
@@ -101,34 +106,32 @@ export interface BoardCardFieldPreference {
   visible: boolean;
 }
 
-export const BOARD_CARD_DENSITIES = ["compact", "comfortable", "spacious"] as const;
+/**
+ * Board preference enum tuples, types, keys, and defaults are sourced from
+ * the settings catalog. These re-exports preserve the public API surface
+ * that existing callers and tests depend on.
+ */
+export const BOARD_CARD_DENSITIES = BOARD_ENUM_TUPLES.cardDensity;
 export type BoardCardDensity = (typeof BOARD_CARD_DENSITIES)[number];
-export const BOARD_SORTS = [
-  "default",
-  "priority",
-  "id",
-  "title",
-  "createdAt",
-  "updatedAt",
-] as const;
+export const BOARD_SORTS = BOARD_ENUM_TUPLES.sort;
 export type BoardSort = (typeof BOARD_SORTS)[number];
-export const BOARD_DESCRIPTION_PREVIEWS = ["hidden", "oneLine", "twoLines"] as const;
+export const BOARD_DESCRIPTION_PREVIEWS = BOARD_ENUM_TUPLES.descriptionPreview;
 export type BoardDescriptionPreview = (typeof BOARD_DESCRIPTION_PREVIEWS)[number];
-export const BOARD_DATE_FORMATS = ["relative", "short", "full"] as const;
+export const BOARD_DATE_FORMATS = BOARD_ENUM_TUPLES.dateFormat;
 export type BoardDateFormat = (typeof BOARD_DATE_FORMATS)[number];
-export const BOARD_TAG_LIMITS = ["all", "1", "2", "3", "5"] as const;
+export const BOARD_TAG_LIMITS = BOARD_ENUM_TUPLES.tagLimit;
 export type BoardTagLimit = (typeof BOARD_TAG_LIMITS)[number];
-export const BOARD_TITLE_WRAPPINGS = ["oneLine", "twoLines", "unlimited"] as const;
+export const BOARD_TITLE_WRAPPINGS = BOARD_ENUM_TUPLES.titleWrapping;
 export type BoardTitleWrapping = (typeof BOARD_TITLE_WRAPPINGS)[number];
-export const BOARD_MISSING_VALUE_BEHAVIORS = ["omit", "placeholder"] as const;
+export const BOARD_MISSING_VALUE_BEHAVIORS = BOARD_ENUM_TUPLES.missingValueBehavior;
 export type BoardMissingValueBehavior = (typeof BOARD_MISSING_VALUE_BEHAVIORS)[number];
-export const BOARD_CARD_ACCENTS = ["priority", "status", "blocked", "none"] as const;
+export const BOARD_CARD_ACCENTS = BOARD_ENUM_TUPLES.cardAccent;
 export type BoardCardAccent = (typeof BOARD_CARD_ACCENTS)[number];
-export const BOARD_COLUMN_WIDTHS = ["narrow", "standard", "wide"] as const;
+export const BOARD_COLUMN_WIDTHS = BOARD_ENUM_TUPLES.columnWidth;
 export type BoardColumnWidth = (typeof BOARD_COLUMN_WIDTHS)[number];
-export const BOARD_TERMINAL_CARD_LIMITS = ["all", "10", "25", "50", "100"] as const;
+export const BOARD_TERMINAL_CARD_LIMITS = BOARD_ENUM_TUPLES.terminalCardLimit;
 export type BoardTerminalCardLimit = (typeof BOARD_TERMINAL_CARD_LIMITS)[number];
-export const BOARD_GROUPINGS = ["none", "priority", "group", "epic"] as const;
+export const BOARD_GROUPINGS = BOARD_ENUM_TUPLES.grouping;
 export type BoardGrouping = (typeof BOARD_GROUPINGS)[number];
 export const BOARD_PRESETS = ["default", "compact", "focus", "review"] as const;
 export type BoardPreset = (typeof BOARD_PRESETS)[number];
@@ -178,38 +181,41 @@ export interface BoardSnapshot {
   wipLimits: Partial<Record<TodoStatus, number>>;
 }
 
-const BOARD_HIDDEN_STATUSES_KEY = "agendo.board.hiddenStatuses";
-const BOARD_STATUS_ORDER_KEY = "agendo.board.statusOrder";
-const BOARD_CARD_FIELD_ORDER_KEY = "agendo.board.cardFieldOrder";
-const BOARD_HIDDEN_CARD_FIELDS_KEY = "agendo.board.hiddenCardFields";
-const BOARD_CARD_DENSITY_KEY = "agendo.board.cardDensity";
-const BOARD_SORT_KEY = "agendo.board.sort";
-const BOARD_DESCRIPTION_PREVIEW_KEY = "agendo.board.descriptionPreview";
-const BOARD_HIDE_EMPTY_COLUMNS_KEY = "agendo.board.hideEmptyColumns";
-const BOARD_SHOW_METADATA_LABELS_KEY = "agendo.board.showMetadataLabels";
-const BOARD_DATE_FORMAT_KEY = "agendo.board.dateFormat";
-const BOARD_TAG_LIMIT_KEY = "agendo.board.tagLimit";
-const BOARD_TITLE_WRAPPING_KEY = "agendo.board.titleWrapping";
-const BOARD_MISSING_VALUE_BEHAVIOR_KEY = "agendo.board.missingValueBehavior";
-const BOARD_CARD_ACCENT_KEY = "agendo.board.cardAccent";
-const BOARD_COLUMN_WIDTH_KEY = "agendo.board.columnWidth";
-const BOARD_TERMINAL_CARD_LIMIT_KEY = "agendo.board.terminalCardLimit";
-const BOARD_COLUMN_SORTS_KEY = "agendo.board.columnSorts";
-const BOARD_GROUPING_KEY = "agendo.board.grouping";
-const BOARD_WIP_LIMITS_KEY = "agendo.board.wipLimits";
+const BOARD_HIDDEN_STATUSES_KEY = BOARD_PREFERENCE_KEYS.hiddenStatuses;
+const BOARD_STATUS_ORDER_KEY = BOARD_PREFERENCE_KEYS.statusOrder;
+const BOARD_CARD_FIELD_ORDER_KEY = BOARD_PREFERENCE_KEYS.cardFieldOrder;
+const BOARD_HIDDEN_CARD_FIELDS_KEY = BOARD_PREFERENCE_KEYS.hiddenCardFields;
+const BOARD_CARD_DENSITY_KEY = BOARD_PREFERENCE_KEYS.cardDensity;
+const BOARD_SORT_KEY = BOARD_PREFERENCE_KEYS.sort;
+const BOARD_DESCRIPTION_PREVIEW_KEY = BOARD_PREFERENCE_KEYS.descriptionPreview;
+const BOARD_HIDE_EMPTY_COLUMNS_KEY = BOARD_PREFERENCE_KEYS.hideEmptyColumns;
+const BOARD_SHOW_METADATA_LABELS_KEY = BOARD_PREFERENCE_KEYS.showMetadataLabels;
+const BOARD_DATE_FORMAT_KEY = BOARD_PREFERENCE_KEYS.dateFormat;
+const BOARD_TAG_LIMIT_KEY = BOARD_PREFERENCE_KEYS.tagLimit;
+const BOARD_TITLE_WRAPPING_KEY = BOARD_PREFERENCE_KEYS.titleWrapping;
+const BOARD_MISSING_VALUE_BEHAVIOR_KEY = BOARD_PREFERENCE_KEYS.missingValueBehavior;
+const BOARD_CARD_ACCENT_KEY = BOARD_PREFERENCE_KEYS.cardAccent;
+const BOARD_COLUMN_WIDTH_KEY = BOARD_PREFERENCE_KEYS.columnWidth;
+const BOARD_TERMINAL_CARD_LIMIT_KEY = BOARD_PREFERENCE_KEYS.terminalCardLimit;
+const BOARD_COLUMN_SORTS_KEY = BOARD_PREFERENCE_KEYS.columnSorts;
+const BOARD_GROUPING_KEY = BOARD_PREFERENCE_KEYS.grouping;
+const BOARD_WIP_LIMITS_KEY = BOARD_PREFERENCE_KEYS.wipLimits;
 const SCANNING_BOARD_PREFIX = "agendo.codeScanning.board.";
-const DEFAULT_HIDDEN_CARD_FIELDS = new Set<BoardCardField>(["createdAt", "updatedAt"]);
-const DEFAULT_CARD_DENSITY: BoardCardDensity = "comfortable";
-const DEFAULT_BOARD_SORT: BoardSort = "default";
-const DEFAULT_DESCRIPTION_PREVIEW: BoardDescriptionPreview = "hidden";
-const DEFAULT_DATE_FORMAT: BoardDateFormat = "full";
-const DEFAULT_TAG_LIMIT: BoardTagLimit = "all";
-const DEFAULT_TITLE_WRAPPING: BoardTitleWrapping = "twoLines";
-const DEFAULT_MISSING_VALUE_BEHAVIOR: BoardMissingValueBehavior = "omit";
-const DEFAULT_CARD_ACCENT: BoardCardAccent = "priority";
-const DEFAULT_COLUMN_WIDTH: BoardColumnWidth = "standard";
-const DEFAULT_TERMINAL_CARD_LIMIT: BoardTerminalCardLimit = "all";
-const DEFAULT_GROUPING: BoardGrouping = "none";
+const DEFAULT_HIDDEN_CARD_FIELDS = new Set<BoardCardField>(
+  BOARD_DEFAULTS.hiddenCardFields as BoardCardField[],
+);
+const DEFAULT_CARD_DENSITY: BoardCardDensity = BOARD_DEFAULTS.cardDensity;
+const DEFAULT_BOARD_SORT: BoardSort = BOARD_DEFAULTS.sort;
+const DEFAULT_DESCRIPTION_PREVIEW: BoardDescriptionPreview = BOARD_DEFAULTS.descriptionPreview;
+const DEFAULT_DATE_FORMAT: BoardDateFormat = BOARD_DEFAULTS.dateFormat;
+const DEFAULT_TAG_LIMIT: BoardTagLimit = BOARD_DEFAULTS.tagLimit;
+const DEFAULT_TITLE_WRAPPING: BoardTitleWrapping = BOARD_DEFAULTS.titleWrapping;
+const DEFAULT_MISSING_VALUE_BEHAVIOR: BoardMissingValueBehavior =
+  BOARD_DEFAULTS.missingValueBehavior;
+const DEFAULT_CARD_ACCENT: BoardCardAccent = BOARD_DEFAULTS.cardAccent;
+const DEFAULT_COLUMN_WIDTH: BoardColumnWidth = BOARD_DEFAULTS.columnWidth;
+const DEFAULT_TERMINAL_CARD_LIMIT: BoardTerminalCardLimit = BOARD_DEFAULTS.terminalCardLimit;
+const DEFAULT_GROUPING: BoardGrouping = BOARD_DEFAULTS.grouping;
 
 export function normalizeBoardStatusOrder(order: readonly TodoStatus[]): TodoStatus[] {
   return [...new Set([...order, ...TODO_STATUSES])].filter((status) => TODO_STATUS_SET.has(status));
@@ -1014,27 +1020,7 @@ export class BoardViewProvider implements vscode.Disposable {
   }
 
   private async resetBoardSettings(): Promise<boolean> {
-    const keys = [
-      BOARD_HIDDEN_STATUSES_KEY,
-      BOARD_STATUS_ORDER_KEY,
-      BOARD_CARD_FIELD_ORDER_KEY,
-      BOARD_HIDDEN_CARD_FIELDS_KEY,
-      BOARD_CARD_DENSITY_KEY,
-      BOARD_SORT_KEY,
-      BOARD_DESCRIPTION_PREVIEW_KEY,
-      BOARD_HIDE_EMPTY_COLUMNS_KEY,
-      BOARD_SHOW_METADATA_LABELS_KEY,
-      BOARD_DATE_FORMAT_KEY,
-      BOARD_TAG_LIMIT_KEY,
-      BOARD_TITLE_WRAPPING_KEY,
-      BOARD_MISSING_VALUE_BEHAVIOR_KEY,
-      BOARD_CARD_ACCENT_KEY,
-      BOARD_COLUMN_WIDTH_KEY,
-      BOARD_TERMINAL_CARD_LIMIT_KEY,
-      BOARD_COLUMN_SORTS_KEY,
-      BOARD_GROUPING_KEY,
-      BOARD_WIP_LIMITS_KEY,
-    ].map((key) => this.keyFor(key));
+    const keys = Object.values(BOARD_PREFERENCE_KEYS).map((key) => this.keyFor(key));
     await Promise.all(keys.map((key) => this.state.update(key, undefined)));
     return true;
   }
