@@ -923,7 +923,7 @@ suite("shared board presentation", () => {
         "Hidden-column controls belong in Settings, not the toolbar",
       );
       assert.ok(
-        walk(elements.toolbar).some((element) => element.textContent === "Settings"),
+        walk(elements.toolbar).some((element) => element.textContent === "Settings and About"),
         "Board must retain access to Settings to restore hidden columns",
       );
       receive({ type: "snapshot", snapshot: scanning.getSnapshot() });

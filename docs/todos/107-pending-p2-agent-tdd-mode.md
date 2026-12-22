@@ -32,9 +32,10 @@ verifiable while preserving existing agent behavior for users who do not opt in.
 - The existing work-session canvas is a dashboard, not the durable progress store. Durable
   progress can be written to a todo's `Work Log` and `Resume Context`; session capture/recap
   is a separate existing MCP feature (todo 084) and is not automatically linked to TDD state.
-- Todo 090 proposes a shared settings catalog but is still pending. Todo 088 covers report-only
-  developer friction and may touch adjacent skill/MCP surfaces, but does not define agent
-  preferences.
+- Todo 090 is in progress. Its shared catalog and catalog-driven runtime validation are staged,
+  but the board-settings adapter and remaining cross-surface parity work are not complete. Todo
+  088 covers report-only developer friction and may touch adjacent skill/MCP surfaces, but does
+  not define agent preferences.
 
 ## Recommended Action
 
@@ -91,7 +92,9 @@ initially.
 
 ## Resume Context
 
-**Current state:** Proposed from the user’s feature outline; implementation has not started.
+**Current state:** Proposed from the user’s feature outline; implementation has not started. The
+settings dependency (todo 090) has a catalog and catalog-driven validation in progress, but its
+remaining cross-surface settings adapter is not complete.
 
 **Next step:** Coordinate the preference catalog and projection with todo 090. After that
 dependency is complete, implement the workspace setting and MCP/file projection, coordinating
@@ -134,8 +137,9 @@ overlapping skill/MCP surfaces with todo 088.
 
 **Learnings:**
 
-- Todo 090's shared settings catalog is pending. It is now a prerequisite so the TDD setting
-  uses the shared contract instead of introducing another setting path.
+- Todo 090's shared settings catalog is now present and runtime consumers use it for board
+  keys/defaults/enum domains and simple settings validation. The remaining adapter and
+  cross-surface parity work still needs completion before this setting is added.
 - Todo 088 is adjacent but report-only; coordinate shared skill/MCP surfaces without assuming
   its developer-feedback feature supplies preference infrastructure.
 - The original 091 collides with an existing completed todo. The TDD todo was reassigned to

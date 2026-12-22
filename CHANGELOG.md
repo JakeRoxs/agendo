@@ -2,6 +2,8 @@
 
 All notable changes to the Agendo extension are documented here.
 
+## [0.3.10] - 2026-12-22
+
 ## [0.3.9] - 2026-12-19
 Includes work-session canvas **0.1.26**
 

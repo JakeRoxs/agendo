@@ -27,7 +27,7 @@ The board view (`board.html` + `board.mjs`) renders its top bar with inline `<st
 - [x] Board navigation is inside the same toolbar as action buttons (not a separate div)
 - [x] Board loads `/page.css` instead of inline toolbar styles (native fallback embeds the same stylesheet)
 - [x] Board-specific settings panel no longer uses inline styles that conflict with `page.css`
-- [ ] Visual parity: board top bar matches canvas top bar height, spacing, and button styling
+- [ ] Rebuilt-extension visual check confirms both board top bars match canvas top bar height, spacing, and button styling in VS Code
 - [x] All canvas and extension tests pass
 
 ## Technical Details
@@ -43,6 +43,18 @@ The board view (`board.html` + `board.mjs`) renders its top bar with inline `<st
 **Next step:** Rebuild/reload the extension and compare real regular/scanning board headers with todo/group headers in VS Code, including history and scoped actions. Keep ready until this installed-host visual check passes.
 
 ## Work Log
+
+### 2026-12-22 - Narrow remaining verification
+
+**By:** Agent
+
+**Actions:**
+
+- Confirmed shared toolbar markup, navigation, and stylesheet provide structural parity across
+  board and canvas views; Playwright now checks shared CSS invariants and toolbar-height parity.
+- Re-ran `npm run test:e2e` (10 passed) and
+  `AGENTO_UI_E2E=1 xvfb-run -a npm test` (889 passing, 1 pending; native TreeView UI 1 passed).
+- Kept the todo `ready`; only a rebuilt-extension visual check in VS Code remains.
 
 ### 2026-10-27 - Restore layout and complete shared stylesheet integration
 

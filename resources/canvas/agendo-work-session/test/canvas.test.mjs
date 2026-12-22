@@ -410,7 +410,7 @@ describe('Settings button and page', () => {
     assert.match(html, /settingsOpen \? "Close card settings" : "Card settings"/);
     assert.match(html, /settingsToggle\.setAttribute\("aria-label", settingsLabel\)/);
     assert.match(html, /settingsToggle\.title = settingsLabel/);
-    for (const label of ['"Refresh"', '"Filter"', '"Clear Filters"', '"Settings"']) {
+    for (const label of ['"Refresh"', '"Filter"', '"Clear Filters"', '"Settings and About"']) {
       assert.ok(html.includes(label), `Board toolbar should retain ${label}`);
     }
     assert.doesNotMatch(

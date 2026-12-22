@@ -86,10 +86,12 @@ where practical and make host/root limitations explicit rather than presenting u
 
 ## Acceptance Criteria
 
-- [ ] Inventory every VS Code setting and canvas/board preference, documenting its type, default,
-      effective scope, storage adapter, and whether it requires the VS Code host
-- [ ] Add a shared typed settings catalog as the canonical source for metadata and validation;
-      keep VS Code manifest contributions synchronized and tested
+- [x] Inventory all existing contributed settings and board preferences with their type, default,
+      effective scope, storage source, and both board scopes
+- [ ] Record host/root requirements per setting and expose unavailable settings as read-only or
+      unsupported in rootless/hostless canvas contexts
+- [x] Add a shared typed settings catalog as the canonical metadata source and test manifest
+      parity; use catalog keys/defaults/enums and simple type/enum metadata in runtime consumers
 - [ ] Make every user-editable setting available from both VS Code Settings and the workspace-aware
       canvas, including canvas-originated board preferences
 - [ ] Keep global, application, workspace, folder, and per-board scopes distinct and show the
@@ -102,24 +104,25 @@ where practical and make host/root limitations explicit rather than presenting u
       idempotent
 - [ ] Validate all writes centrally and ensure invalid values cannot be persisted through either
       surface
-- [ ] Keep credentials in SecretStorage and out of settings UI payloads, logs, and agent-visible
+- [x] Keep credentials in SecretStorage and out of settings UI payloads, logs, and agent-visible
       configuration
-- [ ] Make settings-only/rootless and non-VS-Code canvas behavior explicit for settings that need
-      a workspace or VS Code host
-- [ ] Add parity tests that fail when a contributed setting or canvas preference is missing from
-      either applicable surface
-- [ ] Run settings, board, canvas, extension, lint, and asset-validation suites
+- [x] Add tests for manifest/catalog parity and structural board-provider/catalog parity
+- [ ] Add end-to-end parity tests for every setting across the VS Code and canvas surfaces
+- [ ] Run settings, board, canvas, extension, lint, and asset-validation suites with no unresolved
+      validation failures
 
 ## Resume Context
 
-**Current state:** Todo 066 provides the canvas settings baseline. The catalog inventory
-contains 22 contributed settings, all 19 board preferences with both board scopes, and
-SecretStorage key patterns for SonarQube/FOSSA. Manifest parity is tested; `BoardViewProvider`
-uses catalog keys/defaults/enum domains, and `SettingsService` uses catalog type/enum metadata
-for simple setting validation. Mementos remain runtime-canonical. The bidirectional VS Code
-board-settings adapter and canvas effective-scope display are not implemented. Todo 066 remains
-`ready` pending its installed-extension smoke check; keep 090 in progress until that dependency
-is terminal.
+**Current state:** Todo 066 is the implemented Settings canvas baseline, not a duplicate of this
+todo. The validated 090 slice inventories 22 contributed settings, 19 board preferences for both
+board scopes, and SecretStorage key patterns. Manifest parity is tested; `BoardViewProvider`
+uses catalog keys/defaults/enum domains, and `SettingsService` uses catalog metadata for simple
+type/enum validation. Mementos remain runtime-canonical. Still outstanding: explicit host/root
+availability metadata, bidirectional VS Code board-settings adapter, effective scope display,
+and full cross-surface parity. `npm test` passes (889 passing, 1 pending); `npm run test:canvas`
+passes (498); `npm run validate:assets` is currently blocked by the pre-existing CHANGELOG/package
+version mismatch (0.3.9 vs 0.3.10). Todo 066 remains `ready` until installed-extension smoke
+verification; 090 remains in progress.
 
 **Next step:** Design and implement the bidirectional board-settings adapter for both board
 scopes, with explicit handling for reset/default semantics, existing values, hostless canvas,
@@ -148,6 +151,10 @@ and multi-root workspace behavior.
 - Routed simple SettingsService boolean and enum checks through catalog metadata while retaining
   domain-specific validation and existing action/write behavior.
 - Final `npm test` after both integrations passed: 889 passing, 1 pending.
+- Scope review confirmed 066 covers the Settings canvas UI and is a baseline prerequisite, while
+  090 covers shared catalog/runtime metadata and future bidirectional settings exposure; keep both.
+- `npm run test:canvas`: 498 passed, 0 failed. `npm run validate:assets` fails because the top
+  CHANGELOG section is 0.3.9 while `package.json` is 0.3.10; unrelated to 090 and not changed here.
 
 **Learnings:**
 

@@ -22,6 +22,7 @@ import { ConfigService } from "./todos/configService";
 import { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
 import { SettingsService } from "./todos/settingsService";
+import { createSettingsChangeSync } from "./todos/settingsChangeSync";
 import { SkillManager } from "./todos/skillManager";
 import { StatusService } from "./todos/statusService";
 import { findTodoCollisions } from "./todos/todoCollisions";
@@ -367,10 +368,54 @@ export async function activate(context: vscode.ExtensionContext) {
   // Keep the on-disk config projection and gitignore in sync on activation and
   // whenever relevant settings change. Rapid config changes (e.g. quickly
   // toggling a setting) coalesce into a single debounced repository refresh.
+  //
+  // The views read live VS Code settings on every render, so they only need to
+  // be told to re-render; without that notification a setting changed in the
+  // VS Code Settings UI stayed invisible until the manual Refresh command ran.
   const syncRootConfigProjections = () =>
     syncAllRootConfigProjections(registry, config);
   await syncRootConfigProjections();
-  let refreshTimer: NodeJS.Timeout | undefined;
+  // Populated once the MCP bridge exists; the settings listener may fire before
+  // activation finishes, so every use is guarded.
+  let refreshDiscoveryDirectories:
+    | ((directories: ReturnType<typeof computeDiscoveryDirectories>) => void)
+    | undefined;
+  const settingsChangeSync = createSettingsChangeSync({
+    views: [
+      treeProvider,
+      scanningTreeProvider,
+      boardViewProvider,
+      scanningBoardViewProvider,
+    ],
+    rescan: async () => {
+      await repository.refresh();
+    },
+    syncProjections: async () => {
+      repository.startWatching();
+      await syncRootConfigProjections();
+    },
+    // `agendo.root` is read live by ConfigService.getRootUri(), but the registry
+    // derives its root set and active descriptor from that value at construction.
+    // Re-point the active root so the registry, the tree, and the displayed todos
+    // agree instead of silently splitting across three sources of truth.
+    onRootChanged: async () => {
+      const rootUri = config.getRootUri();
+      if (!rootUri) {
+        return;
+      }
+      const descriptor = registry
+        .getRoots()
+        .find((root) => root.uri.toString() === rootUri.toString());
+      if (!descriptor) {
+        return;
+      }
+      registry.setActiveRoot(descriptor.id);
+      refreshDiscoveryDirectories?.(computeDiscoveryDirectories(context, registry.getRoots()));
+    },
+    onError: (phase, error) => {
+      out`Could not apply the settings change (${phase}): ${error}`;
+    },
+  });
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (event.affectsConfiguration(`${Settings.Identifier}.${Settings.McpResultFormat}`)) {
@@ -378,17 +423,9 @@ export async function activate(context: vscode.ExtensionContext) {
           out`Could not update the MCP result format: ${error}`;
         });
       }
-      if (event.affectsConfiguration(Settings.Identifier)) {
-        await syncRootConfigProjections();
-        repository.startWatching();
-        if (refreshTimer) {
-          clearTimeout(refreshTimer);
-        }
-        refreshTimer = setTimeout(() => {
-          void repository.refresh();
-        }, 150);
-      }
+      await settingsChangeSync.listener(event);
     }),
+    { dispose: () => settingsChangeSync.dispose() },
   );
 
   // Expose the local diagnostics IPC endpoint to MCP configuration commands.
@@ -424,6 +461,7 @@ export async function activate(context: vscode.ExtensionContext) {
       problemsBridge.refreshDiscoveryDirectories(computeDiscoveryDirectories(context, registry.getRoots()));
     }),
   );
+  refreshDiscoveryDirectories = (directories) => problemsBridge.refreshDiscoveryDirectories(directories);
 
   const services = {
     config,

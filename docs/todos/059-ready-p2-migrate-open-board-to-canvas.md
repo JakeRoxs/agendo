@@ -17,14 +17,15 @@ The board opens in a separate VS Code webview panel, duplicating the board rende
 
 - [x] `agendo.openBoard` command opens the board in the canvas instead of a standalone webview panel
 - [x] `agendo.codeScanning.openBoard` command opens the code scanning board in the canvas
-- [ ] Board interactions work correctly in the canvas: status filtering hides sections outside the active filter and temporarily reveals matching sections even if manually hidden; the Clear Filters button appears only while filters are active; clearing filters reapplies saved visibility; card actions work correctly
-- [ ] At narrow widths, toolbar actions compact before the omnibox wraps to another row
+- [x] Board interactions work correctly in the canvas: status filtering hides sections outside the active filter and temporarily reveals matching sections even if manually hidden; the Clear Filters button appears only while filters are active; clearing filters reapplies saved visibility; card actions work correctly
+- [x] At narrow widths, toolbar actions compact before the omnibox wraps to another row
 - [x] The board toolbar uses the shared omnibox for search and does not render a duplicate Search button
-- [ ] "Return to board" from canvas todo view works correctly
+- [x] "Return to board" from canvas todo view works correctly via shared canvas history navigation
 - [x] Extension compiles cleanly
 - [x] All extension tests pass
 - [x] Lint passes
 - [x] Extension bundles successfully
+- [ ] Rebuilt-extension smoke check verifies both board scopes, filters, card actions, return navigation, and narrow-width layout in the installed VS Code host
 
 ## Resume Context
 
@@ -33,6 +34,20 @@ The board opens in a separate VS Code webview panel, duplicating the board rende
 **Next step:** Rebuild/reload the extension used by VS Code and smoke test both board scopes with real workspace data: status filtering, Clear Filters visibility, saved hidden sections, card actions, return-to-board, and narrow-width toolbar behavior. Browser-fixture tests do not verify the user's installed extension.
 
 ## Work Log
+
+### 2026-12-22 - Reconcile implementation and verification status
+
+**By:** Agent
+
+**Actions:**
+
+- Checked off the interaction, responsive-toolbar, and return-navigation criteria covered by
+  automated/browser-fixture tests; expanded the Playwright suite to cover board-scope routing,
+  filter lifecycle, saved visibility, and narrow-width toolbar layout.
+- Re-ran `npm run test:e2e` (10 passed) and
+  `AGENTO_UI_E2E=1 xvfb-run -a npm test` (889 passing, 1 pending; native TreeView UI 1 passed).
+- Kept the todo `ready` with one explicit remaining item: smoke test the rebuilt extension in the
+  installed VS Code host for both board scopes.
 
 ### 2026-12-10 - Make status filters reveal manually hidden sections
 

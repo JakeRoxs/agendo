@@ -73,6 +73,24 @@ Leave untouched:
 
 ## Work Log
 
+### 2026-12-22 - Clarify relationship to shared settings backend
+
+**By:** Agent
+
+**Actions:**
+
+- Confirmed todo 066 remains the user-facing Settings canvas and per-board visibility baseline.
+- Distinguished todo 090's shared catalog, parity, and future VS Code board-settings adapter; these
+  backend additions extend 066 rather than duplicate its UI work.
+- Added Playwright coverage for Settings rendering, workspace/global values persisting across
+  reload, and independent board-column visibility across scopes.
+- `npm run test:e2e`: 10 passed. The Settings host bridge is injected, so this does not verify the
+  user's installed VS Code profile.
+- Re-ran `AGENTO_UI_E2E=1 xvfb-run -a npm test`: 889 passing, 1 pending; the native TreeView UI
+  test passed. This uses an isolated VS Code test host, not the user's installed profile.
+- Kept 066 `ready`: its installed-extension smoke check is still outstanding, and todo 067 depends
+  on this baseline.
+
 ### 2026-10-27 - Implement consolidated controls and board visibility
 
 **By:** Kilo
