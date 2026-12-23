@@ -336,7 +336,7 @@ export class SettingsService {
     const value = obj.value;
     const mode = value !== undefined ? value : obj.scope;
     if (typeof mode !== "string") {
-      throw new Error(`Invalid groupBy mode: ${mode}`);
+      throw new TypeError(`Invalid groupBy mode: ${mode}`);
     }
     this.requireCatalogEnum(Settings.GroupBy, mode, `Invalid groupBy mode: ${mode}`);
     await this.set(Settings.GroupBy, mode);
@@ -519,19 +519,24 @@ export class SettingsService {
   ): Promise<SettingsActionResult> {
     const value = this.requireString(payload, "value");
     const trimmed = value.trim();
+    const isSkillSource = action === "set-skill-update-source";
     if (trimmed && !isValidSourceUrl(trimmed)) {
+      if (isSkillSource) {
+        throw new Error(
+          "Use an HTTPS skill update source URL without credentials, query, or fragment.",
+        );
+      }
       throw new Error(
-        action === "set-skill-update-source"
-          ? "Use an HTTPS skill update source URL without credentials, query, or fragment."
-          : "Use an HTTPS canvas update source URL without credentials, query, or fragment.",
+        "Use an HTTPS canvas update source URL without credentials, query, or fragment.",
       );
     }
-    await this.set(
-      action === "set-skill-update-source"
-        ? Settings.SkillUpdateSource
-        : Settings.CanvasUpdateSource,
-      trimmed,
-    );
+    let setting: Settings;
+    if (isSkillSource) {
+      setting = Settings.SkillUpdateSource;
+    } else {
+      setting = Settings.CanvasUpdateSource;
+    }
+    await this.set(setting, trimmed);
     return { success: true };
   }
 

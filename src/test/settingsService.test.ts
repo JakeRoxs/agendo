@@ -495,7 +495,10 @@ suite("settings service", () => {
     ]);
 
     // malformed provided value rejected, no fallback
-    await assert.rejects(service.handleSettingsAction({ action: "set-group-by", value: 123 }));
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-group-by", value: 123 }),
+      TypeError,
+    );
     assert.strictEqual(setCalls.length, 2);
   });
 
