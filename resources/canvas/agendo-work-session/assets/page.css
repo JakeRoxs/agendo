@@ -96,36 +96,46 @@ button:hover{background:#3d3d3d;}
 .todo-link .todo-id{color:inherit;opacity:0.7;}
 
 .canvas-toolbar{display:flex;align-items:flex-start;gap:12px;margin-bottom:16px;flex-wrap:wrap;container-type:inline-size;}
-.toolbar-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto;}
+.toolbar-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:nowrap;gap:6px;flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto;}
+.toolbar-actions .edit-button{flex:0 0 auto;margin-left:0;}
 .history{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 180px;min-width:0;}
 .history-controls{position:relative;display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 180px;min-width:0;}
-.canvas-toolbar:has(>.history+.toolbar-actions){display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:8px;}
-.canvas-toolbar>.history:has(+.toolbar-actions){display:grid;grid-template-columns:subgrid;grid-column:1/-1;grid-row:1;}
-.canvas-toolbar>.history+.toolbar-actions{grid-column:2;grid-row:1;}
-@container (max-width: 480px){
-  .canvas-toolbar>.history:has(+.toolbar-actions)>.history-controls{grid-column:1/-1;}
-  .canvas-toolbar>.history+.toolbar-actions{grid-column:1/-1;grid-row:2;}
+/* Shared three-column grid for every canvas toolbar with actions: nav
+   controls left, omnibox middle (absorbs leftover space, shrinks to zero),
+   action group right. The omnibox must never share the actions column.
+   Breakpoints are viewport-based because a container query cannot restyle
+   the container element itself; container width = viewport - 40px body
+   padding, so viewport 520px ≈ container 480px. */
+.canvas-toolbar:has(.toolbar-actions){display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:8px;row-gap:8px;align-items:center;position:relative;}
+.canvas-toolbar>.history:has(+.toolbar-actions){display:contents;}
+.canvas-toolbar>.history:has(+.toolbar-actions)>.history-controls{grid-column:1;grid-row:1;}
+.canvas-toolbar>.history:has(+.toolbar-actions)>.omnibox{grid-column:2;grid-row:1;}
+.canvas-toolbar>.history+.toolbar-actions{grid-column:3;grid-row:1;justify-self:end;margin-left:0;}
+/* Give the action group room before the full-label row gets cramped: below
+   600px viewport width, keep nav+actions together and move the omnibox to its
+   own full-width row. */
+@media (max-width: 600px){
+  .canvas-toolbar:has(.toolbar-actions){grid-template-columns:auto auto;}
+  .canvas-toolbar>.history:has(+.toolbar-actions)>.omnibox{grid-column:1/-1;grid-row:2;}
+  .canvas-toolbar>.history+.toolbar-actions{grid-column:2;grid-row:1;}
+}
+/* Extreme narrow fallback: single-column vertical stack. */
+@media (max-width: 160px){
+  .canvas-toolbar:has(.toolbar-actions){grid-template-columns:1fr;}
+  .canvas-toolbar>.history:has(+.toolbar-actions)>.history-controls,
+  .canvas-toolbar>.history:has(+.toolbar-actions)>.omnibox,
+  .canvas-toolbar>.history+.toolbar-actions{grid-column:1;grid-row:auto;}
 }
 .history button[data-nav]{padding:4px 12px;font-size:1.05em;}
-.omnibox{position:relative;flex:1 1 120px;min-width:0;}
 /* Lower the omnibox flex-basis so its wrap threshold sits low, then compact
    nav/action controls at narrow container widths so the omnibox stays on the
-   primary row before any wrapping becomes necessary.
-
-   At compact widths the suggestion list would otherwise inherit the squeezed
-   omnibox width, forcing long command labels to break character by character.
-   Span the history controls across the full subgrid, give the omnibox its own
-   row, and drop the redundant per-option "Command" detail chip so each label
-   has the whole row to itself. These overrides must follow the base .omnibox
-   rule above; equal-specificity container rules lose to later declarations. */
+   primary row before any wrapping becomes necessary. */
 @container (max-width: 560px){
   .history,.history-controls{gap:6px;}
   .history button[data-nav]{padding:4px 8px;font-size:0.95em;}
   .toolbar-actions .edit-button{padding:4px 6px;}
-  .history-controls{grid-column:1/-1;}
-  .omnibox{flex:1 1 100%;}
-  .omnibox-option-detail{display:none;}
 }
+.omnibox{position:relative;flex:1 1 120px;min-width:0;}
 .omnibox-input{width:100%;box-sizing:border-box;padding:6px 12px;font:inherit;font-size:0.9em;color:#e6e6e6;background:#2d2d2d;border:1px solid #555;border-radius:6px;}
 .omnibox-input::placeholder{color:#8a8a8a;}
 .omnibox-input:focus{outline:none;border-color:#4da3ff;}
@@ -169,10 +179,9 @@ select.badge{border:0;cursor:pointer;font:inherit;font-size:0.8em;font-weight:60
 select.badge:disabled{opacity:0.6;cursor:progress;}
 select.badge option{background:#2d2d2d;color:#e6e6e6;text-align:left;}
 .edit-button,.board-page #toolbar button{display:inline-flex;align-items:center;gap:6px;flex-shrink:1;min-width:0;margin-left:auto;min-height:32px;padding:5px 10px;font:inherit;font-size:0.85em;overflow:hidden;}
-.toolbar-actions .edit-button{margin-left:0;}
 .edit-button svg{flex-shrink:0;}
 .edit-button > span{display:inline-block;min-width:0;overflow:hidden;white-space:nowrap;}
-@container (max-width: 900px){.toolbar-actions .edit-button>span{display:none;}.toolbar-actions .edit-button{margin-left:0;padding:5px 8px;}}
+@container (max-width: 360px){.toolbar-actions .edit-button>span{display:none;}.toolbar-actions .edit-button{margin-left:0;padding:5px 8px;}}
 .triage-guide{border-left:3px solid #ffd36b;background:#2b281f;padding:12px 16px;margin:20px 0;border-radius:0 6px 6px 0;}
 .triage-guide h2{margin:0 0 6px;padding:0;border:0;color:#ffd36b;}
 .triage-guide p{margin:0;color:#d4d0c4;}
@@ -273,26 +282,56 @@ body.board-page { color-scheme: dark; color: var(--vscode-foreground, #d4d4d4); 
 .board-page #toolbar .settings-toggle { gap: 6px; flex: 0 1 auto; }
 .board-page #toolbar button svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 .board-page #toolbar button span { white-space: nowrap; }
-@container (max-width: 900px) {
+@container (max-width: 360px) {
   .board-page #toolbar button span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .board-page #toolbar button { flex: 0 0 32px; justify-content: center; padding: 5px; }
 }
-/* At severe narrow widths the board toolbar stacks vertically so the shared
-   omnibox gets a full-width row; board actions scroll horizontally rather than
-   wrapping into the nav. */
+/* Board toolbar narrow layout. Above 480px viewport: 3-column grid with nav
+   controls left, omnibox middle (minmax(120px,1fr)), action group right. At
+   ≤480px: 2-column 2-row grid with nav+actions on row 1 and omnibox
+   full-width on row 2. At ≤100px: vertical stack fallback.
+
+   Action button labels are hidden (screen-reader-only clip) only when the
+   canvas toolbar container is ≤360px, at which point the action group no
+   longer fits comfortably. At 345px viewport the container is 305px, so
+   labels are hidden. At 420px the container is 380px, so labels reappear. */
 @media (max-width: 640px) {
-  .board-page .canvas-toolbar { flex-direction: column; }
-  .board-page .history { width: 100%; }
-  .board-page .history-controls { flex-wrap: wrap; width: 100%; }
-  .board-page .omnibox { flex: 1 1 100%; }
-  .board-page #toolbar { width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .board-page .canvas-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(120px, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 0;
+    position: relative;
+  }
+  .board-page .history { display: contents; }
+  .board-page .history-controls { grid-column: 1; }
+  .board-page .omnibox { grid-column: 2; }
+  .board-page #toolbar { grid-column: 3; justify-self: end; }
 }
-/* Below ~100px put the nav controls on their own compact row and the
-   command/search input on a full-width row; keep navigation buttons visible
-   and keyboard-accessible even at the smallest reported viewport. */
+@media (max-width: 480px) {
+  .board-page .canvas-toolbar {
+    display: grid;
+    grid-template-columns: auto auto;
+    column-gap: 8px;
+    row-gap: 8px;
+    position: relative;
+  }
+  .board-page .history { display: contents; }
+  .board-page .history-controls { grid-column: 1; grid-row: 1; }
+  .board-page .omnibox { grid-column: 1 / -1; grid-row: 2; }
+  .board-page #toolbar {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+  }
+}
 @media (max-width: 100px) {
-  .board-page .history-controls { flex-wrap: wrap; width: 100%; }
-  .board-page .omnibox { flex: 1 1 100%; }
+  .board-page .canvas-toolbar { display: flex; flex-direction: column; }
+  .board-page .history { display: flex; flex-wrap: wrap; width: 100%; }
+  .board-page .history-controls { display: flex; flex-wrap: wrap; width: 100%; }
+  .board-page .omnibox { flex: 1 1 100%; width: 100%; }
+  .board-page #toolbar { width: 100%; overflow-x: auto; flex-wrap: nowrap; }
 }
 @media (max-width: 120px) {
   body.board-page { padding: 4px; }

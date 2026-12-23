@@ -56,6 +56,7 @@ import {
 import { TodoRootRegistry, type RootContext, type TodoRootDescriptor } from "./todos/rootRegistry";
 import type { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
+import { readScannerBranches } from "./todos/scanningBranches";
 import {
   canonicalSonarScope,
   sonarProjectFromScope,
@@ -1527,14 +1528,26 @@ async function readTodoScanningProvenance(todo: Todo): Promise<ScanningProvenanc
     return undefined;
   }
   try {
-    const content = await vscode.workspace.fs.readFile(todo.uri);
-    const provenance = readScanningProvenance(Buffer.from(content).toString("utf8"));
+    const bytes = await vscode.workspace.fs.readFile(todo.uri);
+    const content = Buffer.from(bytes).toString("utf8");
+    const provenance = readScanningProvenance(content);
     if (!provenance) {
       vscode.window.showErrorMessage(
         `Todo ${todo.id} has no scanner provenance. Re-import the original scope and grouping to update it.`,
       );
+      return undefined;
     }
-    return provenance;
+    const branches = readScannerBranches(content, provenance);
+    if (!branches || branches.length < 2) return provenance;
+    const selected = await vscode.window.showQuickPick(
+      branches.map(({ snapshot }) => ({
+        label: snapshot.branch ?? "Default branch (implicit)",
+        description: snapshot.revision,
+        provenance: { ...provenance, branch: snapshot.branch, revision: snapshot.revision },
+      })),
+      { placeHolder: `Select the branch to refresh for ${todo.id}` },
+    );
+    return selected?.provenance;
   } catch (error) {
     vscode.window.showErrorMessage(
       `Cannot refresh ${todo.id}: ${error instanceof Error ? error.message : "invalid provenance"}. Re-import the original scope and grouping instead.`,

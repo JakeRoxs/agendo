@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p3
 issue_id: "072"
 tags: [code-scanning, import, settings, ux]

@@ -11,7 +11,8 @@ import { importScanningFindings, type ScanningFinding } from "../todos/codeScann
 import { ConfigService } from "../todos/configService";
 import { InMemoryMemento } from "../todos/inMemoryMemento";
 import { ROOT_REGISTRY_KEY, TodoRootRegistry } from "../todos/rootRegistry";
-import { scanningIdentity } from "../todos/scanningSnapshot";
+import { scanningIdentity, type ScanningProvenance, type ScanningSnapshot } from "../todos/scanningSnapshot";
+import { serializeScannerBranches } from "../todos/scanningBranches";
 import { buildFileName } from "../todos/todoModel";
 import { TodoRepository } from "../todos/todoRepository";
 import { BusyIndicator } from "../busyIndicator";
@@ -575,6 +576,170 @@ suite("scanning refresh command", () => {
     assert.strictEqual(capturedScope, "owner/repo");
     assert.strictEqual(capturedGrouping, "rule");
     assert.strictEqual(capturedFindings?.length, 1);
+  });
+
+  /**
+   * Writes a consolidated CodeQL file todo carrying an additive branch block.
+   * `branches` are the lanes; the last one becomes the primary lane stamped in
+   * frontmatter, matching what the importer persists.
+   */
+  async function createConsolidatedCodeqlTodo(branches: string[]): Promise<string> {
+    const sourceDir = path.join(root.fsPath, "code-scanning", "codeql");
+    await fs.mkdir(sourceDir, { recursive: true });
+    const id = "cql-001";
+    const primary = branches[branches.length - 1];
+    const provenance: ScanningProvenance = {
+      source: "codeql",
+      scope: "owner/repo",
+      grouping: "file",
+      target: "src/test.ts",
+      ...(primary ? { branch: primary } : {}),
+    };
+    const identity = scanningIdentity(provenance);
+    const lanes = branches.map((branch) => {
+      const snapshot: ScanningSnapshot = {
+        ...provenance,
+        ...(branch ? { branch } : {}),
+        version: 1,
+        retrievedAt: "2026-10-25T22:00:00.000Z",
+        findings: [{ ...codeqlFinding, returned: true }],
+        rules: [],
+      };
+      return { snapshot };
+    });
+    const fileName = buildFileName(id, "pending", "p1", "test");
+    const filePath = path.join(sourceDir, fileName);
+    const content = [
+      "---",
+      "status: pending",
+      "priority: p1",
+      `issue_id: "${id}"`,
+      "tags: [code-scanning, codeql]",
+      "dependencies: []",
+      `scan_identity: ${identity}`,
+      "scan_source: codeql",
+      `scan_scope: ${JSON.stringify("owner/repo")}`,
+      "scan_grouping: file",
+      `scan_target: ${JSON.stringify("src/test.ts")}`,
+      ...(primary ? [`scan_branch: ${JSON.stringify(primary)}`] : []),
+      "---",
+      `# Test ${id}`,
+      "",
+      "<!-- agendo:scan-evidence:start -->",
+      "## Scanner Evidence",
+      serializeScannerBranches(lanes),
+      "<!-- agendo:scan-evidence:end -->",
+      "",
+    ].join("\n");
+    await fs.writeFile(filePath, content);
+    await repository.refresh();
+    assert.ok(repository.getTodos().some((t) => t.id === id), `Todo ${id} not found after refresh`);
+    return id;
+  }
+
+  /** Register commands, invoke the refresh handler for `id`, and report which
+   * branch reached the CodeQL adapter. */
+  async function runRefresh(
+    id: string,
+    pick: (items: unknown[]) => unknown,
+  ): Promise<{ branch: string | undefined; fetchCalled: boolean; prompts: number }> {
+    let branch: string | undefined;
+    let fetchCalled = false;
+    let prompts = 0;
+    mock(
+      require("../todos/codeScanningService"),
+      "fetchCodeQL",
+      async (_cwd: string, _run: unknown, selectedBranch?: string) => {
+        fetchCalled = true;
+        branch = selectedBranch;
+        return { scope: "owner/repo", branch: selectedBranch, findings: [codeqlFinding] };
+      },
+      restore,
+    );
+    mock(
+      require("../todos/codeScanningService"),
+      "importScanningFindings",
+      async () => ({
+        created: 0,
+        updated: 1,
+        refreshed: 0,
+        changes: { added: 0, changed: 1, unchanged: 0, notReturned: 0, uncompared: 0 },
+        reviewRequired: [],
+      }),
+      restore,
+    );
+    mock(vscode.window, "showErrorMessage", async () => undefined, restore);
+    mock(vscode.window, "showInformationMessage", async () => undefined, restore);
+    mock(
+      vscode.window,
+      "showQuickPick",
+      async (items: unknown[]) => {
+        prompts++;
+        return pick(items);
+      },
+      restore,
+    );
+    mock(
+      vscode.window,
+      "withProgress",
+      async (_opts: unknown, work: () => Promise<void>) => work(),
+      restore,
+    );
+    const callbacks = new Map<string, (...args: any[]) => Promise<void>>();
+    const subscriptions: vscode.Disposable[] = [];
+    mock(
+      vscode.commands,
+      "registerCommand",
+      (cmdId: string, cb: (...args: any[]) => Promise<void>) => {
+        callbacks.set(cmdId, cb);
+        return new vscode.Disposable(() => {});
+      },
+    );
+    registerCommands(
+      { subscriptions } as never,
+      {
+        config: { getWorkspaceFolder: () => ({ uri: root }) },
+        repository: { getTodos: () => repository.getTodos(), refresh: () => repository.refresh() },
+      } as never,
+    );
+    const handler = callbacks.get(Command.RefreshScanningTodo) as any;
+    await handler({ kind: "todo", todo: repository.getTodos().find((t) => t.id === id) as any });
+    return { branch, fetchCalled, prompts };
+  }
+
+  test("targeted refresh chooses the requested consolidated lane", async () => {
+    const id = await createConsolidatedCodeqlTodo(["main", "dev"]);
+    const result = await runRefresh(id, (items) => {
+      assert.deepStrictEqual(
+        items.map((item: any) => item.label),
+        ["main", "dev"],
+        "QuickPick must offer every retained lane",
+      );
+      return items[1];
+    });
+    assert.strictEqual(result.prompts, 1, "exactly one lane prompt for a multi-lane todo");
+    assert.strictEqual(result.fetchCalled, true);
+    assert.strictEqual(
+      result.branch,
+      "dev",
+      "the selected lane's branch must reach the CodeQL adapter, not the stored primary",
+    );
+  });
+
+  test("cancelling the lane prompt aborts with no scanner call", async () => {
+    const id = await createConsolidatedCodeqlTodo(["main", "dev"]);
+    const result = await runRefresh(id, () => undefined);
+    assert.strictEqual(result.prompts, 1, "the lane prompt is shown before any scanner call");
+    assert.strictEqual(result.fetchCalled, false, "cancel must not contact the scanner");
+    assert.strictEqual(result.branch, undefined);
+  });
+
+  test("single-lane consolidated todo skips the prompt entirely", async () => {
+    const id = await createConsolidatedCodeqlTodo(["dev"]);
+    const result = await runRefresh(id, () => undefined);
+    assert.strictEqual(result.prompts, 0, "one lane means no choice to make");
+    assert.strictEqual(result.fetchCalled, true);
+    assert.strictEqual(result.branch, "dev");
   });
 
   test("CodeQL refresh handles empty file target", async () => {

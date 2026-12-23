@@ -2,7 +2,21 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.3.10] - 2026-12-22
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- Choose which branch to refresh when a code-scanning todo covers multiple branches; the refresh leaves the other branches' evidence untouched
+
+### Changed
+
+- Refresh the todos, code scanning, and board views as soon as an Agendo setting changes in VS Code
+- Consolidate CodeQL findings by file and FOSSA findings by package into a single todo that keeps each imported branch's evidence
+- List the existing todo IDs and stop the import when several todos already cover the same file or package
+
+### Fixed
+
+- Keep the canvas toolbar, history navigation, and column headers usable in narrow panels
 
 ## [0.3.9] - 2026-12-19
 Includes work-session canvas **0.1.26**

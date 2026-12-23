@@ -1,5 +1,5 @@
 ---
-status: ready
+status: backlogged
 priority: p1
 issue_id: "cql-014"
 tags: [code-scanning, codeql]
@@ -9,7 +9,7 @@ scan_source: codeql
 scan_scope: "JakeRoxs/agendo"
 scan_grouping: file
 scan_target: "resources/mcp/test/sessions.test.mjs"
-scan_refreshed_at: "2026-12-20T02:28:51.564Z"
+scan_refreshed_at: "2026-12-23T00:15:54.530Z"
 scan_review_required: true
 ---
 
@@ -20,7 +20,7 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-12-20T02:28:51.564Z
+**Retrieved:** 2026-12-23T00:15:54.530Z
 
 **Branch:** Default branch
 
@@ -39,7 +39,7 @@ Review these scanner findings and verify any fix before completing this todo.
 [View finding 40](<https://github.com/JakeRoxs/agendo/security/code-scanning/40>)
 
 <!-- agendo:scan-snapshot
-{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/mcp/test/sessions.test.mjs","version":1,"retrievedAt":"2026-12-20T02:28:51.564Z","findings":[{"id":"40","rule":"js/file-system-race","severity":"high","message":"The file may have changed since it was checked.","path":"resources/mcp/test/sessions.test.mjs","line":30,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/40","resolved":false,"returned":true}],"rules":[]}
+{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/mcp/test/sessions.test.mjs","version":1,"retrievedAt":"2026-12-23T00:15:54.530Z","findings":[{"id":"40","rule":"js/file-system-race","severity":"high","message":"The file may have changed since it was checked.","path":"resources/mcp/test/sessions.test.mjs","line":30,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/40","ignored":true,"returned":true}],"rules":[]}
 -->
 <!-- agendo:scan-evidence:end -->
 
@@ -47,15 +47,19 @@ Review these scanner findings and verify any fix before completing this todo.
 
 ### Findings
 
-- [ ] [40] `js/file-system-race` — The file may have changed since it was checked. (resources/mcp/test/sessions.test.mjs:30)
+- [ ] [40] `js/file-system-race` — The file may have changed since it was checked. (resources/mcp/test/sessions.test.mjs:30) (ignored)
 
 ### End Findings
-
 
 - [ ] Scan findings are resolved and cleared by the latest scanner results
 - [x] Verify changes with local tests
 
+
 ## Work Log
+
+### 2026-12-23T00:15:54.530Z - Scanner import
+
+Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown. Status changed to backlogged. All outstanding findings have scanner-reported ignored disposition.
 
 ### 2026-12-20T02:28:51.564Z - Scanner import
 
@@ -76,15 +80,14 @@ Latest scan on main commit af333ecb leaves only test-classified alerts in this f
 
 req:codeql-leftover-review-af333ecb
 
+
 ## Resume Context
-
-
 
 **Current state:** The latest main scan leaves alert 40 open. It is a test-only readback of a fixture created under a unique temporary directory; the production session reader's TOCTOU issue is separately fixed and cleared. The native test suite passes.
 **Next step:** Keep ready pending an explicit used-in-tests disposition or a future same-scope scan that clears this alert. Do not mark scanner clearance complete while it remains open.
 
-
 <!-- agendo:scan-resume:start -->
-**Current state:** Scanner results retrieved at 2026-12-20T02:28:51.564Z. Scanner findings: 0 resolved, 1 open, 0 unknown.
-**Next step:** Verify the remaining findings against the scanner before completing this todo.
+**Current state:** Scanner results retrieved at 2026-12-23T00:15:54.530Z. Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown.
+**Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
 <!-- agendo:scan-resume:end -->
+

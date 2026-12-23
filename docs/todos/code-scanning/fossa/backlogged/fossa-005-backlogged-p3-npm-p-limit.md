@@ -1,0 +1,130 @@
+---
+status: backlogged
+priority: p3
+issue_id: "fossa-005"
+tags: [code-scanning, fossa]
+dependencies: []
+scan_identity: d6f04266f12a8f837b9dfaf6442f44b67da66ae3ce6dff7a1723156a70025e43
+scan_source: fossa
+scan_scope: "https://app.fossa.com/#git+github.com/JakeRoxs/agendo"
+scan_grouping: package
+scan_target: "npm:p-limit"
+scan_branch: "main"
+scan_revision: "126b76fa36d1cd4e28298770b8705e8f3ca23e13"
+scan_refreshed_at: "2026-12-23T00:33:55.607Z"
+scan_analysis_branch: "main"
+scan_review_required: true
+---
+
+# npm:p-limit
+
+Review these scanner findings and verify any fix before completing this todo.
+
+<!-- agendo:scan-evidence:start -->
+## Scanner Evidence
+
+**Retrieved:** 2026-12-23T00:33:55.607Z
+
+**Branch:** main
+
+**Revision:** 126b76fa36d1cd4e28298770b8705e8f3ca23e13
+
+**Lanes:** dev (rev 33cebd98c184055287a39234eee6bb03f9d89e70, scan 141052882), main (rev 126b76fa36d1cd4e28298770b8705e8f3ca23e13, scan 141080536)
+
+**Scan verification:** Full-project scan 141080536 completed at 2026-12-20T03:50:56.497Z for revision 126b76fa36d1cd4e28298770b8705e8f3ca23e13.
+
+All findings across 2 lane(s). This retrieves existing scanner results, not a new analysis.
+<!-- agendo:scan-snapshot
+{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","target":"npm:p-limit","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"quality:24188931","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:p-limit@3.1.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188931?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}
+-->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"b:dev","branch":"dev","incomplete":false,"snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"33cebd98c184055287a39234eee6bb03f9d89e70","target":"npm:p-limit","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"141052882","scanType":"project","scannedAt":"2026-12-20T02:21:11.018Z","revision":"33cebd98c184055287a39234eee6bb03f9d89e70"},"findings":[{"id":"quality:24188931","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:p-limit@3.1.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/quality/24188931?revisionScanId=141052882","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}},{"key":"b:main","branch":"main","incomplete":false,"snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","target":"npm:p-limit","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"quality:24188931","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:p-limit@3.1.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188931?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}}]}
+--><!-- agendo:scan-evidence:end -->
+
+## Acceptance Criteria
+
+### Findings
+
+- [ ] [quality:24188931] `outdated_dependency` — Ignored in FOSSA: Major difference of 3 or more (npm:p-limit@3.1.0) (ignored) — dev: ignored · main: ignored
+
+### End Findings
+
+- [ ] Scan findings are resolved and cleared by the latest scanner results
+- [ ] Verify changes with local tests
+
+
+## Work Log
+
+### 2026-12-23T00:33:55.607Z - Scanner import
+
+Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown. Status changed to backlogged. All outstanding findings have scanner-reported ignored disposition.
+
+### 2026-12-13T23:07:38.006Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 1 unknown.
+
+
+## Resume Context
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Consolidated into one todo for `npm:p-limit`. Lanes: dev (rev 33cebd98c184055287a39234eee6bb03f9d89e70, scan 141052882), main (rev 126b76fa36d1cd4e28298770b8705e8f3ca23e13, scan 141080536). All outstanding findings have scanner-reported ignored disposition.
+**Next step:** User triages the ignored findings; no scanner action pending.
+<!-- agendo:scan-resume:end -->
+
+## Merged Source History
+
+This todo consolidates 2 scanner todos for `npm:p-limit`:
+- **fossa-005** (main, `npm:p-limit@3.1.0`, backlogged, refreshed 2026-12-23T00:33:55.607Z)
+- **fossa-014** (dev, `npm:p-limit@3.1.0`, backlogged, refreshed 2026-12-23T00:16:13.561Z)
+
+Original human-authored sections are preserved verbatim below for reversibility. Removing this section restores the original file set.
+
+### From fossa-014 — Work Log
+
+## Work Log
+
+### 2026-12-23T00:16:13.561Z - Scanner import
+
+Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown.
+
+### 2026-12-16T19:57:34.012Z - Scanner import
+
+Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown. Status changed to backlogged. All outstanding findings have scanner-reported ignored disposition.
+
+### 2026-12-14T10:32:07.118Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 1 unknown.
+
+### 2026-12-14T09:58:29.991Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 1 unknown.
+
+### 2026-12-14T09:44:38.254Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 1 unknown.
+
+### 2026-12-14T06:17:56.433Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 1 unknown.
+
+### 2026-12-14T05:31:19.887Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 1 unknown.
+
+### From fossa-014 — Resume Context
+
+## Resume Context
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-23T00:16:13.561Z. Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown.
+**Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
+<!-- agendo:scan-resume:end -->
+
+### From fossa-005 — Resume Context (superseded by consolidation)
+
+## Resume Context
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-23T00:33:55.607Z. Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown.
+**Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
+<!-- agendo:scan-resume:end -->

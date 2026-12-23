@@ -28,7 +28,8 @@ confirm the project Agendo finds from your Git remote or enter its locator manua
 
 CodeQL lists repository branches from GitHub. SonarQube lists analyzed project branches where
 the server supports them. Use **Agendo: Refresh Imported Todo** to check one todo against
-its original branch and grouping.
+its original scanner project and grouping. If the todo tracks multiple branches, choose which
+branch to refresh. That refresh does not clear or replace evidence from the other branches.
 
 FOSSA pins findings to an exact project revision. Agendo reads the last analyzed revision from project
 metadata and never guesses it; a revision change alone is not proof of freshness, so a refresh still
@@ -44,8 +45,14 @@ verifies findings against the pinned revision.
 | **By individual issue** | One todo per scanner finding | All sources |
 | **By package** (default) | One todo per affected dependency package | FOSSA only |
 
-Re-importing the same source, branch, and grouping refreshes the existing todos by stable finding ID.
-Other branches and groupings use separate todos.
+CodeQL imports grouped by file use one todo per file in the repository. FOSSA imports grouped
+by package use one todo per package in the project, with affected versions recorded in the findings.
+Both keep the scanner evidence for each imported branch inside the todo. Other grouping modes
+remain branch-scoped.
+
+If multiple existing todos already represent the same file or package, Agendo stops the import
+and lists their IDs instead of picking a file and discarding the others. Reconcile those records
+before re-importing.
 
 ## Files and IDs
 

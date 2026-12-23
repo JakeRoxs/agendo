@@ -20,9 +20,12 @@ import { chromium } from 'playwright';
 import { closeServer, createInstanceServer, listen } from '../../resources/canvas/agendo-work-session/server.mjs';
 
 const REPORTS_DIR = fileURLToPath(new URL('../../reports/e2e/', import.meta.url));
+const extensionVersion = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
+).version;
 
 const INITIAL_INFO = {
-  extensionVersion: '0.3.10',
+  extensionVersion,
   workspace: {
     root: 'docs/todos',
     gitignored: true,
