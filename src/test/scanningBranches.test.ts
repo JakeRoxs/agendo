@@ -269,7 +269,8 @@ suite("scanningBranches", () => {
       const payload = serialized.slice(serialized.indexOf("\n") + 1, -3);
       assert.ok(!payload.includes("<b>"));
       assert.ok(!payload.includes("-->"));
-      assert.ok(payload.includes("\\u003c") && payload.includes("\\u003e"));
+      assert.ok(payload.includes("\\u003c"), "payload escapes the left angle bracket");
+      assert.ok(payload.includes("\\u003e"), "payload escapes the right angle bracket");
       const parsed = JSON.parse(payload);
       assert.strictEqual(parsed.lanes[0].snapshot.findings[0].message, "see <b> and --> here");
     });

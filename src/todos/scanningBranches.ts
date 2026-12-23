@@ -172,8 +172,13 @@ export function serializeScannerBranches(records: readonly ScannerBranchRecord[]
   }));
   const container: SerializedContainer = { version: 1, lanes };
   const json = JSON.stringify(container);
+  const escaped = json
+    .split("<")
+    .join(String.raw`\u003c`)
+    .split(">")
+    .join(String.raw`\u003e`);
   return `<!-- agendo:scan-branches
-${json.split("<").join("\\u003c").split(">").join("\\u003e")}
+${escaped}
 -->`;
 }
 
@@ -205,7 +210,25 @@ export function readScannerBranches(
   if (matches.length > 1) {
     throw new Error("Duplicate consolidated branch containers; remove the extra block.");
   }
-  const raw = matches[0][1];
+  const container = parseBranchContainer(matches[0][1]);
+  const expectedTarget = consolidatedScanningTarget(
+    expected.source,
+    expected.grouping,
+    expected.target,
+  );
+  const seen = new Set<string>();
+  const records: ScannerBranchRecord[] = [];
+  for (const lane of container.lanes) {
+    records.push(validateLane(lane, expected, expectedTarget, seen));
+  }
+  return records;
+}
+
+interface ParsedContainer {
+  lanes: unknown[];
+}
+
+function parseBranchContainer(raw: string): ParsedContainer {
   let container: unknown;
   try {
     container = JSON.parse(raw);
@@ -215,99 +238,115 @@ export function readScannerBranches(
   if (!isRecord(container) || container.version !== 1) {
     throw new Error("Consolidated branch container is missing or has an unsupported version.");
   }
-  const lanes = (container as { lanes: unknown }).lanes;
+  const lanes = container.lanes;
   if (!Array.isArray(lanes) || lanes.length === 0) {
     throw new Error("Consolidated branch container has no lanes.");
   }
+  return { lanes };
+}
 
-  const expectedTarget = consolidatedScanningTarget(
-    expected.source,
-    expected.grouping,
-    expected.target,
-  );
-  // Uniqueness is exactly one lane per scanner branch. Multiple FOSSA package
-  // versions within one branch are separate *findings* inside a single
-  // normalized-target snapshot, never separate lanes. A raw versioned target is
-  // still accepted for legacy seeding, but a duplicate branch is rejected even
-  // when the raw targets differ.
-  const seen = new Set<string>();
-  const records: ScannerBranchRecord[] = [];
-
-  for (const lane of lanes) {
-    if (
-      !isRecord(lane) ||
-      typeof lane.key !== "string" ||
-      !("branch" in lane) ||
-      !isRecord(lane.snapshot)
-    ) {
-      throw new Error("Consolidated branch lane is malformed.");
-    }
-    const key = lane.key;
-    const incomplete = lane.incomplete;
-    if (incomplete !== undefined && typeof incomplete !== "boolean") {
-      throw new Error(`Consolidated branch lane "${key}" has an invalid incomplete flag.`);
-    }
-    const decoded = decodeBranchKey(key);
-    if (!decoded.ok) throw new Error(`Consolidated branch lane key "${key}" is not decodable.`);
-    const laneBranch: string | undefined = lane.branch === null ? undefined : (lane.branch as string);
-    if (typeof laneBranch !== "string" && laneBranch !== undefined) {
-      throw new Error(`Consolidated branch lane "${key}" has an invalid branch value.`);
-    }
-    if (decoded.branch !== laneBranch) {
-      throw new Error(`Consolidated branch lane key "${key}" does not match its branch value.`);
-    }
-
-    const snapshot = lane.snapshot as unknown as ScanningSnapshot;
-    // JSON.stringify distinguishes the default lane (null) from a branch
-    // literally named "null" or "__default__".
-    const laneBranchId = JSON.stringify(decoded.branch ?? null);
-    if (seen.has(laneBranchId)) {
-      throw new Error(
-        `Duplicate consolidated branch lane "${key}" for branch "${decoded.branch ?? "default"}".`,
-      );
-    }
-    seen.add(laneBranchId);
-
-    if (snapshot.branch !== laneBranch) {
-      throw new Error(`Consolidated branch lane "${key}" disagrees with its snapshot branch.`);
-    }
-    if (snapshot.source !== expected.source) {
-      throw new Error(`Consolidated branch lane "${key}" has a mismatched scanner source.`);
-    }
-    if (snapshot.grouping !== expected.grouping) {
-      throw new Error(`Consolidated branch lane "${key}" has a mismatched grouping.`);
-    }
-    if (!scopeMatches(snapshot.scope, expected.scope, expected.source)) {
-      throw new Error(`Consolidated branch lane "${key}" has a mismatched scope.`);
-    }
-    if (consolidatedScanningTarget(expected.source, expected.grouping, snapshot.target) !== expectedTarget) {
-      throw new Error(`Consolidated branch lane "${key}" has a mismatched target.`);
-    }
-
-    // Validate the lane through the existing v1 reader so evidence format
-    // stays identical to the primary snapshot. The lane's own branch and
-    // target are authoritative here; cross-lane consistency was checked above.
-    try {
-      readScanningSnapshot(serializeScanningSnapshot(snapshot), {
-        ...expected,
-        branch: snapshot.branch,
-        target: snapshot.target,
-      });
-    } catch (error) {
-      throw new Error(
-        `Consolidated branch lane "${key}" failed snapshot validation: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-
-    records.push({
-      snapshot,
-      ...(incomplete === undefined ? {} : { incomplete }),
-    });
+function validateLane(
+  lane: unknown,
+  expected: ScanningProvenance,
+  expectedTarget: string,
+  seen: Set<string>,
+): ScannerBranchRecord {
+  if (
+    !isRecord(lane) ||
+    typeof lane.key !== "string" ||
+    !("branch" in lane) ||
+    !isRecord(lane.snapshot)
+  ) {
+    throw new Error("Consolidated branch lane is malformed.");
+  }
+  const key = lane.key;
+  const incomplete = lane.incomplete;
+  if (incomplete !== undefined && typeof incomplete !== "boolean") {
+    throw new Error(`Consolidated branch lane "${key}" has an invalid incomplete flag.`);
+  }
+  const decoded = decodeBranchKey(key);
+  if (!decoded.ok) throw new Error(`Consolidated branch lane key "${key}" is not decodable.`);
+  const laneBranch = laneBranchOf(key, lane.branch);
+  if (decoded.branch !== laneBranch) {
+    throw new Error(`Consolidated branch lane key "${key}" does not match its branch value.`);
   }
 
-  return records;
+  const snapshot = lane.snapshot as unknown as ScanningSnapshot;
+  // JSON.stringify distinguishes the default lane (null) from a branch
+  // literally named "null" or "__default__".
+  const laneBranchId = JSON.stringify(decoded.branch ?? null);
+  if (seen.has(laneBranchId)) {
+    throw new Error(
+      `Duplicate consolidated branch lane "${key}" for branch "${decoded.branch ?? "default"}".`,
+    );
+  }
+  seen.add(laneBranchId);
+
+  if (snapshot.branch !== laneBranch) {
+    throw new Error(`Consolidated branch lane "${key}" disagrees with its snapshot branch.`);
+  }
+  validateSnapshotAgainstProvenance(key, snapshot, expected, expectedTarget);
+  validateSnapshotReader(key, snapshot, expected);
+
+  return {
+    snapshot,
+    ...(incomplete === undefined ? {} : { incomplete }),
+  };
+}
+
+function laneBranchOf(key: string, value: unknown): string | undefined {
+  if (value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new TypeError(`Consolidated branch lane "${key}" has an invalid branch value.`);
+  }
+  return value;
+}
+
+function validateSnapshotAgainstProvenance(
+  key: string,
+  snapshot: ScanningSnapshot,
+  expected: ScanningProvenance,
+  expectedTarget: string,
+): void {
+  if (snapshot.source !== expected.source) {
+    throw new Error(`Consolidated branch lane "${key}" has a mismatched scanner source.`);
+  }
+  if (snapshot.grouping !== expected.grouping) {
+    throw new Error(`Consolidated branch lane "${key}" has a mismatched grouping.`);
+  }
+  if (!scopeMatches(snapshot.scope, expected.scope, expected.source)) {
+    throw new Error(`Consolidated branch lane "${key}" has a mismatched scope.`);
+  }
+  if (
+    consolidatedScanningTarget(expected.source, expected.grouping, snapshot.target) !== expectedTarget
+  ) {
+    throw new Error(`Consolidated branch lane "${key}" has a mismatched target.`);
+  }
+}
+
+/**
+ * Validate the lane through the existing v1 reader so evidence format
+ * stays identical to the primary snapshot. The lane's own branch and
+ * target are authoritative here; cross-lane consistency was checked above.
+ */
+function validateSnapshotReader(
+  key: string,
+  snapshot: ScanningSnapshot,
+  expected: ScanningProvenance,
+): void {
+  try {
+    readScanningSnapshot(serializeScanningSnapshot(snapshot), {
+      ...expected,
+      branch: snapshot.branch,
+      target: snapshot.target,
+    });
+  } catch (error) {
+    throw new Error(
+      `Consolidated branch lane "${key}" failed snapshot validation: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
