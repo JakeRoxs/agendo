@@ -45,7 +45,7 @@ jobs:
 
       - name: Compile and test with coverage (includes native UI smoke)
         env:
-          AGENTO_UI_E2E: "1"
+          AGENDO_UI_E2E: "1"
         run: xvfb-run -a npm run test:coverage
 
       - name: Canvas board browser smoke (e2e)
@@ -114,12 +114,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Runs the full extension-host suite (including the mcpProblems IPC
-      # bridge tests) so real Windows named-pipe creation, request/response,
-      # opt-out/re-enable, and disposal paths are exercised on a Windows
-      # runner. AGENTO_UI_E2E is unset, so the fixture-workspace phase is
-      # skipped and no browser download is needed.
+      # Runs only the MCP named-pipe lifecycle tests (mcpNamedPipe) so real
+      # Windows named-pipe creation, request/response, opt-out/re-enable, and
+      # disposal paths are exercised on a Windows runner. The broader suite
+      # assumes POSIX path serialization (e.g. `/ws` folder URIs), which VS
+      # Code normalizes differently on Windows; it stays in the Linux job.
+      # AGENDO_UI_E2E is unset, so the fixture-workspace phase is skipped and
+      # no browser download is needed.
       - name: Run extension-host test suite
+        env:
+          AGENDO_TEST_INCLUDE: mcpNamedPipe.test.js
         run: npm test
 
   sonar-analysis:

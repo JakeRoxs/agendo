@@ -11,12 +11,12 @@ import * as vscode from "vscode";
  * `runTest.ts` phase B with `--remote-debugging-port`. Connects via CDP,
  * pointer-clicks the rendered Agendo tree row for the fixture todo, and
  * asserts the fixture Markdown opened in a visible text editor. Registered
- * only when AGENTO_UI_E2E=1 and a CDP port was provided.
+ * only when AGENDO_UI_E2E=1 and a CDP port was provided.
  */
 
-const uiE2EEnabled = process.env.AGENTO_UI_E2E === "1";
-const cdpPort = process.env.AGENTO_UI_CDP_PORT;
-const fixtureRoot = process.env.AGENTO_UI_FIXTURE_ROOT;
+const uiE2EEnabled = process.env.AGENDO_UI_E2E === "1";
+const cdpPort = process.env.AGENDO_UI_CDP_PORT;
+const fixtureRoot = process.env.AGENDO_UI_FIXTURE_ROOT;
 
 const fixtureRelative = path.join("docs", "todos", "001-pending-p2-example.md");
 const fixtureBodyMarker = "Fixture todo used by the native TreeView pointer-click smoke test.";
@@ -49,8 +49,8 @@ if (uiE2EEnabled && cdpPort) {
   suite("native TreeView pointer click", () => {
     test("clicking the tree row opens the fixture todo in the editor", async function () {
       this.timeout(120_000);
-      assert.ok(cdpPort, "AGENTO_UI_CDP_PORT must be provided by runTest.ts");
-      assert.ok(fixtureRoot, "AGENTO_UI_FIXTURE_ROOT must be provided by runTest.ts");
+      assert.ok(cdpPort, "AGENDO_UI_CDP_PORT must be provided by runTest.ts");
+      assert.ok(fixtureRoot, "AGENDO_UI_FIXTURE_ROOT must be provided by runTest.ts");
 
       await revealTreeView();
 

@@ -20,10 +20,10 @@ Use the checks that cover the change. See [Development and packaging](README.md#
 | Extension or TypeScript tests | `npm test` (compile, lint, VS Code tests) |
 | Canvas only | `npm run test:canvas` |
 | MCP or shared standalone logic | `node scripts/run-native-tests.mjs` (canvas and MCP) |
-| Browser interactions or native TreeView | `npm run test:e2e` for the canvas; `AGENTO_UI_E2E=1 npm test` for the TreeView |
+| Browser interactions or native TreeView | `npm run test:e2e` for the canvas; `AGENDO_UI_E2E=1 npm test` for the TreeView |
 | Skill, canvas payload, or version references | `npm run validate:assets` |
 
-- For CI parity use Node 24, `npm ci`, and Playwright Chromium. On headless Linux, CI runs `AGENTO_UI_E2E=1 xvfb-run -a npm run test:coverage` and then `npm run test:e2e`.
+- For CI parity use Node 24, `npm ci`, and Playwright Chromium. On headless Linux, CI runs `AGENDO_UI_E2E=1 xvfb-run -a npm run test:coverage` and then `npm run test:e2e`.
 - Check `git diff --check` and review changed paths. Avoid repository-wide `npm run format` or `npm run lint:fix` for focused changes. Report skipped checks and distinguish pre-existing failures from regressions.
 
 ## Packaging and releases

@@ -45,13 +45,13 @@ The extension, canvas, and MCP server share lifecycle logic. When changing how a
 Install the browser once with `npx playwright install chromium`. The two smoke tests exercise different interfaces:
 
 - **Canvas:** `npm run test:e2e` opens the board in Chromium, interacts with controls by pointer and keyboard, and checks that a criterion stays changed after reopening. See `reports/e2e/` for failure screenshots and logs.
-- **Native TreeView:** `AGENTO_UI_E2E=1 npm test` adds a second VS Code launch with a fixture workspace. Playwright connects over the Chrome DevTools Protocol and clicks a real tree row. The UI test is normally skipped in the first phase. See `reports/ui-failures/` for screenshots and tree-row dumps.
+- **Native TreeView:** `AGENDO_UI_E2E=1 npm test` adds a second VS Code launch with a fixture workspace. Playwright connects over the Chrome DevTools Protocol and clicks a real tree row. The UI test is normally skipped in the first phase. See `reports/ui-failures/` for screenshots and tree-row dumps.
 
 On headless Linux, use a virtual display for VS Code. With dependencies and Chromium installed, reproduce the CI test steps with:
 
 ```sh
 npm run lint
-AGENTO_UI_E2E=1 xvfb-run -a npm run test:coverage
+AGENDO_UI_E2E=1 xvfb-run -a npm run test:coverage
 npm run test:e2e
 ```
 

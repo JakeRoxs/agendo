@@ -52,7 +52,7 @@ User confirmed the rebuilt extension's board Settings controls and top bars look
 - Confirmed shared toolbar markup, navigation, and stylesheet provide structural parity across
   board and canvas views; Playwright now checks shared CSS invariants and toolbar-height parity.
 - Re-ran `npm run test:e2e` (10 passed) and
-  `AGENTO_UI_E2E=1 xvfb-run -a npm test` (889 passing, 1 pending; native TreeView UI 1 passed).
+  `AGENDO_UI_E2E=1 xvfb-run -a npm test` (889 passing, 1 pending; native TreeView UI 1 passed).
 - Kept the todo `ready`; only a rebuilt-extension visual check in VS Code remains.
 
 ### 2026-10-27 - Restore layout and complete shared stylesheet integration

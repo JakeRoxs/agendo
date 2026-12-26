@@ -44,7 +44,7 @@ User confirmed the rebuilt extension looks good after the omnibox and Card setti
   automated/browser-fixture tests; expanded the Playwright suite to cover board-scope routing,
   filter lifecycle, saved visibility, and narrow-width toolbar layout.
 - Re-ran `npm run test:e2e` (10 passed) and
-  `AGENTO_UI_E2E=1 xvfb-run -a npm test` (889 passing, 1 pending; native TreeView UI 1 passed).
+  `AGENDO_UI_E2E=1 xvfb-run -a npm test` (889 passing, 1 pending; native TreeView UI 1 passed).
 - Kept the todo `ready` with one explicit remaining item: smoke test the rebuilt extension in the
   installed VS Code host for both board scopes.
 

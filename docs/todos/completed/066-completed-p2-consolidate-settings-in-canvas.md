@@ -85,7 +85,7 @@ Installed-extension smoke check passed: workspace and global settings persisted 
   reload, and independent board-column visibility across scopes.
 - `npm run test:e2e`: 10 passed. The Settings host bridge is injected, so this does not verify the
   user's installed VS Code profile.
-- Re-ran `AGENTO_UI_E2E=1 xvfb-run -a npm test`: 889 passing, 1 pending; the native TreeView UI
+- Re-ran `AGENDO_UI_E2E=1 xvfb-run -a npm test`: 889 passing, 1 pending; the native TreeView UI
   test passed. This uses an isolated VS Code test host, not the user's installed profile.
 - Kept 066 `ready`: its installed-extension smoke check is still outstanding, and todo 067 depends
   on this baseline.

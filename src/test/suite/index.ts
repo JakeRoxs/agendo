@@ -60,6 +60,34 @@ function toReportXml(testExecutions: TestExecution[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testExecutions version="1">\n${fileXml}\n</testExecutions>\n`;
 }
 
+/**
+ * Filters the globbed compiled test files to the base names listed in the
+ * AGENDO_TEST_INCLUDE environment variable (comma-separated). Used by the
+ * Windows CI job to run only the MCP IPC/diagnostics tests that exercise
+ * real named-pipe behavior; the full Linux suite runs without the variable.
+ * Unknown non-empty selections are rejected by `run()` instead of silently
+ * running zero tests; an absent or empty selection keeps the full suite.
+ */
+export function selectTestFiles(
+  files: string[],
+  include: string | undefined,
+): string[] {
+  if (!include) {
+    return files;
+  }
+
+  const names = include
+    .split(",")
+    .map((entry) => path.basename(entry.trim()))
+    .filter(Boolean);
+
+  if (names.length === 0) {
+    return files;
+  }
+
+  return files.filter((file) => names.includes(path.basename(file)));
+}
+
 export async function run(): Promise<void> {
   const projectRoot = path.resolve(__dirname, "../../..");
   const reportPath = path.resolve(projectRoot, "reports/test-results.xml");
@@ -72,7 +100,18 @@ export async function run(): Promise<void> {
   });
 
   const testsRoot = path.resolve(__dirname, "..");
-  const files = await glob("**/**.test.js", { cwd: testsRoot });
+  const globbed = await glob("**/**.test.js", { cwd: testsRoot });
+  const files = selectTestFiles(
+    globbed,
+    process.env.AGENDO_TEST_INCLUDE,
+  );
+
+  if (files.length === 0) {
+    throw new Error(
+      `AGENDO_TEST_INCLUDE matched no compiled test files in ${testsRoot}. ` +
+        `Check the selection and recompile (npm run compile).`,
+    );
+  }
 
   for (const f of files) {
     mocha.addFile(path.resolve(testsRoot, f));

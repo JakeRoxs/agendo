@@ -69,7 +69,7 @@ module.exports.run = function run() {
 
 async function main() {
   const testHome = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-test-home-"));
-  const uiE2EEnabled = process.env.AGENTO_UI_E2E === "1";
+  const uiE2EEnabled = process.env.AGENDO_UI_E2E === "1";
   const projectRoot = path.resolve(__dirname, "../..");
   let fixtureRoot: string | undefined;
   let uiRunnerPath: string | undefined;
@@ -92,8 +92,15 @@ async function main() {
       COPILOT_HOME: path.join(testHome, ".copilot"),
     };
 
+    // Forward the focused-test selection to the extension host so the
+    // Windows CI job can run a subset of the suite (see selectTestFiles).
+    const testInclude = process.env.AGENDO_TEST_INCLUDE;
+    if (testInclude) {
+      baseTestsEnv.AGENDO_TEST_INCLUDE = testInclude;
+    }
+
     // Phase A: full suite in an empty (no-folder) window. The UI test stays
-    // skipped because AGENTO_UI_E2E/AGENTO_UI_CDP_PORT are not injected.
+    // skipped because AGENDO_UI_E2E/AGENDO_UI_CDP_PORT are not injected.
     await runTests({
       extensionDevelopmentPath,
       extensionTestsPath,
@@ -128,9 +135,9 @@ async function main() {
       ],
       extensionTestsEnv: {
         ...baseTestsEnv,
-        AGENTO_UI_E2E: "1",
-        AGENTO_UI_FIXTURE_ROOT: fixtureRoot,
-        AGENTO_UI_CDP_PORT: String(cdpPort),
+        AGENDO_UI_E2E: "1",
+        AGENDO_UI_FIXTURE_ROOT: fixtureRoot,
+        AGENDO_UI_CDP_PORT: String(cdpPort),
       },
     });
   } catch (err) {
