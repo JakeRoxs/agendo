@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "066"
 tags: [canvas, settings, configuration, ux]
@@ -52,7 +52,7 @@ Leave untouched:
 - [x] Skill and canvas update sections are unchanged
 - [x] Extension tests and canvas tests pass
 - [x] Lint clean
-- [ ] Rebuilt-extension smoke check confirms actual workspace/user settings persist and both boards reflect visibility changes in the user's VS Code session
+- [x] Rebuilt-extension smoke check confirms actual workspace/user settings persist and both boards reflect visibility changes in the user's VS Code session
 
 ## Technical Details
 
@@ -67,9 +67,8 @@ Leave untouched:
 
 ## Resume Context
 
-**Current state:** Consolidated editable Settings and independent board column visibility controls are implemented. Toolbar Hidden/Show controls are removed; per-column Hide shortcuts remain. Native fallback and command palette can open the same Settings canvas. All automated tests and production bundles pass; browser-fixture saves and narrow layout pass. Installed-extension verification is still outstanding.
 
-**Next step:** Rebuild/reload the extension used by VS Code. Verify a workspace preference and a global default persist, then hide/restore columns in each board independently using Settings. Confirm native fallback Settings navigation if that path is used; only then mark completed.
+Installed-extension smoke check passed: workspace and global settings persisted after reload, and visibility preferences remained independent across the Todos and Code Scanning boards. All acceptance criteria are verified. Separate board-toolbar polish is being handled under the board UI work; it does not block this Settings canvas todo.
 
 ## Work Log
 
@@ -135,3 +134,10 @@ Leave untouched:
 **Learnings:**
 
 - None yet
+
+
+### 2026-12-25T23:27:40.781Z
+
+User verified the updated extension in VS Code: workspace and global settings persist after reload, and Todos/Code Scanning board visibility preferences remain independent. The installed-extension smoke criterion is met; separate UI polish findings were reported for board toolbar layout.
+
+req:066-installed-settings-smoke-2026-12-25

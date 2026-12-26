@@ -70,7 +70,10 @@ function fixture(root) {
       cardAccent: 'priority',
       terminalCardLimit: 'all',
       grouping: 'none',
-      cardFields: [],
+      cardFields: [
+        { field: 'id', label: 'ID', visible: true },
+        { field: 'key', label: 'Key', visible: true },
+      ],
       columnSorts: {},
       wipLimits: {},
       sections: null,
@@ -90,18 +93,23 @@ async function launchChromium() {
   return chromium.launch({ channel: 'chrome' });
 }
 
-test('board toolbar uses distinct icons for Card Settings vs Settings and About', () => {
+test('board toolbar uses gear icons for both settings buttons with coherent labels', () => {
   const html = readFileSync(new URL('../board.html', import.meta.url), 'utf8');
   // Card settings toggle retains the gear icon.
   assert.match(html, /settingsToggle\.innerHTML\s*=.*M12 8a4 4 0 1 0 0 8/);
-  // Settings/About link uses an info-circle icon, not the same gear.
-  assert.match(html, /settingsLink\.innerHTML\s*=.*circle cx="12" cy="12" r="10"/);
+  // Settings link now uses the same gear icon as the todo canvas (not info-circle).
+  assert.match(html, /settingsLink\.innerHTML\s*=.*circle cx="12" cy="12" r="3"/);
+  assert.doesNotMatch(html, /settingsLink\.innerHTML\s*=.*circle cx="12" cy="12" r="10"/);
+  // Accessible name stays "Settings and About" for screen readers.
   assert.match(html, /settingsLink\.setAttribute\("aria-label", "Settings and About"\)/);
+  // Visible label is "Settings" (matching the todo canvas), not "Settings and About".
+  assert.match(html, /settingsLink\.innerHTML\s*=.*<span>Settings<\/span>/);
+  assert.doesNotMatch(html, /settingsLink\.innerHTML\s*=.*<span>Settings and About<\/span>/);
   // The two icon assignments are on different elements.
   const gearIdx = html.indexOf('settingsToggle.innerHTML');
-  const infoIdx = html.indexOf('settingsLink.innerHTML');
-  assert.ok(gearIdx >= 0 && infoIdx >= 0, 'both toolbar buttons must exist');
-  assert.notStrictEqual(gearIdx, infoIdx);
+  const linkIdx = html.indexOf('settingsLink.innerHTML');
+  assert.ok(gearIdx >= 0 && linkIdx >= 0, 'both toolbar buttons must exist');
+  assert.notStrictEqual(gearIdx, linkIdx);
 });
 
 test('board toolbar keeps nav and actions on the top row; omnibox drops only when needed', async t => {
@@ -273,6 +281,232 @@ test('board toolbar keeps nav and actions on the top row; omnibox drops only whe
 
     await page.close();
   }
+});
+
+// Wide-width regression: the board omnibox must fill the flexible middle
+// column between navigation and actions, and the card settings panel must
+// span the full content width instead of a 400px cap.
+test('board omnibox fills the middle column and settings panel spans full width at wide viewports', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agendo-wide-board-'));
+  const { entry } = fixture(root);
+  await listen(entry);
+  t.after(async () => {
+    await new Promise(resolve => entry.server.close(resolve));
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const browser = await launchChromium().catch(() => null);
+  if (!browser) {
+    t.skip('No Chromium browser available to Playwright (run `npx playwright install chromium`)');
+    return;
+  }
+  t.after(() => browser.close());
+
+  const page = await browser.newPage();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(entry.url);
+  await page.waitForSelector('[data-omnibox-input]');
+
+  const metrics = await page.evaluate(() => {
+    const toolbar = document.querySelector('.canvas-toolbar');
+    const navButtons = [...document.querySelectorAll('.history-controls>button[data-nav]')];
+    const navRect = navButtons[0]?.getBoundingClientRect();
+    const omnibox = document.querySelector('[data-omnibox-input]');
+    const omniboxRect = omnibox?.getBoundingClientRect();
+    const toolbarEl = document.querySelector('.board-page #toolbar');
+    const toolbarRect = toolbarEl?.getBoundingClientRect();
+    const settingsPanel = document.querySelector('.settings-panel');
+    const settingsStyle = settingsPanel ? getComputedStyle(settingsPanel) : null;
+    const isGrid = toolbar && getComputedStyle(toolbar).display === 'grid';
+    const gridCols = toolbar ? getComputedStyle(toolbar).gridTemplateColumns.split(' ').length : 0;
+
+    return {
+      isGrid,
+      gridColCount: gridCols,
+      omniboxInputWidth: omniboxRect ? Math.round(omniboxRect.width) : 0,
+      omniboxOnNavRow: navRect && omniboxRect && Math.abs(navRect.top - omniboxRect.top) < 20,
+      omniboxWithinToolbar: navRect && toolbarRect && omniboxRect &&
+        omniboxRect.left >= navRect.left - 2 && omniboxRect.right <= toolbarRect.right + 2,
+      settingsPanelMaxWidth: settingsStyle ? settingsStyle.maxWidth : 'none',
+      viewportWidth: document.documentElement.clientWidth,
+    };
+  });
+
+  assert.ok(metrics.isGrid, `Board toolbar should use grid at 1280px`);
+  assert.strictEqual(metrics.gridColCount, 3, `Board toolbar should have 3 grid columns at 1280px`);
+  assert.ok(
+    metrics.omniboxOnNavRow,
+    `Omnibox is not on the same row as nav buttons at 1280px`
+  );
+  assert.ok(
+    metrics.omniboxWithinToolbar,
+    `Omnibox is not within the toolbar bounds at 1280px`
+  );
+  // The omnibox should fill most of the middle column at wide widths.
+  assert.ok(
+    metrics.omniboxInputWidth > 200,
+    `Omnibox is only ${metrics.omniboxInputWidth}px at 1280px (should fill middle column)`
+  );
+  // The settings panel should have no max-width cap.
+  assert.notStrictEqual(
+    metrics.settingsPanelMaxWidth,
+    '400px',
+    `Settings panel still has max-width: 400px at 1280px`
+  );
+
+  await page.close();
+});
+
+// CSS-level guard: the settings panel must use width: 100% (not max-width: 400px)
+// so it spans the available content width.
+test('settings panel CSS spans full content width without a 400px cap', () => {
+  const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.board-page \.settings-panel\s*\{[^}]*width:\s*100%/,
+    'Settings panel should have width: 100%'
+  );
+  assert.doesNotMatch(
+    css,
+    /\.board-page \.settings-panel\s*\{[^}]*max-width:\s*400px/,
+    'Settings panel should not have max-width: 400px'
+  );
+});
+
+// CSS-level guard: the settings panel must size its columns dynamically with
+// auto-fit/minmax rather than a fixed column count.
+test('settings panel uses auto-fit minmax columns without a fixed column count', () => {
+  const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.board-page \.settings-panel\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(\d+px,\s*100%\),\s*1fr\)\)/,
+    'Settings panel should use repeat(auto-fit, minmax(min(Npx, 100%), 1fr))'
+  );
+  assert.doesNotMatch(
+    css,
+    /\.board-page \.settings-panel\s*\{[^}]*grid-template-columns:\s*repeat\(\d+/,
+    'Settings panel should not hard-code a column count'
+  );
+});
+
+// Responsive grid regression: the Card settings panel must flow setting
+// controls and metadata rows into parallel auto-fit columns at wide widths
+// and collapse to a single column at narrow widths, without horizontal
+// overflow. Headings, hints, and the reset action span all columns at both
+// widths.
+test('settings panel flows controls into parallel columns when wide and collapses to one column when narrow', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agendo-settings-grid-'));
+  const { entry } = fixture(root);
+  await listen(entry);
+  t.after(async () => {
+    await new Promise(resolve => entry.server.close(resolve));
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const browser = await launchChromium().catch(() => null);
+  if (!browser) {
+    t.skip('No Chromium browser available to Playwright (run `npx playwright install chromium`)');
+    return;
+  }
+  t.after(() => browser.close());
+
+  async function measureAt(width) {
+    const page = await browser.newPage();
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(entry.url);
+    await page.waitForSelector('[data-omnibox-input]');
+    // Open the Card settings panel (toggle label is "Card settings" while closed).
+    await page.locator('button[aria-label="Card settings"]').click();
+    await page.locator('.settings-panel:not([hidden])').waitFor({ timeout: 5_000 });
+
+    const metrics = await page.evaluate(() => {
+      const panel = document.querySelector('.settings-panel');
+      const panelRect = panel.getBoundingClientRect();
+      const colCount = getComputedStyle(panel).gridTemplateColumns.split(' ').filter(Boolean).length;
+      const controls = [...panel.querySelectorAll('.setting-control')].map(el => el.getBoundingClientRect());
+      const rows = [...panel.querySelectorAll('.setting-row')].map(el => el.getBoundingClientRect());
+      const titles = [...panel.querySelectorAll('.settings-section-title')].map(el => el.getBoundingClientRect());
+      const reset = panel.querySelector('.reset-settings')?.getBoundingClientRect();
+      // Spanned items align to the grid content box (inside border + padding),
+      // not the panel's border-box edge.
+      const cs = getComputedStyle(panel);
+      const contentLeft = panelRect.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+      const contentRight = panelRect.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+      const parallel = controls.some((a, i) =>
+        controls.slice(i + 1).some(b => Math.abs(a.top - b.top) < 2 && Math.abs(a.left - b.left) > 2));
+      const stacked = controls.length > 1
+        && controls.every(r => Math.abs(r.left - controls[0].left) < 2)
+        && new Set(controls.map(r => Math.round(r.top))).size > 1;
+      const spansFull = rect => rect
+        && Math.abs(rect.left - contentLeft) < 2
+        && Math.abs(rect.right - contentRight) < 2;
+      return {
+        colCount,
+        panelWidth: Math.round(panelRect.width),
+        controlCount: controls.length,
+        rowCount: rows.length,
+        parallel,
+        stacked,
+        titleSpans: titles.length > 0 && titles.every(spansFull),
+        resetSpans: spansFull(reset),
+        rowsFlow: rows.length > 0 && rows.every(r => r.width < panelRect.width - 4),
+        overflow: panel.scrollWidth - panel.clientWidth,
+      };
+    });
+    await page.close();
+    return metrics;
+  }
+
+  const wide = await measureAt(1280);
+  assert.ok(wide.controlCount > 4, 'fixture should render many setting controls');
+  assert.ok(wide.rowCount >= 2, 'fixture should render metadata rows');
+  assert.ok(
+    wide.colCount >= 2,
+    `Wide panel (${wide.panelWidth}px) should use multiple columns, got ${wide.colCount}`
+  );
+  assert.ok(
+    wide.parallel,
+    `Wide panel: setting controls should occupy parallel columns (${wide.colCount} columns)`
+  );
+  assert.ok(
+    wide.rowsFlow,
+    'Wide panel: metadata rows should flow into columns instead of spanning'
+  );
+  assert.ok(
+    wide.titleSpans,
+    'Wide panel: section headings should span all columns'
+  );
+  assert.ok(
+    wide.resetSpans,
+    'Wide panel: reset button should span all columns'
+  );
+  assert.ok(
+    wide.overflow <= 1,
+    `Wide panel overflows horizontally by ${wide.overflow}px`
+  );
+
+  const narrow = await measureAt(480);
+  assert.strictEqual(
+    narrow.colCount,
+    1,
+    `Narrow panel (${narrow.panelWidth}px) should collapse to one column, got ${narrow.colCount}`
+  );
+  assert.ok(
+    narrow.stacked,
+    'Narrow panel: controls should stack in a single column'
+  );
+  assert.ok(
+    narrow.titleSpans,
+    'Narrow panel: section headings should span the single column'
+  );
+  assert.ok(
+    narrow.resetSpans,
+    'Narrow panel: reset button should span the single column'
+  );
+  assert.ok(
+    narrow.overflow <= 1,
+    `Narrow panel overflows horizontally by ${narrow.overflow}px`
+  );
 });
 
 // Browser regression for the todo-detail canvas toolbar. The shared toolbar

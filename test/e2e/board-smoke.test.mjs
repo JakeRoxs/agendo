@@ -453,7 +453,7 @@ describe('canvas board browser smoke', () => {
       assert.ok(boardInvariants.hasHistoryNav, 'board toolbar should contain the shared history navigation');
       assert.ok(boardInvariants.stylesheetLoaded, 'board should load the shared /page.css rules');
       assert.ok(/board-toolbar-button|settings-toggle/.test(boardInvariants.buttonClass), 'toolbar buttons should use shared board classes');
-      assert.strictEqual(boardInvariants.toolbarGap, '12px', 'shared .canvas-toolbar gap should apply');
+      assert.strictEqual(boardInvariants.toolbarGap, '8px', 'board toolbar grid gap should match the shared grid layout');
       assert.strictEqual(boardInvariants.buttonMinHeight, '32px', 'shared button min-height should apply');
 
       // Visual parity: the board toolbar should match the todo canvas toolbar height.

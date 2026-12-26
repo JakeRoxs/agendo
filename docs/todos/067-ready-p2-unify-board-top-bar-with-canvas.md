@@ -27,7 +27,7 @@ The board view (`board.html` + `board.mjs`) renders its top bar with inline `<st
 - [x] Board navigation is inside the same toolbar as action buttons (not a separate div)
 - [x] Board loads `/page.css` instead of inline toolbar styles (native fallback embeds the same stylesheet)
 - [x] Board-specific settings panel no longer uses inline styles that conflict with `page.css`
-- [ ] Rebuilt-extension visual check confirms both board top bars match canvas top bar height, spacing, and button styling in VS Code
+- [x] Rebuilt-extension visual check confirms both board top bars match canvas top bar height, spacing, and button styling in VS Code
 - [x] All canvas and extension tests pass
 
 ## Technical Details
@@ -38,9 +38,8 @@ The board view (`board.html` + `board.mjs`) renders its top bar with inline `<st
 
 ## Resume Context
 
-**Current state:** Both boards share `.canvas-toolbar`, navigation markup, action-button styling, and scoped board rules in `page.css`. HTTP permits the same-origin stylesheet; native fallback embeds the identical CSS. The missing grid/card rules and malformed HTML are repaired. Automated suites and browser-fixture checks pass; rebuilt-extension visual comparison remains outstanding.
 
-**Next step:** Rebuild/reload the extension and compare real regular/scanning board headers with todo/group headers in VS Code, including history and scoped actions. Keep ready until this installed-host visual check passes.
+User confirmed the rebuilt extension's board Settings controls and top bars look good after label/icon unification. All automated checks pass and the installed-host visual check is verified. All acceptance criteria are met.
 
 ## Work Log
 
@@ -88,3 +87,24 @@ The board view (`board.html` + `board.mjs`) renders its top bar with inline `<st
 **Learnings:**
 
 - None yet
+
+
+### 2026-12-25T23:43:40.396Z
+
+User smoke-tested the installed extension and reported that the board Settings and About button's label/icon differ from the todo canvas Settings control. A UI fix is in progress; visual-parity criterion remains unmet until the user rechecks.
+
+req:067-user-smoke-toolbar-findings-2026-12-25
+
+
+### 2026-12-25T23:47:10.148Z
+
+Changed board Settings action to show the same gear icon and visible Settings label as todo canvas. Canvas tests 502/502, browser E2E 10/10, asset validation, and diff check pass. Awaiting user's installed-host visual recheck before completion.
+
+req:067-settings-control-parity-fix-tests-2026-12-25
+
+
+### 2026-12-25T23:53:48.305Z
+
+User confirmed the rebuilt extension looks good after the board Settings label/icon was unified with the todo canvas. Canvas tests passed 502/502 and browser E2E passed 10/10.
+
+req:067-installed-visual-check-confirmed-2026-12-25

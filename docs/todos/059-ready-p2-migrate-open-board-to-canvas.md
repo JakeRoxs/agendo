@@ -25,13 +25,12 @@ The board opens in a separate VS Code webview panel, duplicating the board rende
 - [x] All extension tests pass
 - [x] Lint passes
 - [x] Extension bundles successfully
-- [ ] Rebuilt-extension smoke check verifies both board scopes, filters, card actions, return navigation, and narrow-width layout in the installed VS Code host
+- [x] Rebuilt-extension smoke check verifies both board scopes, filters, card actions, return navigation, and narrow-width layout in the installed VS Code host
 
 ## Resume Context
 
-**Current state:** Board and digest commands route through the canvas viewer. Status filters hide nonmatching sections and temporarily reveal matching sections even if manually hidden; clearing filters reapplies saved visibility. Clear Filters only appears while a filter is active. Board toolbar uses the shared omnibox without a duplicate Search button, and toolbar actions compact before the omnibox wraps. Automated coverage is in place; installed-extension verification remains outstanding.
 
-**Next step:** Rebuild/reload the extension used by VS Code and smoke test both board scopes with real workspace data: status filtering, Clear Filters visibility, saved hidden sections, card actions, return-to-board, and narrow-width toolbar behavior. Browser-fixture tests do not verify the user's installed extension.
+User confirmed the rebuilt extension looks good after the omnibox and Card settings panel fixes. The installed-host smoke checklist and all automated validation passed. All acceptance criteria are verified.
 
 ## Work Log
 
@@ -153,3 +152,24 @@ The board opens in a separate VS Code webview panel, duplicating the board rende
 
 - Digest migration followed the same pattern as board: add view kind, create renderer, wire action, update command
 - The digest renderer polls for updates every 5 seconds, similar to the board's refresh pattern
+
+
+### 2026-12-25T23:43:40.391Z
+
+User smoke-tested the installed extension and found the board omnibox does not fill the available space between navigation and right-side actions, and the Card settings panel is constrained to partial width. A UI fix is in progress; the installed-host criterion remains unmet until the user rechecks.
+
+req:059-user-smoke-toolbar-findings-2026-12-25
+
+
+### 2026-12-25T23:47:10.147Z
+
+Changed board toolbar to a flexible 3-column grid at wide widths and made Card settings panel full-content width. `npm run test:canvas` passed 502/502, `npm run test:e2e` passed 10/10, asset validation and diff check passed. Awaiting user's installed-host recheck before completion.
+
+req:059-toolbar-layout-fix-tests-2026-12-25
+
+
+### 2026-12-25T23:53:48.302Z
+
+User confirmed the rebuilt extension looks good after the omnibox and Card settings panel width fixes; the installed-host smoke checklist is accepted. Canvas tests passed 502/502 and browser E2E passed 10/10.
+
+req:059-installed-smoke-confirmed-2026-12-25

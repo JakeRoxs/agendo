@@ -295,6 +295,26 @@ body.board-page { color-scheme: dark; color: var(--vscode-foreground, #d4d4d4); 
    canvas toolbar container is ≤360px, at which point the action group no
    longer fits comfortably. At 345px viewport the container is 305px, so
    labels are hidden. At 420px the container is 380px, so labels reappear. */
+
+/* Wide-viewport grid: 3-column layout with omnibox in the flexible middle
+   column. Mirrors the shared .canvas-toolbar:has(.toolbar-actions) grid so
+   the omnibox fills the space between nav and actions. Below 641px the
+   narrow-breakpoint media queries take over. */
+@media (min-width: 641px) {
+  .board-page .canvas-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 8px;
+    align-items: center;
+    position: relative;
+  }
+  .board-page .history { display: contents; }
+  .board-page .history-controls { grid-column: 1; grid-row: 1; }
+  .board-page .omnibox { grid-column: 2; grid-row: 1; }
+  .board-page #toolbar { grid-column: 3; grid-row: 1; justify-self: end; }
+}
+
 @media (max-width: 640px) {
   .board-page .canvas-toolbar {
     display: grid;
@@ -336,7 +356,23 @@ body.board-page { color-scheme: dark; color: var(--vscode-foreground, #d4d4d4); 
 @media (max-width: 120px) {
   body.board-page { padding: 4px; }
 }
-.board-page .settings-panel { background: var(--vscode-editor-background, #252526); border: 1px solid var(--vscode-panel-border, #444); border-radius: 6px; margin: 0 0 10px auto; max-width: 400px; padding: 10px; }
+.board-page .settings-panel {
+  background: var(--vscode-editor-background, #252526);
+  border: 1px solid var(--vscode-panel-border, #444);
+  border-radius: 6px;
+  margin: 0 0 10px 0;
+  padding: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 10px 16px;
+}
+/* Headings, hints, and the reset action span every column; setting controls
+   and metadata rows flow into the auto-fit columns so the panel scales with
+   available width instead of using a fixed column count. */
+.board-page .settings-panel > :is(.settings-title, .settings-hint, .settings-section-title, .reset-settings) { grid-column: 1 / -1; margin: 0; }
+.board-page .settings-panel .setting-control { margin: 0; }
 .board-page .settings-panel[hidden] { display: none; }
 .board-page .settings-title { font-size: 0.95em; font-weight: 600; margin-bottom: 2px; }
 .board-page .settings-hint { color: var(--vscode-descriptionForeground, #aaa); font-size: 0.8em; margin-bottom: 8px; }
