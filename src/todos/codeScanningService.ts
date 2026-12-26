@@ -766,7 +766,7 @@ export async function fetchCodeQL(
   );
   const scope = repoOutput.trim();
   if (!/^[\w.-]+\/[\w.-]+$/.test(scope)) {
-    throw new Error("Unable to determine the GitHub repository from gh.");
+    throw new TypeError("Unable to determine the GitHub repository from gh.");
   }
 
   const fetchAlerts = async (state: string): Promise<ScanningFinding[]> => {
@@ -860,7 +860,7 @@ export async function fetchCodeQLBranchAnalysisStatus(
   );
   const scope = repoOutput.trim();
   if (!/^[\w.-]+\/[\w.-]+$/.test(scope)) {
-    throw new Error("Unable to determine the GitHub repository from gh.");
+    throw new TypeError("Unable to determine the GitHub repository from gh.");
   }
   const query = new URLSearchParams({
     ref: `refs/heads/${branch}`,
@@ -874,7 +874,7 @@ export async function fetchCodeQLBranchAnalysisStatus(
     );
     const analyses = JSON.parse(stdout) as unknown;
     if (!Array.isArray(analyses)) {
-      throw new Error("Unexpected GitHub code-scanning analyses response.");
+      throw new TypeError("Unexpected GitHub code-scanning analyses response.");
     }
     return analyses.length > 0 ? "analyzed" : "not_analyzed";
   } catch {

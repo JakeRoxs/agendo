@@ -1147,6 +1147,52 @@ async function checkBranchEvidence(
   }
 }
 
+async function selectMcpImportBranch(
+  source: ScanningSource,
+  workspacePath: string,
+  savedBranch: string | undefined,
+  savedSelection: ScanningSelection,
+): Promise<{
+  selection: ScanningSelection;
+  branchFallback?: ScanningImportBranchFallback;
+}> {
+  const currentBranch = await detectCurrentGitBranch(workspacePath);
+  if (currentBranch === undefined) {
+    return {
+      selection: savedSelection,
+      branchFallback: {
+        usedBranch: savedBranch,
+        reason:
+          "Could not determine the workspace's current Git branch; the saved import configuration was used.",
+        code: "branch_detection_unavailable",
+      },
+    };
+  }
+  if (currentBranch === savedBranch) return { selection: savedSelection };
+
+  const evidence = await checkBranchEvidence(source, workspacePath, currentBranch, savedSelection);
+  if (evidence === "analyzed") {
+    return {
+      selection: { ...savedSelection, branch: { label: currentBranch, branch: currentBranch } },
+    };
+  }
+  if (evidence === "not_analyzed") {
+    return {
+      selection: savedSelection,
+      branchFallback: {
+        requestedBranch: currentBranch,
+        usedBranch: savedBranch,
+        reason: `The scanner has no analysis for branch "${currentBranch}"; the saved import configuration was used.`,
+        code: "scanner_branch_not_analyzed",
+      },
+    };
+  }
+  throw new ScanningImportError(
+    "scanner_failed",
+    "Scanner import failed; verify saved configuration and authentication, then retry.",
+  );
+}
+
 /**
  * Headless MCP entrypoint. The caller supplies only a source and the resolved
  * registered workspace root; configuration and credentials are read from the
@@ -1214,46 +1260,12 @@ export async function runScanningImportForMcp(
   }
 
   const savedSelection = await selectionFromSavedConfig(savedConfig.value, context);
-
-  // Current-branch-first: detect the workspace's Git branch and try it when
-  // the scanner can confirm an applicable analysis exists. Branch-unavailability
-  // evidence falls back to the saved configuration with a structured notice;
-  // non-branch failures propagate unchanged.
-  let selection = savedSelection;
-  let branchFallback: ScanningImportBranchFallback | undefined;
-  const currentBranch = await detectCurrentGitBranch(descriptor.folder.uri.fsPath);
-  const savedBranch = savedConfig.value.branch;
-
-  if (currentBranch === undefined) {
-    branchFallback = {
-      usedBranch: savedBranch,
-      reason:
-        "Could not determine the workspace's current Git branch; the saved import configuration was used.",
-      code: "branch_detection_unavailable",
-    };
-  } else if (currentBranch !== savedBranch) {
-    const evidence = await checkBranchEvidence(
-      request.source,
-      descriptor.folder.uri.fsPath,
-      currentBranch,
-      savedSelection,
-    );
-    if (evidence === "analyzed") {
-      selection = { ...savedSelection, branch: { label: currentBranch, branch: currentBranch } };
-    } else if (evidence === "not_analyzed") {
-      branchFallback = {
-        requestedBranch: currentBranch,
-        usedBranch: savedBranch,
-        reason: `The scanner has no analysis for branch "${currentBranch}"; the saved import configuration was used.`,
-        code: "scanner_branch_not_analyzed",
-      };
-    } else {
-      throw new ScanningImportError(
-        "scanner_failed",
-        "Scanner import failed; verify saved configuration and authentication, then retry.",
-      );
-    }
-  }
+  const { selection, branchFallback } = await selectMcpImportBranch(
+    request.source,
+    descriptor.folder.uri.fsPath,
+    savedConfig.value.branch,
+    savedSelection,
+  );
 
   let execution: Awaited<ReturnType<typeof executeScanningImport>>;
   try {
