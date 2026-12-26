@@ -29,16 +29,47 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Revision:** 126b76fa36d1cd4e28298770b8705e8f3ca23e13
 
-**Lanes:** dev (rev 33cebd98c184055287a39234eee6bb03f9d89e70, scan 141052882), main (rev 126b76fa36d1cd4e28298770b8705e8f3ca23e13, scan 141080536)
-
 **Scan verification:** Full-project scan 141080536 completed at 2026-12-20T03:50:56.497Z for revision 126b76fa36d1cd4e28298770b8705e8f3ca23e13.
 
-All findings across 2 lane(s). This retrieves existing scanner results, not a new analysis.
+3 reported; 0 not returned. This retrieves existing scanner results, not a new analysis.
+
+### Affected Locations
+
+#### Package: npm:jszip@3.10.2
+
+**Rule:** policy\_flag
+
+**Problem:** Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.
+
+**Severity:** info
+
+[View finding licensing:24188927](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188927?revisionScanId=141080536>)
+
+#### Package: npm:jszip@3.10.2
+
+**Rule:** policy\_flag
+
+**Problem:** Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.
+
+**Severity:** info
+
+[View finding licensing:24188935](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188935?revisionScanId=141080536>)
+
+#### Package: npm:jszip@3.10.2
+
+**Rule:** vulnerability
+
+**Problem:** Ignored in FOSSA: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal') JSZip 3.8.0 through 3.10.2 contains a path traversal vulnerability in loadAsync because utils.resolve fails to sanitize backslash-separated and absolute entry names. Attackers can supply crafted archives with names like ..\\..\\evil.txt or absolute paths to write files outside the extraction directory when applications use path.join or path.resolve.
+
+**Severity:** low
+
+[View finding vulnerability:24280459](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/vulnerability/24280459?revisionScanId=141080536>)
+
 <!-- agendo:scan-snapshot
-{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","target":"npm:jszip","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"licensing:24188927","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188927?revisionScanId=141080536","ignored":true,"returned":true},{"id":"licensing:24188935","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188935?revisionScanId=141080536","ignored":true,"returned":true},{"id":"vulnerability:24280459","rule":"vulnerability","severity":"low","message":"Ignored in FOSSA: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')\n\nJSZip 3.8.0 through 3.10.2 contains a path traversal vulnerability in loadAsync because utils.resolve fails to sanitize backslash-separated and absolute entry names. Attackers can supply crafted archives with names like ..\\..\\evil.txt or absolute paths to write files outside the extraction directory when applications use path.join or path.resolve.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/vulnerability/24280459?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}
+{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:jszip","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"licensing:24188927","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188927?revisionScanId=141080536","ignored":true,"returned":true},{"id":"licensing:24188935","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188935?revisionScanId=141080536","ignored":true,"returned":true},{"id":"vulnerability:24280459","rule":"vulnerability","severity":"low","message":"Ignored in FOSSA: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')\n\nJSZip 3.8.0 through 3.10.2 contains a path traversal vulnerability in loadAsync because utils.resolve fails to sanitize backslash-separated and absolute entry names. Attackers can supply crafted archives with names like ..\\..\\evil.txt or absolute paths to write files outside the extraction directory when applications use path.join or path.resolve.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/vulnerability/24280459?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[]}
 -->
 <!-- agendo:scan-branches
-{"version":1,"lanes":[{"key":"b:dev","branch":"dev","incomplete":false,"snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"33cebd98c184055287a39234eee6bb03f9d89e70","target":"npm:jszip","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"141052882","scanType":"project","scannedAt":"2026-12-20T02:21:11.018Z","revision":"33cebd98c184055287a39234eee6bb03f9d89e70"},"findings":[{"id":"licensing:24188927","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/licensing/24188927?revisionScanId=141052882","ignored":true,"returned":true},{"id":"licensing:24188935","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/licensing/24188935?revisionScanId=141052882","ignored":true,"returned":true},{"id":"vulnerability:24280459","rule":"vulnerability","severity":"low","message":"Ignored in FOSSA: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')\n\nJSZip 3.8.0 through 3.10.2 contains a path traversal vulnerability in loadAsync because utils.resolve fails to sanitize backslash-separated and absolute entry names. Attackers can supply crafted archives with names like ..\\..\\evil.txt or absolute paths to write files outside the extraction directory when applications use path.join or path.resolve.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/vulnerability/24280459?revisionScanId=141052882","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}},{"key":"b:main","branch":"main","incomplete":false,"snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","target":"npm:jszip","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"licensing:24188927","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188927?revisionScanId=141080536","ignored":true,"returned":true},{"id":"licensing:24188935","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188935?revisionScanId=141080536","ignored":true,"returned":true},{"id":"vulnerability:24280459","rule":"vulnerability","severity":"low","message":"Ignored in FOSSA: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')\n\nJSZip 3.8.0 through 3.10.2 contains a path traversal vulnerability in loadAsync because utils.resolve fails to sanitize backslash-separated and absolute entry names. Attackers can supply crafted archives with names like ..\\..\\evil.txt or absolute paths to write files outside the extraction directory when applications use path.join or path.resolve.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/vulnerability/24280459?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}}]}
+{"version":1,"lanes":[{"key":"b:dev","branch":"dev","incomplete":false,"snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"33cebd98c184055287a39234eee6bb03f9d89e70","target":"npm:jszip","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"141052882","scanType":"project","scannedAt":"2026-12-20T02:21:11.018Z","revision":"33cebd98c184055287a39234eee6bb03f9d89e70"},"findings":[{"id":"licensing:24188927","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/licensing/24188927?revisionScanId=141052882","ignored":true,"returned":true},{"id":"licensing:24188935","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/licensing/24188935?revisionScanId=141052882","ignored":true,"returned":true},{"id":"vulnerability:24280459","rule":"vulnerability","severity":"low","message":"Ignored in FOSSA: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')\n\nJSZip 3.8.0 through 3.10.2 contains a path traversal vulnerability in loadAsync because utils.resolve fails to sanitize backslash-separated and absolute entry names. Attackers can supply crafted archives with names like ..\\..\\evil.txt or absolute paths to write files outside the extraction directory when applications use path.join or path.resolve.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/vulnerability/24280459?revisionScanId=141052882","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}},{"key":"b:main","branch":"main","snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:jszip","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"licensing:24188927","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188927?revisionScanId=141080536","ignored":true,"returned":true},{"id":"licensing:24188935","rule":"policy_flag","severity":"info","message":"Ignored in FOSSA: These packages contain code files that may require you to disclose your source code under a compatible license, unless they’re distributed and run as completely separate processes & packages.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/licensing/24188935?revisionScanId=141080536","ignored":true,"returned":true},{"id":"vulnerability:24280459","rule":"vulnerability","severity":"low","message":"Ignored in FOSSA: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')\n\nJSZip 3.8.0 through 3.10.2 contains a path traversal vulnerability in loadAsync because utils.resolve fails to sanitize backslash-separated and absolute entry names. Attackers can supply crafted archives with names like ..\\..\\evil.txt or absolute paths to write files outside the extraction directory when applications use path.join or path.resolve.","path":"npm:jszip@3.10.2","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/vulnerability/24280459?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[]}}]}
 --><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
@@ -59,31 +90,15 @@ All findings across 2 lane(s). This retrieves existing scanner results, not a ne
 
 ### 2026-12-23T00:33:55.607Z - Scanner import
 
+Scanner findings: 0 resolved, 3 ignored, 0 open, 0 unknown.
+
+### 2026-12-23T00:33:55.607Z - Scanner import
+
 Scanner findings: 0 resolved, 3 ignored, 0 open, 0 unknown. Status changed to backlogged. All outstanding findings have scanner-reported ignored disposition.
 
 ### 2026-12-13T23:07:38.006Z - Scanner import
 
 Scanner findings: 0 resolved, 0 open, 2 unknown.
-
-
-## Resume Context
-
-<!-- agendo:scan-resume:start -->
-**Current state:** Consolidated into one todo for `npm:jszip`. Lanes: dev (rev 33cebd98c184055287a39234eee6bb03f9d89e70, scan 141052882), main (rev 126b76fa36d1cd4e28298770b8705e8f3ca23e13, scan 141080536). All outstanding findings have scanner-reported ignored disposition.
-**Next step:** User triages the ignored findings; no scanner action pending.
-<!-- agendo:scan-resume:end -->
-
-## Merged Source History
-
-This todo consolidates 2 scanner todos for `npm:jszip`:
-- **fossa-004** (main, `npm:jszip@3.10.2`, backlogged, refreshed 2026-12-23T00:33:55.607Z)
-- **fossa-013** (dev, `npm:jszip@3.10.2`, backlogged, refreshed 2026-12-23T00:16:13.561Z)
-
-Original human-authored sections are preserved verbatim below for reversibility. Removing this section restores the original file set.
-
-### From fossa-013 — Work Log
-
-## Work Log
 
 ### 2026-12-23T00:16:13.561Z - Scanner import
 
@@ -115,6 +130,7 @@ Scanner findings: 0 resolved, 0 open, 2 unknown.
 
 ### From fossa-013 — Resume Context
 
+
 ## Resume Context
 
 <!-- agendo:scan-resume:start -->
@@ -124,9 +140,23 @@ Scanner findings: 0 resolved, 0 open, 2 unknown.
 
 ### From fossa-004 — Resume Context (superseded by consolidation)
 
-## Resume Context
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-23T00:33:55.607Z. Scanner findings: 0 resolved, 3 ignored, 0 open, 0 unknown.
+**Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
+<!-- agendo:scan-resume:end -->
 
 <!-- agendo:scan-resume:start -->
 **Current state:** Scanner results retrieved at 2026-12-23T00:33:55.607Z. Scanner findings: 0 resolved, 3 ignored, 0 open, 0 unknown.
 **Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
 <!-- agendo:scan-resume:end -->
+
+
+## Merged Source History
+
+This todo consolidates 2 scanner todos for `npm:jszip`:
+- **fossa-004** (main, `npm:jszip@3.10.2`, backlogged, refreshed 2026-12-23T00:33:55.607Z)
+- **fossa-013** (dev, `npm:jszip@3.10.2`, backlogged, refreshed 2026-12-23T00:16:13.561Z)
+
+Original human-authored sections are preserved verbatim below for reversibility. Removing this section restores the original file set.
+
+### From fossa-013 — Work Log

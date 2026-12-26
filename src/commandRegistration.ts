@@ -8,6 +8,7 @@ import { get, Settings, set, setDefault } from "./configuration";
 import { installMcpServer } from "./mcp/installServer";
 import { ScanningImportError } from "./mcp/scanningImportContract";
 import type {
+  ScanningImportBranchFallback,
   ScanningImportMcpRequest,
   ScanningImportMcpResult,
 } from "./mcp/scanningImportContract";
@@ -21,6 +22,7 @@ import type { CanvasViewer } from "./todos/canvasViewer";
 import {
   fetchCodeQL,
   fetchCodeQLBranches,
+  fetchCodeQLBranchAnalysisStatus,
   fetchSonarQube,
   fetchSonarQubeBranches,
   fetchSonarQubeCli,
@@ -41,7 +43,9 @@ import {
   fetchFossaFindings,
   fetchFossaProjectMetadata,
   fetchFossaScanEvidence,
+  FossaBranchUnavailableError,
 } from "./todos/fossaApi";
+import { detectCurrentGitBranch } from "./todos/gitBranch";
 import {
   compareVersions,
   isValidComponentVersion,
@@ -1089,11 +1093,71 @@ function selectionFromSavedConfig(
   })();
 }
 
+/** Per-source authoritative evidence for whether the scanner has an applicable
+ * analysis for a branch. Only `not_analyzed` triggers the saved-config
+ * fallback; `unknown` (auth, network, 5xx, malformed response) propagates as
+ * `scanner_failed` so an infrastructure error never silently falls back. */
+async function checkBranchEvidence(
+  source: ScanningSource,
+  workspacePath: string,
+  branch: string,
+  selection: ScanningSelection,
+): Promise<"analyzed" | "not_analyzed" | "unknown"> {
+  if (source === "fossa") {
+    if (!selection.fossa) return "unknown";
+    try {
+      await fetchFossaProjectMetadata(
+        FOSSA_SERVER,
+        selection.fossa.project,
+        selection.fossa.token,
+        undefined,
+        branch,
+      );
+      return "analyzed";
+    } catch (error) {
+      if (error instanceof FossaBranchUnavailableError) return "not_analyzed";
+      return "unknown";
+    }
+  }
+  if (source === "codeql") {
+    try {
+      return await fetchCodeQLBranchAnalysisStatus(workspacePath, branch);
+    } catch {
+      // Repository discovery, gh auth, and transport failures are not evidence
+      // that the branch has no analysis. Let the caller fail closed as a
+      // scanner error instead of falling back to the saved branch.
+      return "unknown";
+    }
+  }
+  // sonarqube: the project-branches list is the only authoritative per-branch
+  // signal available (CE exposes the main branch; EE exposes configured
+  // long-term branches). CLI configs route through the sonar CLI.
+  if (!selection.sonar) return "unknown";
+  try {
+    const branches = selection.sonar.cli
+      ? await fetchSonarQubeCliBranches(workspacePath, selection.sonar.server, selection.sonar.project)
+      : await fetchSonarQubeBranches(
+          selection.sonar.server,
+          selection.sonar.project,
+          selection.sonar.token,
+        );
+    return branches.branches.includes(branch) ? "analyzed" : "not_analyzed";
+  } catch {
+    return "unknown";
+  }
+}
+
 /**
  * Headless MCP entrypoint. The caller supplies only a source and the resolved
  * registered workspace root; configuration and credentials are read from the
  * extension's root-scoped workspaceState and SecretStorage. No UI prompts or
  * dialogs are used.
+ *
+ * Current-branch-first: the workspace's current Git branch is tried when the
+ * scanner confirms an applicable analysis exists. Branch-unavailability
+ * evidence (FOSSA typed error, CodeQL empty analyses, SonarQube branch not
+ * listed) falls back to the root's saved configuration with a structured
+ * notice. Non-branch failures propagate unchanged.
  */
 export async function runScanningImportForMcp(
   context: vscode.ExtensionContext,
@@ -1149,7 +1213,48 @@ export async function runScanningImportForMcp(
     );
   }
 
-  const selection = await selectionFromSavedConfig(savedConfig.value, context);
+  const savedSelection = await selectionFromSavedConfig(savedConfig.value, context);
+
+  // Current-branch-first: detect the workspace's Git branch and try it when
+  // the scanner can confirm an applicable analysis exists. Branch-unavailability
+  // evidence falls back to the saved configuration with a structured notice;
+  // non-branch failures propagate unchanged.
+  let selection = savedSelection;
+  let branchFallback: ScanningImportBranchFallback | undefined;
+  const currentBranch = await detectCurrentGitBranch(descriptor.folder.uri.fsPath);
+  const savedBranch = savedConfig.value.branch;
+
+  if (currentBranch === undefined) {
+    branchFallback = {
+      usedBranch: savedBranch,
+      reason:
+        "Could not determine the workspace's current Git branch; the saved import configuration was used.",
+      code: "branch_detection_unavailable",
+    };
+  } else if (currentBranch !== savedBranch) {
+    const evidence = await checkBranchEvidence(
+      request.source,
+      descriptor.folder.uri.fsPath,
+      currentBranch,
+      savedSelection,
+    );
+    if (evidence === "analyzed") {
+      selection = { ...savedSelection, branch: { label: currentBranch, branch: currentBranch } };
+    } else if (evidence === "not_analyzed") {
+      branchFallback = {
+        requestedBranch: currentBranch,
+        usedBranch: savedBranch,
+        reason: `The scanner has no analysis for branch "${currentBranch}"; the saved import configuration was used.`,
+        code: "scanner_branch_not_analyzed",
+      };
+    } else {
+      throw new ScanningImportError(
+        "scanner_failed",
+        "Scanner import failed; verify saved configuration and authentication, then retry.",
+      );
+    }
+  }
+
   let execution: Awaited<ReturnType<typeof executeScanningImport>>;
   try {
     execution = await executeScanningImport(
@@ -1168,14 +1273,16 @@ export async function runScanningImportForMcp(
     );
   }
 
+  // Persist the unchanged saved configuration; the current-branch selection is
+  // never written back.
   await context.workspaceState.update(savedConfig.key, savedConfig.value);
-  const { result, scan } = execution;
+  const { result } = execution;
   const outcomes = result.outcomes.slice(0, MAX_MCP_SCANNING_OUTCOMES);
+  const usedBranch = selection.branch.branch;
   return {
     source: request.source,
-    ...(scan.branch ?? savedConfig.value.branch
-      ? { branch: scan.branch ?? savedConfig.value.branch }
-      : {}),
+    ...(usedBranch !== undefined ? { branch: usedBranch } : {}),
+    ...(branchFallback ? { branchFallback } : {}),
     created: result.created,
     updated: result.updated,
     refreshed: result.refreshed,

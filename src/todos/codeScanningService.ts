@@ -834,6 +834,56 @@ export async function fetchCodeQL(
   };
 }
 
+/** Authoritative per-branch evidence for the current-branch-first import path.
+ *
+ * `GET /repos/{owner}/{repo}/code-scanning/analyses?ref=refs/heads/<branch>`
+ * enumerates the scanner's own analysis records for a ref. A 200 response
+ * with zero analyses is definitive: the scanner has never analyzed that ref,
+ * which is the branch-unavailability evidence needed to fall back to the root's
+ * saved configuration. Any other failure (403, 404 on the repository, 5xx,
+ * transport error) is NOT branch evidence and must propagate so the caller can
+ * report `scanner_failed` rather than silently falling back on an infra error.
+ *
+ * Note: the alerts endpoint cannot serve this role — zero alerts do not prove
+ * the absence of a scan.
+ */
+export type CodeQLBranchAnalysisStatus = "analyzed" | "not_analyzed" | "unknown";
+
+export async function fetchCodeQLBranchAnalysisStatus(
+  cwd: string,
+  branch: string,
+  run: GitHubRunner = runGitHub,
+): Promise<CodeQLBranchAnalysisStatus> {
+  const { stdout: repoOutput } = await run(
+    ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+    { cwd, timeout: 30_000 },
+  );
+  const scope = repoOutput.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(scope)) {
+    throw new Error("Unable to determine the GitHub repository from gh.");
+  }
+  const query = new URLSearchParams({
+    ref: `refs/heads/${branch}`,
+    tool_name: "CodeQL",
+    per_page: "1",
+  });
+  try {
+    const { stdout } = await run(
+      ["api", `repos/${scope}/code-scanning/analyses?${query}`],
+      { cwd, timeout: 30_000 },
+    );
+    const analyses = JSON.parse(stdout) as unknown;
+    if (!Array.isArray(analyses)) {
+      throw new Error("Unexpected GitHub code-scanning analyses response.");
+    }
+    return analyses.length > 0 ? "analyzed" : "not_analyzed";
+  } catch {
+    // gh exits non-zero on 403/404/5xx and transport failures; none of those
+    // is authoritative branch-unavailability evidence.
+    return "unknown";
+  }
+}
+
 type SonarCliRunner = (args: string[], cwd: string) => Promise<string>;
 
 async function runSonarCli(args: string[], cwd: string): Promise<string> {
@@ -1720,6 +1770,16 @@ function isEvidenceOnlyChange(
   );
 }
 
+/**
+ * Older imports persisted an empty `clearedIds` array; the current reconciler
+ * omits the key entirely when nothing was cleared. Normalizing both sides of
+ * the change comparison keeps a semantically empty clearance set from being
+ * reported as a material change forever.
+ */
+function normalizeSnapshotClearedIds(snapshot: ScanningSnapshot): ScanningSnapshot {
+  return { ...snapshot, clearedIds: snapshot.clearedIds ?? [] };
+}
+
 /** Persists the reconciled snapshot, preserving the previous retrieval
  * timestamp when the change is evidence-only or not material. */
 function persistSnapshot(
@@ -2073,13 +2133,15 @@ async function processImportGroup(
     !previous ||
     // Compare the persisted JSON shape, ignoring key order and scanner timestamps.
     !isDeepStrictEqual(
-      previous,
-      JSON.parse(
-        JSON.stringify({
-          ...snapshot,
-          retrievedAt: previous.retrievedAt,
-          analyzedAt: previous.analyzedAt,
-        }),
+      normalizeSnapshotClearedIds(previous),
+      normalizeSnapshotClearedIds(
+        JSON.parse(
+          JSON.stringify({
+            ...snapshot,
+            retrievedAt: previous.retrievedAt,
+            analyzedAt: previous.analyzedAt,
+          }),
+        ),
       ),
     );
   // A gate flip (closed -> open) can change established clearance without any
@@ -2831,12 +2893,12 @@ function resolveLaneSnapshot(input: {
   // Mirror v1 change detection exactly.
   const previousSnapshot = input.incomingRecord?.snapshot;
   const changed = !previousSnapshot || !isDeepStrictEqual(
-    previousSnapshot,
-    JSON.parse(JSON.stringify({
+    normalizeSnapshotClearedIds(previousSnapshot),
+    normalizeSnapshotClearedIds(JSON.parse(JSON.stringify({
       ...laneSnapshot,
       retrievedAt: previousSnapshot.retrievedAt,
       analyzedAt: previousSnapshot.analyzedAt,
-    })),
+    }))),
   );
   const clearedIdsChanged = !isDeepStrictEqual(clearedIds, previousSnapshot?.clearedIds ?? []);
   const evidenceOnlyChange = isEvidenceOnlyChange(changed, changes, clearedIdsChanged);

@@ -221,6 +221,21 @@ function parseBranchReferences(payload: Record<string, unknown>): FossaBranchRef
 }
 
 /**
+ * Thrown when FOSSA's project metadata carries no reference for the requested
+ * branch (and the branch is not the project default). The headless MCP
+ * importer uses this typed signal to distinguish "FOSSA has no analysis for
+ * this branch" — the authoritative evidence needed to fall back to the root's
+ * saved configuration — from other FOSSA failures (auth, network, malformed
+ * payloads), which must propagate.
+ */
+export class FossaBranchUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FossaBranchUnavailableError";
+  }
+}
+
+/**
  * Resolves the revision to scan for the requested ref. An explicit `ref` must
  * come from FOSSA's `references` metadata; only the default branch may fall
  * back to the project-wide `last_analyzed_revision`. Without this, selecting a
@@ -249,7 +264,7 @@ function resolveAnalyzedRevision(
   }
 
   const known = references.map((reference) => reference.name).join(", ");
-  throw new Error(
+  throw new FossaBranchUnavailableError(
     `FOSSA has no analyzed revision for branch "${ref}" of ${locator}. ` +
       (known
         ? `FOSSA reports analyzed branches: ${known}. Import one of those, or scan "${ref}" in FOSSA first.`

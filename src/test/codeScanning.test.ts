@@ -1909,6 +1909,80 @@ suite("native code scanning", () => {
     assert.strictEqual(afterDev.snapshot.scope, FOSSA_SCOPE);
   });
 
+  test("repeat identical FOSSA scan produces no writes and byte-stable content", async () => {
+    // The scanner reports the same pinned scan for an unchanged revision. A
+    // repeat import must be a pure no-op: no file write and byte-identical
+    // content. Retrieval timestamps and lifecycle labels must not churn.
+    const scan = { ...FOSSA_SCAN, scanId: "333", scannedAt: "2026-12-14T09:00:00.000Z" };
+    const options = { revision: "abc123def456", scan };
+    const finding = { ...TWO_FINDINGS[0] };
+    const first = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [finding], "package", options,
+    );
+    assert.strictEqual(first.outcomes[0].lifecycle.action, "created");
+    const todo = repository.getTodos()[0];
+    const before = await readText(todo.uri);
+
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [finding], "package", options,
+    );
+    assert.strictEqual(
+      second.outcomes[0].lifecycle.action,
+      "refreshed",
+      "an unchanged pinned scan must not report a material update",
+    );
+    assert.strictEqual(second.created, 0);
+    assert.strictEqual(second.updated, 0);
+    assert.strictEqual(second.refreshed, 1);
+    await repository.refresh();
+    const after = await readText(repository.getTodos()[0].uri);
+    assert.strictEqual(after, before, "repeat import of an identical scan must be byte-stable");
+  });
+
+  test("legacy clearedIds:[] snapshot does not churn on an unchanged scan", async () => {
+    // Older imports persisted an empty `clearedIds` array. The current
+    // reconciler omits the key entirely when no finding was cleared, so a
+    // naive deep-equal would report a change forever. Change detection must
+    // compare cleared IDs semantically, not by key presence.
+    await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "package",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    const todo = repository.getTodos()[0];
+    let content = await readText(todo.uri);
+    assert.ok(!/"clearedIds"/.test(content), "current reconciler omits empty clearedIds");
+    // Simulate a legacy persisted snapshot in both the v1 evidence block and
+    // every consolidated lane record.
+    content = content.replace(/"rules":\[\]/g, '"rules":[],"clearedIds":[]');
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(content, "utf8"));
+    await repository.refresh();
+
+    const result = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "package",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    assert.strictEqual(
+      result.outcomes[0].lifecycle.action,
+      "refreshed",
+      "a semantically empty clearedIds set must not look like a change",
+    );
+    assert.strictEqual(result.updated, 0);
+    assert.strictEqual(result.refreshed, 1);
+    await repository.refresh();
+    const normalized = await readText(repository.getTodos()[0].uri);
+    // The legacy empty set is normalized away on the first refresh; a second
+    // identical refresh must then be byte-stable.
+    const third = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "package",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    assert.strictEqual(third.outcomes[0].lifecycle.action, "refreshed");
+    assert.strictEqual(third.updated, 0);
+    assert.strictEqual(third.refreshed, 1);
+    await repository.refresh();
+    assert.strictEqual(await readText(repository.getTodos()[0].uri), normalized);
+  });
+
   test("consolidated empty refresh isolates lanes", async () => {
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
       branch: "main",

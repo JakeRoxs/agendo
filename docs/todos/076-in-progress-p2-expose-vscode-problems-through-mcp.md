@@ -92,10 +92,10 @@ The MCP server key is `agendo`; Kilo exposes the tool as `agendo_get_problems` a
 - [ ] The diagnostics bridge starts by default (setting defaults true), can be explicitly disabled, works on Linux and Windows local desktop VS Code, and reads the current published diagnostic snapshot on each request, including diagnostics published for unsaved edits.
 - [x] The tool supports workspace-relative file/directory filters, explicit multi-root folder selection, severity filtering, and a default limit of 100 capped at 500; invalid/out-of-scope paths are rejected.
 - [x] Results include selected workspace folder, ISO-8601 UTC capture time, filtered total, truncation metadata, POSIX-style relative paths, one-based start/end line and character positions (converting VS Code's zero-based API positions), severity, message, and optional source/code values; non-file diagnostics are excluded from the filesystem-path contract.
-- [ ] The extension bridge uses an explicit per-window Unix socket on Linux (short private directory; path under OS limits) and named pipe on Windows (per-user scope and random window token), validates request framing/size, handles stale owned endpoints without deleting active/unverified endpoints, and closes/cleans up its endpoint on deactivation. Linux is tested; actual Windows IPC/ACL and cleanup remain unverified on this host.
+- [ ] The extension bridge uses an explicit per-window Unix socket on Linux (short private directory; path under OS limits) and named pipe on Windows (per-user scope and random window token), validates request framing/size, handles stale owned endpoints without deleting active/unverified endpoints, and closes/cleans up its endpoint on deactivation. Linux is tested; hosted Windows CI now confirms named-pipe startup, request/response, opt-out, and disposal. Windows ACL/access-control behavior and stale-endpoint handling remain unverified.
 - [x] `get_problems` is added to the existing stdio MCP server, which reserves stdout for protocol messages, sends logs to stderr, bounds requests, and returns `editor_unavailable` when the configured extension host is unavailable.
 - [x] The existing generic MCP configuration command retains its prior `mcpServers` schema and includes the current endpoint; a separate Kilo command emits Kilo's `mcp`/`type: local` schema. Both use the installed server path, explain session-scoped regeneration/reconnection after window restart, and preserve normal Kilo per-agent permissions.
-- [ ] Tests cover severity/path filtering, multi-root requirements, invalid selectors, limits/truncation, serialization, Linux socket and Windows named-pipe security/cleanup, remote/web host refusal, unavailable editor behavior, and bridge disposal. Linux cases are covered; actual Windows named-pipe behavior remains untested.
+- [ ] Tests cover severity/path filtering, multi-root requirements, invalid selectors, limits/truncation, serialization, Linux socket and Windows named-pipe security/cleanup, remote/web host refusal, unavailable editor behavior, and bridge disposal. Linux cases and the Windows named-pipe lifecycle/round-trip tests pass; explicit Windows access-control coverage remains unverified.
 - [ ] End-to-end validation introduces a language-server diagnostic in an unsaved buffer, queries that file through at least one generic MCP client and Kilo, and confirms returned message and position match VS Code; closing the originating window makes the same call return `editor_unavailable`.
 
 ## Technical Details
@@ -122,9 +122,9 @@ The MCP server key is `agendo`; Kilo exposes the tool as `agendo_get_problems` a
 ## Resume Context
 
 
-**Current state:** Implementation is complete and Linux tests/build pass. Added a `windows-latest` extension-host CI job running `npm test`, including real named-pipe bridge tests; workflow YAML and diff checks pass, but hosted Windows execution is pending. Live unsaved-buffer queries through a generic MCP client and Kilo remain unverified.
+**Current state:** Implementation is complete; Linux tests/build pass, and hosted Windows run 51877761747 passed the named-pipe extension-host tests plus the build/test/package and SonarQube jobs. Live unsaved-buffer queries through a generic MCP client and Kilo remain unverified. Windows access-control and stale-endpoint handling also need explicit validation.
 
-**Next step:** Once Windows CI runs, inspect its actual named-pipe test results. In desktop VS Code, create an unsaved file diagnostic and query it through a generic MCP client and Kilo; then close that window and confirm the call returns `editor_unavailable`.
+**Next step:** In desktop VS Code, create an unsaved file diagnostic and query it through a generic MCP client and Kilo; then close that window and confirm the call returns `editor_unavailable`. Separately verify Windows pipe access control and stale-endpoint handling before checking those criteria.
 
 ## Work Log
 
@@ -223,3 +223,24 @@ The MCP server key is `agendo`; Kilo exposes the tool as `agendo_get_problems` a
 Added a Windows extension-host CI job in .github/workflows/ci.yml running npm test, which includes mcpProblems.test.ts against actual Windows named-pipe APIs. YAML parse and git diff --check pass. Hosted Windows execution is pending; this local Linux host cannot claim Windows runtime verification. User's unsaved-buffer MCP/Kilo end-to-end check also remains pending.
 
 req:windows-ci-coverage-added-2026-12-26
+
+
+### 2026-12-26 - Hosted Windows named-pipe validation
+
+**By:** Kilo
+
+**Actions:**
+
+- Verified GitHub Actions run [51877761747](https://github.com/JakeRoxs/agendo/actions/runs/51877761747), commit `42986358dc8fda8f4c8c44ad640de3f35d8f32f7`: the Windows extension-host test job passed, including the named-pipe test suite; the build/test/package and SonarQube jobs also passed.
+- Updated the remaining Windows validation notes. Named-pipe startup, IPC round-trip, opt-out, and disposal are now hosted-verified; unsaved-buffer MCP end-to-end behavior, explicit pipe access-control verification, and stale-endpoint handling remain open.
+
+**Validation:**
+
+- Hosted Windows extension-host test job: passed.
+- Hosted build, test, and package job: passed.
+- Hosted SonarQube analysis: passed.
+
+**Remaining:**
+
+- Verify live diagnostics from an unsaved buffer through a generic MCP client and Kilo, including `editor_unavailable` after closing the originating VS Code window.
+- Explicitly validate Windows named-pipe access control and stale-endpoint handling.

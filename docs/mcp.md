@@ -83,6 +83,11 @@ registered-root selector. The server never calls a scanner; it forwards a fixed 
 extension IPC bridge and returns the aggregate outcome. There are no URL, token, project-key, branch,
 or grouping inputs — those come from the saved import configuration in the extension.
 
+The result includes a `branch` field showing which branch was used. When the workspace's current Git
+branch has no scanner analysis, the importer falls back to the saved configuration and includes a
+`branchFallback` notice with the requested branch, the used branch, a human-readable reason, and a
+machine-readable `code` (`branch_detection_unavailable` or `scanner_branch_not_analyzed`).
+
 - Manual roots are refused with `manual_root_not_supported`
 - When the selected root is registered with a different VS Code window than the one that launched
   the server, the request fails closed with `editor_unavailable` rather than silently importing into

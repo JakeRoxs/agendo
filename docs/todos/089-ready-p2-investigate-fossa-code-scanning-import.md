@@ -106,9 +106,9 @@ An abridged vulnerability response illustrates the observed nested shape; other 
 ## Resume Context
 
 
-**Current state:** FOSSA imports and refreshes now resolve explicit branches from `references[]` and fail closed when a non-default branch has no authoritative revision. Regression coverage proves the `dev` reference revision is used instead of project-wide main revision. Compile, full tests, scoped lint, and diff check pass. Live authenticated schema confirmation and reimport are still pending; no scanner findings were cleared.
+**Current state:** The latest MCP import reused the root-scoped saved FOSSA configuration, which is pinned to `main`; the source-only MCP request cannot select a branch. It refreshed the `main` lane for 8 todos and reported 6 review-required. This is not a `dev` import or clearance. The existing `dev` lane snapshots remain separate; their latest recorded revision is `33cebd98`.
 
-**Next step:** Confirm `references[].name`/`revision_id` from the live FOSSA `dev` metadata response, then re-import the branch and verify revision `1db719a` before reconciling findings.
+**Next step:** In the owning desktop VS Code window, run `Agendo: Import Code Scanning`, choose FOSSA → Choose configuration → select branch `dev`, and complete the import. Then rerun MCP `import_scanning` and verify its returned branch and analyzed revision before reconciling any findings.
 
 ## Work Log
 
@@ -238,3 +238,17 @@ req:fossa-live-import-blocked-2026-12-14
 At the user's request, attempted `import_scanning(source: fossa)` for `/home/jake/repos/agendo` to refresh the saved FOSSA branch (expected dev). Agendo returned `editor_unavailable`: no VS Code diagnostics bridge is listening. No FOSSA request, snapshot update, or finding clearance occurred. To proceed, open this workspace in desktop VS Code with Agendo enabled, ensure the saved FOSSA import branch is dev, then retry the FOSSA import; verify returned branch and revision before reconciling findings.
 
 req:fossa-dev-import-bridge-unavailable-2026-12-26
+
+
+### 2026-12-26T01:45:48.727Z
+
+Retried `import_scanning(source: fossa)` for `/home/jake/repos/agendo` after the branch-resolution changes. The tool returned `branch: main` (not the required `dev`), updated/refreshed 8 todos, and reported 6 review-required; no dev verification or clearance is claimed. The tool accepts only source and workspace root, so this call could not request `dev`. Stop before another import until the saved FOSSA branch is set/confirmed as `dev`; then verify the returned branch and revision against expected `1db719a`.
+
+req:089-fossa-reimport-main-mismatch-2026-12-26
+
+
+### 2026-12-26T01:51:04.412Z
+
+Traced the branch mismatch. `runScanningImportForMcp` reads `agendo.codeScanningImportBySource.<encoded-root>.fossa` from VS Code workspaceState and `selectionFromSavedConfig` passes its saved branch without prompting. The MCP request has no branch field. The returned `main` therefore confirms the saved configuration is pinned to `main`; the interactive branch picker persists the selected/default branch for later MCP reuse. Repo evidence shows the `dev` lane remains separate at revision `33cebd98` (2026-12-23). Safe remediation: use the owning VS Code window's Import Code Scanning flow, choose FOSSA → Choose configuration → `dev`, then rerun MCP and verify branch/revision. No scanner call was made during this investigation.
+
+req:089-fossa-saved-main-root-cause-2026-12-26

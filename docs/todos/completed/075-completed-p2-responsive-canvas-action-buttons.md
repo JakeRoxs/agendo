@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: completed
 priority: p2
 issue_id: "075"
 tags: [canvas, responsive, ux]
@@ -26,9 +26,9 @@ Canvas action buttons currently take up space for both their icons and text labe
 ## Resume Context
 
 
-**Current state:** Responsive buttons and layout have automated coverage. The latest screenshot showed the full-label toolbar crowded, so the todo toolbar now drops its omnibox below the action row at ≤600px viewport width while keeping all action buttons on one line. Browser assertions cover 320, 345, 420, and 560px; canvas suite passes 500/500.
+**Current state:** Responsive todo/group and board toolbar controls have automated coverage, and the user visually confirmed the responsive canvas behavior looks good.
 
-**Next step:** After rebuilding/reloading the installed extension, visually confirm around 560px that Back/Forward and all three actions remain on one top row and the omnibox is full-width below; also confirm wide layout remains inline. Then complete the todo if the visual behavior matches.
+**Next step:** None; all acceptance criteria are verified.
 
 ## Work Log
 
@@ -127,3 +127,10 @@ Canvas action buttons currently take up space for both their icons and text labe
 Responded to the user's screenshot showing a crowded full-label toolbar by moving the todo omnibox-drop breakpoint from 520px to 600px viewport width; Edit/Copy/Settings stay on one row and the omnibox gets a full-width row beneath. Browser geometry assertions pass at 320/345/420/560px; `npm run test:canvas` passes 500/500, asset validation and diff check pass. Rebuilt installed-extension visual confirmation at a constrained width remains pending.
 
 req:toolbar-wrap-600-recheck-2026-12-26
+
+
+### 2026-12-26T01:45:22.250Z
+
+User visually confirmed the responsive canvas action-button behavior looks good. All six acceptance criteria were already verified by implementation and automated coverage; visual confirmation completes the remaining check. Marked todo completed.
+
+req:075-visual-confirmation-2026-12-26
