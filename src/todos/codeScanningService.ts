@@ -1305,20 +1305,23 @@ export async function getTrackedSonarDuplications(
     const fields = todo.frontmatter;
     if (getTodoSource(todo) !== "sonarqube" ||
         !scopeMatches(fields.scan_scope, scope, "sonarqube") ||
-        fields.scan_grouping !== grouping || fields.scan_branch !== branch ||
+        fields.scan_grouping !== grouping ||
         (target !== undefined && fields.scan_target !== target)) {
       continue;
     }
     const content = await readText(todo.uri);
     const provenance = readScanningProvenance(content);
     if (!provenance) continue;
-    const start = content.indexOf(START);
-    const end = content.indexOf(END, start);
-    const owned = start >= 0 && end > start ? content.slice(start, end) : "";
-    const snapshot = readScanningSnapshot(owned, provenance);
-    for (const { returned: _returned, ...finding } of snapshot?.findings ?? []) {
+    // Consolidated todos keep every branch lane in the additive sidecar and
+    // the frontmatter branch is only the most recently imported lane.
+    // Duplication state and issue references are branch-scoped, so exactly
+    // one lane may contribute tracked duplications: the lane for the branch
+    // being refreshed. Another lane's evidence never leaks into this refresh.
+    const lane = trackedLaneSnapshot(content, provenance, branch);
+    if (!lane) continue;
+    for (const { returned: _returned, ...finding } of lane.findings) {
       if (finding.rule !== DUPLICATION_RULE || !finding.path) continue;
-      const rule = snapshot?.rules.find((entry) => entry.id === finding.rule);
+      const rule = lane.rules.find((entry) => entry.id === finding.rule);
       tracked.set(finding.path, {
         ...finding,
         ruleTitle: rule?.title,
@@ -1327,6 +1330,33 @@ export async function getTrackedSonarDuplications(
     }
   }
   return [...tracked.values()];
+}
+
+/**
+ * Selects the snapshot whose evidence governs one refresh of a SonarQube todo.
+ *
+ * Consolidated todos carry every branch lane in the `agendo:scan-branches`
+ * sidecar, so the frontmatter branch only identifies the most recently
+ * imported lane. The requested lane is looked up by its own branch value; a
+ * missing lane means that branch has never been tracked for this file and no
+ * duplication evidence is available for it. Pre-consolidation todos keep their
+ * single lane in the v1 snapshot block and fall back to it.
+ */
+function trackedLaneSnapshot(
+  content: string,
+  provenance: ScanningProvenance,
+  branch: string | undefined,
+): ScanningSnapshot | undefined {
+  const lanes = readScannerBranches(content, provenance);
+  if (lanes) {
+    return lanes.find((lane) => lane.snapshot.branch === branch)?.snapshot;
+  }
+  // Legacy v1 todo (no sidecar): its single lane is the frontmatter branch.
+  if (provenance.branch !== branch) return undefined;
+  const start = content.indexOf(START);
+  const end = content.indexOf(END, start);
+  const owned = start >= 0 && end > start ? content.slice(start, end) : "";
+  return readScanningSnapshot(owned, provenance);
 }
 
 async function checkDuplicationMetrics(
@@ -2643,7 +2673,7 @@ export async function importScanningFindings(
   return result;
 }
 
-// --- Consolidated branch import (CodeQL file, FOSSA package) ---------------
+// --- Consolidated branch import (CodeQL/SonarQube file, FOSSA package) -----
 
 function stableFindingIdentity(source: ScanningSource, finding: ScanningFinding): string {
   return source === "fossa" ? `${finding.id}@${finding.path}` : finding.id;
@@ -2805,6 +2835,11 @@ async function prepareConsolidatedImport(
   const groups = normalizeImportGroups(groupImportFindings(findings, grouping, source), source, grouping);
   const existingByTarget = indexExistingTodosByTarget(existing, source, grouping, canonicalScope);
   assertUniqueTargets(existingByTarget, source, grouping);
+  // Retain terminal observations for an existing file todo, even on a new
+  // branch. A resolved-only result for an untracked file isn't new work.
+  if (source === "sonarqube") {
+    filterResolvedSonarQubeFindings(groups, new Set(existingByTarget.keys()));
+  }
   const targetsToProcess = await collectTrackedTargets(existingByTarget, groups, incomingLaneKey, source, grouping);
   return { canonicalScope, groups, existingByTarget, targetsToProcess };
 }
@@ -3007,7 +3042,7 @@ function applyConsolidatedPostProcessing(
   let content = write.after;
   // Strip any stale branch container from a prior consolidated import before
   // splicing the fresh one (v1 render preserves the old evidence block).
-  content = content.replace(/<!-- agendo:scan-branches\n[\s\S]*?\n-->/g, "");
+  content = content.replace(/<!-- agendo:scan-branches\r?\n[\s\S]*?\r?\n-->/g, "");
   const branchBlock = serializeScannerBranches(input.allRecords);
   content = content.replace(END, branchBlock + END);
   if (input.allRecords.length > 1) {
@@ -3214,6 +3249,9 @@ function consolidatedFindingsChecklist(
   }
 
   const multiLane = records.length > 1;
+  const sonarProject = source === "sonarqube" && records[0]
+    ? sonarProjectFromScope(records[0].snapshot.scope)
+    : undefined;
   const rows = [...aggregate.values()].map(({ finding, returned, laneDispositions }) => {
     // Met reflects every lane's own record. An ignored or open sibling lane
     // must not mark the finding checked just because another branch cleared.
@@ -3224,9 +3262,11 @@ function consolidatedFindingsChecklist(
     if (multiLane) {
       // The sidecar branch block is invisible in the rendered todo, so every
       // stored observation must surface its branch and disposition here.
-      const labels = [...laneDispositions.entries()].map(
-        ([branch, disposition]) => `${text(branch ?? "default")}: ${disposition}`,
-      );
+      const labels = [...laneDispositions.entries()].map(([branch, disposition]) => {
+        const label = `${text(branch ?? "default")}: ${disposition}`;
+        if (!sonarProject || finding.rule === DUPLICATION_RULE) return label;
+        return `${label} ([View finding](${sonarIssueReference(finding.id, sonarProject, branch)}))`;
+      });
       line += ` — ${labels.join(" · ")}`;
     }
     return line;
@@ -3292,7 +3332,20 @@ async function processConsolidatedGroup(
 
   const allRecords: ScannerBranchRecord[] = (records ?? []).filter(r =>
     scannerBranchKey(r.snapshot.branch) !== incomingLaneKey
-  );
+  ).map((record) => {
+    // Legacy Sonar snapshots can retain raw server URLs or a project-only
+    // scope. Migrate sibling lanes too, not just the incoming snapshot.
+    if (source !== "sonarqube") return record;
+    const snapshot = record.snapshot;
+    return {
+      ...record,
+      snapshot: {
+        ...snapshot,
+        scope: canonicalScope,
+        findings: snapshot.findings.map(({ url: _url, ...finding }) => finding),
+      },
+    };
+  });
   allRecords.push({
     snapshot: lane.persistedSnapshot,
     ...(options.incomplete ? { incomplete: true } : {}),

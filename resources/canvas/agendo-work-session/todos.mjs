@@ -929,7 +929,7 @@ export { PRIORITIES, STATUSES };
 // loadTodo, and the write APIs above are unchanged.
 // ---------------------------------------------------------------------------
 
-const SNAPSHOT_RE = /<!-- agendo:scan-snapshot\n([\s\S]*?)\n-->/;
+const SNAPSHOT_RE = /<!-- agendo:scan-snapshot\r?\n([\s\S]*?)\r?\n-->/;
 const SCANNER_SOURCES = ['codeql', 'sonarqube', 'fossa'];
 
 /**
@@ -1149,6 +1149,225 @@ function blockingFindings(snapshot) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Consolidated branch sidecar (guarded completion only).
+//
+// A consolidated todo persists every scanner lane in an additive
+// `agendo:scan-branches` container; the v1 snapshot block remains the
+// authoritative record for the most recently imported lane only. Guarded
+// completion must aggregate across every persisted lane, or a cleared primary
+// lane can mask an open sibling lane. The container is validated here so the
+// standalone canvas and MCP paths share one fail-closed implementation.
+// ---------------------------------------------------------------------------
+
+const VERSION_SUFFIX = /^\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.]+)?$/;
+const BRANCHES_MARKER = '<!-- agendo:scan-branches';
+const BRANCHES_CONTAINER_RE = /<!-- agendo:scan-branches\r?\n([\s\S]*?)\r?\n-->/g;
+
+/**
+ * Canonical consolidation target for a scanner lane. FOSSA package lanes are
+ * keyed by `manager:name@version`; consolidation strips the trailing version so
+ * all versions collapse onto one todo. Other sources/groupings are no-ops.
+ */
+function consolidatedScanningTarget(source, grouping, target) {
+  if (source !== 'fossa' || grouping !== 'package') return target;
+  const separator = target.lastIndexOf('@');
+  if (separator <= 0) return target;
+  const suffix = target.slice(separator + 1);
+  if (!VERSION_SUFFIX.test(suffix)) return target;
+  const head = target.slice(0, separator);
+  if (!head || head.endsWith('/')) return target;
+  return head;
+}
+
+/**
+ * Collision-free lane key decoder. The default lane (no branch) is the bare
+ * literal `default`; named lanes are prefixed `b:` with `:` and `\` escaped.
+ * Returns undefined for the default lane, the branch string for named lanes, or
+ * null when the key is not decodable.
+ */
+function decodeBranchKey(key) {
+  if (key === 'default') return undefined;
+  if (!key.startsWith('b:')) return null;
+  let branch = '';
+  let index = 2;
+  while (index < key.length) {
+    const character = key[index];
+    if (character === '\\') {
+      const next = key[index + 1];
+      if (next !== '\\' && next !== ':') return null;
+      branch += next;
+      index += 2;
+      continue;
+    }
+    branch += character;
+    index += 1;
+  }
+  return branch;
+}
+
+/**
+ * Validate one persisted lane against the expected provenance and the set of
+ * already-seen branch IDs. Returns `{ lane }` on success or `{ invalid }` with
+ * a human-readable reason when the lane is malformed, duplicated, or
+ * inconsistent. Each lane snapshot carries the same basic v1 shape as the
+ * primary snapshot.
+ */
+function validateScannerLane(lane, expected, expectedTarget, seen) {
+  if (
+    !lane || typeof lane !== 'object' || Array.isArray(lane) ||
+    typeof lane.key !== 'string' || !('branch' in lane) ||
+    !lane.snapshot || typeof lane.snapshot !== 'object' || Array.isArray(lane.snapshot)
+  ) {
+    return { invalid: 'Consolidated branch lane is malformed.' };
+  }
+  const key = lane.key;
+  const incomplete = lane.incomplete;
+  if (incomplete !== undefined && typeof incomplete !== 'boolean') {
+    return { invalid: `Consolidated branch lane "${key}" has an invalid incomplete flag.` };
+  }
+  const decoded = decodeBranchKey(key);
+  if (decoded === null) {
+    return { invalid: `Consolidated branch lane key "${key}" is not decodable.` };
+  }
+  const laneBranch = lane.branch === null ? undefined : lane.branch;
+  if (laneBranch !== undefined && typeof laneBranch !== 'string') {
+    return { invalid: `Consolidated branch lane "${key}" has an invalid branch value.` };
+  }
+  if (decoded !== laneBranch) {
+    return { invalid: `Consolidated branch lane key "${key}" does not match its branch value.` };
+  }
+  const branchId = JSON.stringify(decoded ?? null);
+  if (seen.has(branchId)) {
+    return { invalid: `Duplicate consolidated branch lane "${key}" for branch "${decoded ?? 'default'}".` };
+  }
+  seen.add(branchId);
+
+  const snapshot = lane.snapshot;
+  if (snapshot.branch !== laneBranch) {
+    return { invalid: `Consolidated branch lane "${key}" disagrees with its snapshot branch.` };
+  }
+  if (
+    snapshot.version !== 1 ||
+    typeof snapshot.source !== 'string' ||
+    typeof snapshot.scope !== 'string' ||
+    typeof snapshot.grouping !== 'string' ||
+    typeof snapshot.target !== 'string' ||
+    !Array.isArray(snapshot.findings) ||
+    typeof snapshot.retrievedAt !== 'string' ||
+    !Number.isFinite(Date.parse(snapshot.retrievedAt)) ||
+    !snapshot.findings.every((f) => f && typeof f.id === 'string' && typeof f.returned === 'boolean')
+  ) {
+    return { invalid: `Consolidated branch lane "${key}" failed snapshot validation.` };
+  }
+  if (expected) {
+    if (expected.source !== undefined && snapshot.source !== expected.source) {
+      return { invalid: `Consolidated branch lane "${key}" has a mismatched scanner source.` };
+    }
+    if (expected.grouping !== undefined && snapshot.grouping !== expected.grouping) {
+      return { invalid: `Consolidated branch lane "${key}" has a mismatched grouping.` };
+    }
+    if (expected.scope !== undefined && snapshot.scope !== expected.scope) {
+      return { invalid: `Consolidated branch lane "${key}" has a mismatched scope.` };
+    }
+    if (
+      expected.target !== undefined && expectedTarget !== undefined &&
+      consolidatedScanningTarget(expected.source, expected.grouping, snapshot.target) !== expectedTarget
+    ) {
+      return { invalid: `Consolidated branch lane "${key}" has a mismatched target.` };
+    }
+  }
+  return { lane: { snapshot, ...(incomplete === undefined ? {} : { incomplete }) } };
+}
+
+/**
+ * Read and validate the additive branch sidecar. Returns undefined when the
+ * todo carries no marker (the common legacy case), `{ lanes }` when valid, or
+ * `{ invalid: reason }` when malformed, duplicated, unclosed, or missing the
+ * primary lane — the guarded completion path fails closed on all of these so a
+ * corrupt or truncated container can never fall back to a cleared primary.
+ *
+ * Marker presence is detected independently of the closing delimiter: a sidecar
+ * that is present but unclosed must not be silently treated as absent.
+ */
+function readScannerBranchContainer(raw, expected, primary) {
+  const markerCount = raw.split(BRANCHES_MARKER).length - 1;
+  if (markerCount === 0) return undefined;
+  if (markerCount > 1) {
+    return { invalid: 'Duplicate consolidated branch containers; remove the extra block.' };
+  }
+  const matches = [...raw.matchAll(BRANCHES_CONTAINER_RE)];
+  if (matches.length === 0) {
+    return { invalid: 'Consolidated branch container is malformed or unclosed.' };
+  }
+  let container;
+  try {
+    container = JSON.parse(matches[0][1]);
+  } catch {
+    return { invalid: 'Consolidated branch container is not valid JSON.' };
+  }
+  if (!container || typeof container !== 'object' || Array.isArray(container) || container.version !== 1) {
+    return { invalid: 'Consolidated branch container is missing or has an unsupported version.' };
+  }
+  if (!Array.isArray(container.lanes) || container.lanes.length === 0) {
+    return { invalid: 'Consolidated branch container has no lanes.' };
+  }
+  const expectedTarget = expected && expected.target !== undefined
+    ? consolidatedScanningTarget(expected.source, expected.grouping, expected.target)
+    : undefined;
+  const seen = new Set();
+  const lanes = [];
+  for (const lane of container.lanes) {
+    const result = validateScannerLane(lane, expected, expectedTarget, seen);
+    if (result.invalid) return result;
+    lanes.push(result.lane);
+  }
+  // Cross-check: a consolidated sidecar must include the primary lane. When the
+  // primary snapshot is available but no lane matches its branch, a lane was
+  // lost and the remaining evidence cannot be trusted to establish clearance.
+  if (primary) {
+    const primaryBranch = primary.branch;
+    const hasPrimaryLane = lanes.some((lane) => (lane.snapshot.branch ?? undefined) === primaryBranch);
+    if (!hasPrimaryLane) {
+      return { invalid: 'Consolidated branch container is missing the primary lane; restore it before completing.' };
+    }
+  }
+  return { lanes };
+}
+
+/**
+ * Blocking findings aggregated across every persisted lane. Mirrors the
+ * importer's cross-lane semantics: open or unknown findings in any lane block
+ * completion; ignored, resolved, and explicitly cleared findings do not. An
+ * incomplete lane (HTTP 202) reports every finding as unknown.
+ */
+function crossLaneBlockingFindings(lanes) {
+  const ids = new Set();
+  for (const lane of lanes) {
+    if (lane.incomplete === true) {
+      for (const finding of lane.snapshot.findings) ids.add(finding.id);
+      continue;
+    }
+    for (const finding of blockingFindings(lane.snapshot)) ids.add(finding.id);
+  }
+  return [...ids];
+}
+
+/** Expected provenance for lane validation, derived from the todo's own
+ *  frontmatter. Missing fields are not compared rather than guessed. */
+function expectedProvenance(scanSource, frontmatter) {
+  const field = (name) => {
+    const value = frontmatter[name];
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  };
+  return {
+    source: scanSource,
+    scope: field('scan_scope'),
+    grouping: field('scan_grouping'),
+    target: field('scan_target'),
+  };
+}
+
 /**
  * Importer-generated acceptance criteria (see the extension's code-scanning
  * service). Scanner clearance satisfies these gates, so they never block the
@@ -1181,7 +1400,25 @@ function completionBlockers(todoId, todo, criteria) {
     blockers.push({ code: 'unmet_criterion', message: `Criterion ${index} unmet: ${unmet[0].text}` });
   }
   if (SCANNER_SOURCES.includes(todo.scanSource)) {
-    if (!todo.scanner) {
+    if (todo.branches?.invalid !== undefined) {
+      // Fail closed: the persisted container is corrupt or inconsistent, so
+      // lane evidence cannot be trusted to establish clearance.
+      blockers.push({ code: 'unverified_scanner_findings', message: todo.branches.invalid });
+    } else if (todo.branches?.lanes) {
+      const incompleteLane = todo.branches.lanes.find((lane) => lane.incomplete === true);
+      const blockedFindings = crossLaneBlockingFindings(todo.branches.lanes);
+      if (incompleteLane) {
+        blockers.push({
+          code: 'unverified_scanner_findings',
+          message: `Branch lane "${incompleteLane.snapshot.branch ?? 'default'}" is incomplete (scan in progress); findings cannot be verified`,
+        });
+      } else if (blockedFindings.length > 0) {
+        blockers.push({
+          code: 'unverified_scanner_findings',
+          message: `${blockedFindings.length} open or unknown finding(s): ${blockedFindings.join(', ')}`,
+        });
+      }
+    } else if (!todo.scanner) {
       blockers.push({ code: 'unverified_scanner_findings', message: `No scanner snapshot persisted for ${todoId}; findings are unknown` });
     } else {
       const blockedFindings = blockingFindings(todo.scanner);
@@ -2002,10 +2239,16 @@ function appendRequestedWorkLog(lines, workLogUpdate) {
 
 function planCompletionTransition({ complete, todoId, status, priority, description, frontmatter, raw, editedContent, criteriaAfter, folders }) {
   if (!complete) return { blockers: [], transition: null };
+  const scanSource = resolveScanSource(todoId, frontmatter);
+  const primary = parseScannerSnapshot(raw);
+  const branches = SCANNER_SOURCES.includes(scanSource)
+    ? readScannerBranchContainer(raw, expectedProvenance(scanSource, frontmatter), primary)
+    : undefined;
   const blockers = completionBlockers(todoId, {
     status,
-    scanSource: resolveScanSource(todoId, frontmatter),
-    scanner: parseScannerSnapshot(raw),
+    scanSource,
+    scanner: primary,
+    branches,
   }, criteriaAfter);
   const transition = blockers.length === 0
     ? planTransition({ content: editedContent, id: todoId, status, priority, description, newStatus: 'completed', folders })

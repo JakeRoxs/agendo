@@ -45,11 +45,12 @@ verifies findings against the pinned revision.
 | **By individual issue** | One todo per scanner finding | All sources |
 | **By package** (default) | One todo per affected dependency package | FOSSA only |
 
-CodeQL imports grouped by file use one todo per file in the repository. FOSSA imports grouped
-by package use one todo per package in the project, with affected versions recorded in the findings.
-Both keep the scanner evidence for each imported branch inside the todo. Other grouping modes
-remain branch-scoped.
+File-grouped imports use one todo per file in the CodeQL repository or SonarQube server and
+project. FOSSA imports grouped by package use one todo per package in the project, with affected
+versions recorded in the findings. Each todo keeps separate evidence for each imported branch.
+Other grouping modes remain branch-scoped.
 
+If one existing todo matches, Agendo keeps its ID and adds the new branch's evidence to it.
 If multiple existing todos already represent the same file or package, Agendo stops the import
 and lists their IDs instead of picking a file and discarding the others. Reconcile those records
 before re-importing.
@@ -82,7 +83,8 @@ Scanner todos still share dependencies with regular todos and can open in the wo
   import, the todo goes to the backlog rather than being marked complete. Cancelled todos stay cancelled
 - For tracked SonarQube duplications, Agendo queries the file's duplication details on the selected
   branch. A successful response with no blocks clears the finding, including when the duplication list
-  is omitted. Failed or inconclusive requests leave it flagged
+  is omitted. Failed or inconclusive requests leave it flagged, and clearance does not carry over
+  to other branches
 - A refresh that finds nothing to update leaves the todo file unchanged, including its retrieval date
   and work log. The date in Scanner Evidence belongs to the saved evidence, not the most recent check
 - An import can complete a todo once all findings are cleared and the remaining acceptance criteria are

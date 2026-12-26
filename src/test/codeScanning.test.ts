@@ -30,7 +30,12 @@ import {
 } from "../todos/codeScanningService";
 import { ConfigService } from "../todos/configService";
 import { readText } from "../todos/fileSystem";
-import { readScanningProvenance } from "../todos/scanningSnapshot";
+import {
+  readScanningProvenance,
+  scanningIdentity,
+  serializeScanningSnapshot,
+  writeScanningProvenance,
+} from "../todos/scanningSnapshot";
 import { readScannerBranches } from "../todos/scanningBranches";
 import { LinkService } from "../todos/linkService";
 import { StatusService } from "../todos/statusService";
@@ -417,6 +422,189 @@ suite("native code scanning", () => {
       "the configured SonarQube server hostname must not appear in the todo",
     );
     assert.match(content, /sonarqube-issue:\/\/open\?key=42&project=project-key&branch=dev/);
+  });
+
+  test("consolidated SonarQube file import merges branches without dropping evidence", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const mainFindings: ScanningFinding[] = [
+      { ...finding, rule: "sonarqube:duplicated_lines", resolved: false },
+    ];
+    const devFindings: ScanningFinding[] = [
+      { ...finding, rule: "sonarqube:duplicated_lines", resolved: true },
+      { ...finding, id: "43", path: "src/untracked.ts", resolved: true },
+    ];
+
+    // First import: main branch
+    const result1 = await importScanningFindings(
+      config, repository, "sonarqube", scope, mainFindings, "file", { branch: "main" },
+    );
+    assert.strictEqual(result1.created, 1, "first import creates the todo");
+
+    // Second import: dev branch
+    const result2 = await importScanningFindings(
+      config, repository, "sonarqube", scope, devFindings, "file", { branch: "dev" },
+    );
+    assert.strictEqual(result2.updated, 1, "second import updates the existing todo");
+    assert.strictEqual(result2.created, 0, "no new todo is created");
+
+    // Verify the todo has both lanes
+    assert.strictEqual(repository.getTodos().length, 1);
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending", "an open duplication on main blocks completion");
+    const content = await readText(todo.uri);
+    const provenance = readScanningProvenance(content);
+    assert.ok(provenance, "provenance is readable");
+    const records = readScannerBranches(content, provenance);
+    assert.ok(records, "sidecar block is present");
+    assert.strictEqual(records.length, 2, "two lanes are retained");
+    assert.deepStrictEqual(
+      records.map((r) => r.snapshot.branch),
+      ["main", "dev"],
+      "lanes are ordered by import sequence",
+    );
+    // Main lane evidence unchanged after the dev import
+    const mainLane = records.find((r) => r.snapshot.branch === "main");
+    assert.ok(mainLane, "main lane is present");
+    assert.strictEqual(
+      mainLane.snapshot.findings[0].resolved,
+      false,
+      "main lane evidence is not altered by the dev import",
+    );
+    // Dev lane has the cleared finding
+    const devLane = records.find((r) => r.snapshot.branch === "dev");
+    assert.ok(devLane, "dev lane is present");
+    assert.strictEqual(
+      devLane.snapshot.findings[0].resolved,
+      true,
+      "dev lane reflects the cleared duplication",
+    );
+  });
+
+  test("consolidated SonarQube import preserves URL-free provenance across branches", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const findings: ScanningFinding[] = [
+      { ...finding, url: "https://sonar.example.com/project/issues?id=project-key&issues=42" },
+    ];
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, findings, "file", { branch: "main" },
+    );
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, findings, "file", { branch: "dev" },
+    );
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    // No server hostname may appear anywhere in the todo
+    assert.ok(
+      !content.includes("sonar.example.com"),
+      "the configured server hostname must not appear in the consolidated todo",
+    );
+    for (const branch of ["main", "dev"]) {
+      assert.ok(content.includes(`sonarqube-issue://open?key=42&project=project-key&branch=${branch}`));
+    }
+    const provenance = readScanningProvenance(content);
+    assert.ok(provenance);
+    const records = readScannerBranches(content, provenance);
+    assert.ok(records);
+    for (const lane of records) {
+      assert.ok(
+        lane.snapshot.scope.startsWith("sonarqube:"),
+        "scope must remain canonical URL-free",
+      );
+      assert.ok(
+        !lane.snapshot.scope.includes("sonar.example.com"),
+        "no server hostname in any lane's canonical scope",
+      );
+    }
+  });
+
+  test("getTrackedSonarDuplications returns branch-aware duplications for consolidated todos", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const findings: ScanningFinding[] = [
+      { ...finding, rule: "sonarqube:duplicated_lines", resolved: false },
+    ];
+    // Import main branch
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, findings, "file", { branch: "main" },
+    );
+    // Import dev branch with a cleared duplication
+    await importScanningFindings(
+      config, repository, "sonarqube", scope,
+      [{ ...finding, rule: "sonarqube:duplicated_lines", resolved: true }],
+      "file",
+      { branch: "dev" },
+    );
+
+    // Query for the dev branch (the primary lane after the last import)
+    const devDupes = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "dev",
+    );
+    assert.strictEqual(devDupes.length, 1, "dev branch returns its tracked duplication");
+    assert.strictEqual(devDupes[0].resolved, true, "dev duplication is cleared");
+
+    // Query main after dev became the primary lane.
+    const mainDupes = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "main",
+    );
+    assert.strictEqual(mainDupes.length, 1, "main branch returns its tracked duplication");
+    assert.strictEqual(mainDupes[0].resolved, false, "main duplication is not cleared");
+  });
+
+  test("upgrades a legacy SonarQube snapshot without leaking its server URL into a sibling lane", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const duplication = { ...finding, rule: "sonarqube:duplicated_lines", resolved: false };
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, [duplication], "file", { branch: "main" },
+    );
+    const todo = repository.getTodos()[0];
+    const before = await readText(todo.uri);
+    const provenance = readScanningProvenance(before);
+    assert.ok(provenance);
+    const snapshot = readScannerBranches(before, provenance)?.[0].snapshot;
+    assert.ok(snapshot);
+    const legacy = {
+      ...snapshot,
+      scope,
+      findings: snapshot.findings.map((item) => ({ ...item, url: "https://sonar.example.com/project/issues" })),
+    };
+    await fs.writeFile(todo.uri.fsPath, writeScanningProvenance(
+      before.replace(/<!-- agendo:scan-branches\n[\s\S]*?\n-->/, "")
+        .replace(/<!-- agendo:scan-snapshot\n[\s\S]*?\n-->/, serializeScanningSnapshot(legacy)),
+      legacy,
+      false,
+    ).replace(/^scan_identity: .*$/m, `scan_identity: ${scanningIdentity(legacy)}`));
+    const tracked = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "main",
+    );
+    assert.strictEqual(tracked.length, 1);
+
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, [finding], "file", { branch: "dev" },
+    );
+    const [upgraded] = repository.getTodos();
+    assert.strictEqual(upgraded.id, todo.id);
+    const content = await readText(upgraded.uri);
+    assert.ok(!content.includes("sonar.example.com"));
+    const nextProvenance = readScanningProvenance(content);
+    assert.ok(nextProvenance);
+    const lanes = readScannerBranches(content, nextProvenance);
+    assert.deepStrictEqual(
+      lanes?.map(({ snapshot: lane }) => [lane.branch, lane.scope]),
+      [["main", nextProvenance.scope], ["dev", nextProvenance.scope]],
+    );
+  });
+
+  test("getTrackedSonarDuplications returns empty for a branch with no consolidated todo", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    await importScanningFindings(
+      config, repository, "sonarqube", scope,
+      [{ ...finding, rule: "sonarqube:duplicated_lines", resolved: false }],
+      "file",
+      { branch: "main" },
+    );
+    const dupes = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "nonexistent",
+    );
+    assert.strictEqual(dupes.length, 0, "no tracked duplications for an unknown branch");
   });
 
   test("canvas markdown recognizes the sonarqube-issue link scheme", async () => {

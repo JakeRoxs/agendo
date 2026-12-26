@@ -32,13 +32,18 @@ import type { ScanningSource } from "./todoModel";
  * version-specific: the package coordinate embeds the version, so lanes differ
  * only by version and consolidate on the package name.
  *
- * SonarQube is intentionally excluded. Its duplication tracking is per-branch
- * and its issue references are branch-scoped, so merging lanes would corrupt
- * tracked duplication state.
+ * SonarQube file todos consolidate on the file path, not the branch. Its
+ * duplication tracking and issue references are branch-scoped, so lanes are
+ * kept strictly isolated: the sidecar preserves every lane's own evidence, and
+ * readers such as `getTrackedSonarDuplications` select only the lane for the
+ * branch being refreshed. A lane never clears or resolves a finding observed
+ * on a different lane.
  */
 export function isBranchConsolidated(source: ScanningSource, grouping: ScanningGrouping): boolean {
   return (
-    (source === "codeql" && grouping === "file") || (source === "fossa" && grouping === "package")
+    (source === "codeql" && grouping === "file") ||
+    (source === "fossa" && grouping === "package") ||
+    (source === "sonarqube" && grouping === "file")
   );
 }
 
@@ -141,7 +146,7 @@ function decodeBranchKey(key: string): DecodedBranch {
   return { ok: true, branch };
 }
 
-const BRANCHES_MARKER = /<!-- agendo:scan-branches\n([\s\S]*?)\n-->/g;
+const BRANCHES_MARKER = /<!-- agendo:scan-branches\r?\n([\s\S]*?)\r?\n-->/g;
 
 interface SerializedLane {
   key: string;
@@ -206,10 +211,12 @@ export function readScannerBranches(
   expected: ScanningProvenance,
 ): ScannerBranchRecord[] | undefined {
   const matches = [...content.matchAll(BRANCHES_MARKER)];
-  if (matches.length === 0) return undefined;
-  if (matches.length > 1) {
+  const markerCount = [...content.matchAll(/<!-- agendo:scan-branches\b/g)].length;
+  if (markerCount === 0) return undefined;
+  if (markerCount > 1) {
     throw new Error("Duplicate consolidated branch containers; remove the extra block.");
   }
+  if (matches.length !== 1) throw new Error("Consolidated branch container is malformed.");
   const container = parseBranchContainer(matches[0][1]);
   const expectedTarget = consolidatedScanningTarget(
     expected.source,
