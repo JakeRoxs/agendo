@@ -5,7 +5,7 @@ import { chromium, type Page } from "playwright";
 import * as vscode from "vscode";
 
 /**
- * Native TreeView pointer-click smoke test (todo 087).
+ * Native TreeView pointer-click smoke test.
  *
  * Runs inside the extension host against a VS Code instance launched by
  * `runTest.ts` phase B with `--remote-debugging-port`. Connects via CDP,

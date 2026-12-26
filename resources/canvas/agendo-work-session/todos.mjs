@@ -925,7 +925,7 @@ export function setTodoGroup(todoId, newGroup, workspaceRoot, rootMode = "worksp
 export { PRIORITIES, STATUSES };
 
 // ---------------------------------------------------------------------------
-// Read-side queries (issue 092). Additive exports only: listTodoSummaries,
+// Read-side queries. Additive exports only: listTodoSummaries,
 // loadTodo, and the write APIs above are unchanged.
 // ---------------------------------------------------------------------------
 
@@ -1125,7 +1125,7 @@ function validateTodoFilters(filters) {
 }
 
 // ---------------------------------------------------------------------------
-// Guarded structured batch writes (issue 092). Per-todo atomic: one content
+// Guarded structured batch writes. Per-todo atomic: one content
 // rewrite per item, plus an optional lifecycle move. The extension importer
 // owns scanner reconciliation; this layer never starts a scan or re-reconciles
 // findings — it only reads the persisted snapshot to decide completion
@@ -1304,7 +1304,7 @@ function writeTodoFileAtomically(sourcePath, finalPath, content, mode) {
 }
 
 // ---------------------------------------------------------------------------
-// Root-scoped todo creation (issue 094).
+// Root-scoped todo creation.
 //
 // Creation is server-owned: the caller supplies content fields only; the ID,
 // status, and filename are derived here. Allocation scans every todo location

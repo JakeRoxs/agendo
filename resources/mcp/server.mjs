@@ -283,7 +283,7 @@ function criteriaProgress(todo) {
 }
 
 // ---------------------------------------------------------------------------
-// Shared cursor pagination for bounded todo reads (issue 092).
+// Shared cursor pagination for bounded todo reads.
 //
 // A cursor binds the resolved root identity and the canonical filter set, so
 // a cursor issued by one tool call is rejected with a stable
@@ -597,7 +597,7 @@ registerRootTool(server, 'get_work_queue',
 );
 
 // ---------------------------------------------------------------------------
-// update_todos: guarded structured batch writes (issue 092).
+// update_todos: guarded structured batch writes.
 //
 // Conservative payload: explicit desired-state criterion changes (not toggles),
 // optional work-log append with an idempotency key, optional Resume Context
@@ -791,7 +791,6 @@ registerRootTool(server, 'get_todo_file',
 
 // ---------------------------------------------------------------------------
 // create_todo: root-scoped creation of regular (non-scanner) todos
-// (issue 094).
 //
 // The server owns the ID, status, and filename; the caller supplies content
 // fields only. Allocation scans every todo location inside the selected root
@@ -897,7 +896,7 @@ server.registerTool(
 );
 
 // ---------------------------------------------------------------------------
-// import_scanning: source-only headless import (issue 091).
+// import_scanning: source-only headless import.
 //
 // The client names a scanner source; everything else is resolved here. The
 // resolved root and its mode come from workspace registration records, so no

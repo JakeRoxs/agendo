@@ -2,7 +2,7 @@
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
 ![Extension Version](https://img.shields.io/badge/extension-0.4.0-blue.svg)
-![Skill Version](https://img.shields.io/badge/skill-1.11.1-orange.svg)
+![Skill Version](https://img.shields.io/badge/skill-1.11.2-orange.svg)
 ![Canvas Version](https://img.shields.io/badge/canvas-0.1.26-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_shield)

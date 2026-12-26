@@ -10,7 +10,7 @@ description: >-
 argument-hint: "[todo operation]"
 category: tracking
 user-invocable: true
-version: 1.11.1
+version: 1.11.2
 ---
 
 # Agendo — Persistent Project Todo Tracking
@@ -26,6 +26,7 @@ Use this skill for requests to create, triage, prioritize, resume, complete, aud
 3. Prefer connected Agendo MCP for each operation it supports. This is a convenience, not a prerequisite: filesystem workflows are first-class. If MCP is absent, unreachable, or lacks an operation, use the standalone procedure in [references/standalone-workflows.md](./references/standalone-workflows.md). Never interpret an empty search/glob result as proof that an ignored root is empty.
 4. Record meaningful progress in Resume Context and Work Log. Mark criteria only with evidence; mark work completed only after verification. Preserve concurrent edits and verify uncertain writes before retrying.
 5. Do not commit, push, or create a PR unless explicitly requested.
+6. Do not put Agendo todo IDs or references to specific todo numbers in source-code comments or other code files. Keep tracking references in todo records, work logs, or review context instead.
 
 ## Resolve the root before every operation
 

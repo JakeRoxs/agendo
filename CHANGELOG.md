@@ -2,7 +2,8 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.4.0] - 2026-12-22
+## [0.4.0] - 2026-12-25
+Includes Agendo skill **1.11.2**
 
 ### Added
 
@@ -13,6 +14,8 @@ All notable changes to the Agendo extension are documented here.
 - Refresh the todos, code scanning, and board views as soon as an Agendo setting changes in VS Code
 - Consolidate CodeQL findings by file and FOSSA findings by package into a single todo that keeps each imported branch's evidence
 - List the existing todo IDs and stop the import when several todos already cover the same file or package
+- Use the current Git branch first for scanner imports and report when saved configuration is used as a fallback
+- Align the board toolbar and settings controls across the todo and code-scanning views
 
 ### Fixed
 
