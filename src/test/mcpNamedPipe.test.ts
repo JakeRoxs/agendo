@@ -324,7 +324,7 @@ suite("mcpNamedPipe", () => {
         assert.deepStrictEqual(JSON.parse(fs.readFileSync(recordPath, "utf8")), {
           endpoint,
           hostPid: process.pid,
-          workspace: "/ws",
+          workspace: path.resolve("/ws").replace(/\\/g, "/"),
         });
 
         // Opt-out removes the endpoint and the record together.
@@ -414,7 +414,10 @@ suite("mcpNamedPipe", () => {
       bridge.dispose();
 
       // The endpoint must stop accepting connections after disposal.
-      await waitForNotListening(endpoint);
+      await assert.doesNotReject(
+        waitForNotListening(endpoint),
+        "disposed bridge endpoint should stop accepting connections",
+      );
     } finally {
       for (const r of restore) {
         r();
