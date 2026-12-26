@@ -95,6 +95,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-extension-tests:
+    name: Windows extension-host tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Runs the full extension-host suite (including the mcpProblems IPC
+      # bridge tests) so real Windows named-pipe creation, request/response,
+      # opt-out/re-enable, and disposal paths are exercised on a Windows
+      # runner. AGENTO_UI_E2E is unset, so the fixture-workspace phase is
+      # skipped and no browser download is needed.
+      - name: Run extension-host test suite
+        run: npm test
+
   sonar-analysis:
     name: SonarQube analysis
     if: (

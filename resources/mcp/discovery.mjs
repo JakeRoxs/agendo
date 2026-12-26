@@ -97,9 +97,28 @@ function selectHostRecords(records, hostPid) {
   return matching;
 }
 
-function scopeToWorkspace(records, cwdIdentity) {
-  if (cwdIdentity === undefined) return records;
-  const matching = records.filter((record) => record.identity === cwdIdentity);
+/**
+ * Match a registration record against a target workspace path.
+ *
+ * The published `workspace` field is authoritative: the extension keys each
+ * discovery directory by the todo-root hash (e.g. `<folder>/docs/todos`) while
+ * the record's `workspace` carries the workspace folder path the client routes
+ * by. Comparing the directory-name hash to the caller's CWD identity would
+ * never match, so the normalized workspace path is the binding identity.
+ *
+ * Legacy records written before the `workspace` field existed fall back to the
+ * directory-name identity hash, preserving prior routing for old registries.
+ */
+function matchesWorkspace(record, targetPath) {
+  if (record.workspace !== undefined) {
+    return normalizePath(record.workspace) === normalizePath(targetPath);
+  }
+  return record.identity === workspaceIdentity(resolve(targetPath));
+}
+
+function scopeToWorkspace(records, cwd) {
+  if (cwd === undefined) return records;
+  const matching = records.filter((record) => matchesWorkspace(record, cwd));
   return matching.length ? matching : records;
 }
 
@@ -157,9 +176,8 @@ export function isListening(endpoint) {
  * for the root qualifies.
  */
 export function registrationsForRoot(registrations, workspaceRoot, hostPid) {
-  const identity = workspaceIdentity(resolve(workspaceRoot));
   return registrations.filter(
-    (record) => record.identity === identity && (hostPid === undefined || record.hostPid === hostPid),
+    (record) => matchesWorkspace(record, workspaceRoot) && (hostPid === undefined || record.hostPid === hostPid),
   );
 }
 
@@ -183,7 +201,7 @@ export async function discoverEndpoint(directory, options = {}) {
   const cwdIdentity = cwd ? workspaceIdentity(resolve(cwd)) : undefined;
   const records = await collectRegistrations(directory);
   const candidates = selectHostRecords(records, hostPid);
-  const scoped = scopeToWorkspace(candidates, cwdIdentity);
+  const scoped = scopeToWorkspace(candidates, cwd);
   return selectEndpoint(await liveEndpoints(scoped), { hostPid, cwdIdentity });
 }
 

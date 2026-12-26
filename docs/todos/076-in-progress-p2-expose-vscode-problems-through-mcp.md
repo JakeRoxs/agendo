@@ -1,5 +1,5 @@
 ---
-status: ready
+status: in-progress
 priority: p2
 issue_id: "076"
 tags: [mcp, vscode, diagnostics, integration]
@@ -121,9 +121,10 @@ The MCP server key is `agendo`; Kilo exposes the tool as `agendo_get_problems` a
 
 ## Resume Context
 
-**Current state:** Implementation is complete and Linux tests/build pass. The default-on extension bridge and existing client-neutral stdio server are integrated; generic and Kilo-specific configuration commands both pass the current per-window endpoint. Windows named-pipe execution and live unsaved-buffer end-to-end behavior remain unverified.
 
-**Next step:** Run the end-to-end unsaved-diagnostic check with a generic MCP client and Kilo, then validate named-pipe creation, connection, opt-out/re-enable, and cleanup on Windows before completing the todo.
+**Current state:** Implementation is complete and Linux tests/build pass. Added a `windows-latest` extension-host CI job running `npm test`, including real named-pipe bridge tests; workflow YAML and diff checks pass, but hosted Windows execution is pending. Live unsaved-buffer queries through a generic MCP client and Kilo remain unverified.
+
+**Next step:** Once Windows CI runs, inspect its actual named-pipe test results. In desktop VS Code, create an unsaved file diagnostic and query it through a generic MCP client and Kilo; then close that window and confirm the call returns `editor_unavailable`.
 
 ## Work Log
 
@@ -215,3 +216,10 @@ The MCP server key is `agendo`; Kilo exposes the tool as `agendo_get_problems` a
 **Learnings:**
 
 - On Linux, the bridge and generic/Kilo MCP command paths are covered by tests. Windows named-pipe execution and the live Go unsaved-buffer/client-disconnect scenario still require end-to-end validation on their target hosts.
+
+
+### 2026-12-26T00:35:23.257Z
+
+Added a Windows extension-host CI job in .github/workflows/ci.yml running npm test, which includes mcpProblems.test.ts against actual Windows named-pipe APIs. YAML parse and git diff --check pass. Hosted Windows execution is pending; this local Linux host cannot claim Windows runtime verification. User's unsaved-buffer MCP/Kilo end-to-end check also remains pending.
+
+req:windows-ci-coverage-added-2026-12-26

@@ -25,9 +25,10 @@ Canvas action buttons currently take up space for both their icons and text labe
 
 ## Resume Context
 
-**Current state:** Responsive icon-only behavior is implemented for todo and group toolbars. Board view has a separate toolbar and is being extended to use compact icon-only controls below its own inline-size breakpoint; visual confirmation in an embedded canvas remains pending.
 
-**Next step:** Run the canvas tests and compile, then verify todo/group and board controls in an embedded canvas at narrow and wide widths.
+**Current state:** Responsive buttons and layout have automated coverage. The latest screenshot showed the full-label toolbar crowded, so the todo toolbar now drops its omnibox below the action row at ≤600px viewport width while keeping all action buttons on one line. Browser assertions cover 320, 345, 420, and 560px; canvas suite passes 500/500.
+
+**Next step:** After rebuilding/reloading the installed extension, visually confirm around 560px that Back/Forward and all three actions remain on one top row and the omnibox is full-width below; also confirm wide layout remains inline. Then complete the todo if the visual behavior matches.
 
 ## Work Log
 
@@ -119,3 +120,10 @@ Canvas action buttons currently take up space for both their icons and text labe
 **Learnings:**
 
 - The previous 620px threshold allowed the action labels to remain visible at widths where the toolbar was already wrapping.
+
+
+### 2026-12-26T00:36:04.650Z
+
+Responded to the user's screenshot showing a crowded full-label toolbar by moving the todo omnibox-drop breakpoint from 520px to 600px viewport width; Edit/Copy/Settings stay on one row and the omnibox gets a full-width row beneath. Browser geometry assertions pass at 320/345/420/560px; `npm run test:canvas` passes 500/500, asset validation and diff check pass. Rebuilt installed-extension visual confirmation at a constrained width remains pending.
+
+req:toolbar-wrap-600-recheck-2026-12-26

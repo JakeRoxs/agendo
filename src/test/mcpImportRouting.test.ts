@@ -33,13 +33,17 @@ function identityFor(root: string): string {
 
 /** Build a registration tree and a live unix socket for each endpoint. */
 async function makeRegistry(
-  entries: Array<{ workspace: string; hostPid: number; label?: string }>,
+  entries: Array<{ workspace: string; hostPid: number; label?: string; directoryRoot?: string }>,
 ): Promise<{ directory: string; endpoints: Map<string, string>; sockets: net.Server[] }> {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-routing-"));
   const endpoints = new Map<string, string>();
   const sockets: net.Server[] = [];
   for (const entry of entries) {
-    const identity = identityFor(entry.workspace);
+    // The registration directory is normally keyed by the workspace identity,
+    // but the extension keys it by the todo-root hash. `directoryRoot` models
+    // that production split: the directory hash diverges from the published
+    // workspace path.
+    const identity = identityFor(entry.directoryRoot ?? entry.workspace);
     const id = crypto.randomUUID();
     const socketPath = path.join(directory, `agendo-ipc-${id}`, "socket");
     await fs.mkdir(path.dirname(socketPath), { recursive: true });
@@ -126,6 +130,38 @@ suite("mcp workspace-root bridge routing", () => {
       discovery.registrationsForRoot(records, workspaceA, undefined).map((r: any) => r.hostPid),
       [111, 222],
     );
+  });
+
+  test("a registration keyed by the todo-root hash still routes by the published workspace path", async () => {
+    // Production split: the extension keys the discovery directory by the
+    // todo-root hash (`/repo/docs/todos`) while the record's `workspace` field
+    // carries the workspace folder (`/repo`) that clients route by. Scoping must
+    // bind on the published workspace path, not the directory-name hash.
+    const todoRoot = `${workspaceA}/docs/todos`;
+    await closeRegistry(registry);
+    registry = await makeRegistry([
+      { workspace: workspaceA, hostPid: 111, label: "root-a", directoryRoot: todoRoot },
+    ]);
+    process.env.KILO_PARENT_PID = "111";
+
+    const records = await discovery.collectRegistrations(registry.directory);
+    // The directory hash is the todo-root hash, not the folder hash.
+    assert.strictEqual(records[0].identity, identityFor(todoRoot));
+    // But the published workspace path is the folder clients route by.
+    assert.strictEqual(records[0].workspace, workspaceA);
+
+    // Ownership gate recognizes the folder for its own window.
+    assert.strictEqual(discovery.registrationsForRoot(records, workspaceA, 111).length, 1);
+    // Host-PID isolation still holds for another window.
+    assert.strictEqual(discovery.registrationsForRoot(records, workspaceA, 222).length, 0);
+
+    // Automatic import routing resolves the live bridge despite the hash split.
+    const endpoint = await server.resolveImportEndpoint(
+      { source: "fossa" },
+      workspaceA,
+      registry.directory,
+    );
+    assert.strictEqual(endpoint, registry.endpoints.get(workspaceA));
   });
 
   test("a root owned by another window fails closed instead of routing to the caller's bridge", async () => {

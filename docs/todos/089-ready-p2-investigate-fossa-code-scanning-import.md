@@ -231,3 +231,10 @@ req:fossa-branch-revision-fix-verified-2026-12-14
 After fixing branch-specific revision selection, attempted a read-only FOSSA import via Agendo MCP. It failed with editor_unavailable because no VS Code diagnostics bridge is listening for this workspace. No live FOSSA request or scanner refresh occurred; existing fossa-010..018 remain stale main-revision snapshots and no finding was cleared. Retry the import when the VS Code extension bridge is connected.
 
 req:fossa-live-import-blocked-2026-12-14
+
+
+### 2026-12-26T00:34:31.117Z
+
+At the user's request, attempted `import_scanning(source: fossa)` for `/home/jake/repos/agendo` to refresh the saved FOSSA branch (expected dev). Agendo returned `editor_unavailable`: no VS Code diagnostics bridge is listening. No FOSSA request, snapshot update, or finding clearance occurred. To proceed, open this workspace in desktop VS Code with Agendo enabled, ensure the saved FOSSA import branch is dev, then retry the FOSSA import; verify returned branch and revision before reconciling findings.
+
+req:fossa-dev-import-bridge-unavailable-2026-12-26

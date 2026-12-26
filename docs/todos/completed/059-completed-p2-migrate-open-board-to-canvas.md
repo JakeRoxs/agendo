@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "059"
 tags: [board, canvas, migration]
@@ -173,3 +173,10 @@ req:059-toolbar-layout-fix-tests-2026-12-25
 User confirmed the rebuilt extension looks good after the omnibox and Card settings panel width fixes; the installed-host smoke checklist is accepted. Canvas tests passed 502/502 and browser E2E passed 10/10.
 
 req:059-installed-smoke-confirmed-2026-12-25
+
+
+### 2026-12-26T00:30:02.104Z
+
+Completed after the user confirmed the rebuilt-extension smoke checklist for both board scopes, filters, card actions, return navigation, and toolbar layout. Canvas tests passed 502/502 and browser E2E passed 10/10.
+
+req:complete-059-installed-smoke-2026-12-25

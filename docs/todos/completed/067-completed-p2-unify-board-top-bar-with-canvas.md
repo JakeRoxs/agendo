@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "067"
 tags: [canvas, board, ux, consistency]
@@ -108,3 +108,10 @@ req:067-settings-control-parity-fix-tests-2026-12-25
 User confirmed the rebuilt extension looks good after the board Settings label/icon was unified with the todo canvas. Canvas tests passed 502/502 and browser E2E passed 10/10.
 
 req:067-installed-visual-check-confirmed-2026-12-25
+
+
+### 2026-12-26T00:30:02.106Z
+
+Completed after the user confirmed the rebuilt-extension visual check for board top bars and Settings label/icon parity. Canvas tests passed 502/502 and browser E2E passed 10/10.
+
+req:complete-067-installed-visual-check-2026-12-25
