@@ -113,20 +113,10 @@ where practical and make host/root limitations explicit rather than presenting u
 
 ## Resume Context
 
-**Current state:** Todo 066 is the implemented Settings canvas baseline, not a duplicate of this
-todo. The validated 090 slice inventories 22 contributed settings, 19 board preferences for both
-board scopes, and SecretStorage key patterns. Manifest parity is tested; `BoardViewProvider`
-uses catalog keys/defaults/enum domains, and `SettingsService` uses catalog metadata for simple
-type/enum validation. Mementos remain runtime-canonical. Still outstanding: explicit host/root
-availability metadata, bidirectional VS Code board-settings adapter, effective scope display,
-and full cross-surface parity. `npm test` passes (889 passing, 1 pending); `npm run test:canvas`
-passes (498); `npm run validate:assets` is currently blocked by the pre-existing CHANGELOG/package
-version mismatch (0.3.9 vs 0.3.10). Todo 066 remains `ready` until installed-extension smoke
-verification; 090 remains in progress.
 
-**Next step:** Design and implement the bidirectional board-settings adapter for both board
-scopes, with explicit handling for reset/default semantics, existing values, hostless canvas,
-and multi-root workspace behavior.
+**Current state:** Todo 066 is completed and its dependency is satisfied. The catalog/runtime metadata slice remains verified (22 contributed settings, 19 preferences in both board scopes, manifest/provider parity; mementos remain canonical). In the current worktree, extension tests pass (995), native canvas/MCP tests pass (661), browser tests pass (10), and asset validation passes. Remaining criteria still include explicit host/root availability, workspace-aware canvas coverage of every editable setting, per-scope VS Code board-setting adapter and reset semantics, centralized validation across both surfaces, full cross-surface parity tests, and complete validation. This todo is not complete.
+
+**Next step:** Implement a bounded design/adapter milestone for both board scopes before claiming cross-surface parity; preserve existing memento values and keys, then test idempotent initialization, reset/default, invalid values, hostless/rootless behavior, and workspace scope.
 
 ## Work Log
 
@@ -178,3 +168,10 @@ and multi-root workspace behavior.
 
 - Todo 066 covers the canvas settings UI and board-column controls, while this follow-up addresses
   cross-surface metadata, storage adapters, and parity
+
+
+### 2026-12-28T23:39:17.452Z
+
+Verified current worktree with npm test (995), node scripts/run-native-tests.mjs (661), npm run test:e2e (10), npm run validate:assets, and git diff --check. Updated resume context for 076 and 090; external/manual validation is still explicitly unverified.
+
+req:release-readiness-2026-12-28

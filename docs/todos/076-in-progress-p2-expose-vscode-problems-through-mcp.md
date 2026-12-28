@@ -122,9 +122,9 @@ The MCP server key is `agendo`; Kilo exposes the tool as `agendo_get_problems` a
 ## Resume Context
 
 
-**Current state:** Implementation is complete; Linux tests/build pass, and hosted Windows run 51877761747 passed the named-pipe extension-host tests plus the build/test/package and SonarQube jobs. Live unsaved-buffer queries through a generic MCP client and Kilo remain unverified. Windows access-control and stale-endpoint handling also need explicit validation.
+**Current state:** Automated coverage in the current worktree passes: `xvfb-run -a npm test` (995), native canvas/MCP tests (661), and canvas browser tests (10). The hosted Windows run 51877761747 verified named-pipe startup, round-trip, opt-out, and disposal. These do not verify live unsaved-buffer queries through MCP clients, Windows pipe access control, or stale endpoint handling.
 
-**Next step:** In desktop VS Code, create an unsaved file diagnostic and query it through a generic MCP client and Kilo; then close that window and confirm the call returns `editor_unavailable`. Separately verify Windows pipe access control and stale-endpoint handling before checking those criteria.
+**Next step:** In the owning desktop VS Code window, create a diagnostic in an unsaved file and query it using both a generic MCP client and Kilo; close the window and confirm `editor_unavailable`. Separately verify Windows pipe access control and stale-endpoint behavior before marking the combined criteria.
 
 ## Work Log
 
@@ -244,3 +244,10 @@ req:windows-ci-coverage-added-2026-12-26
 
 - Verify live diagnostics from an unsaved buffer through a generic MCP client and Kilo, including `editor_unavailable` after closing the originating VS Code window.
 - Explicitly validate Windows named-pipe access control and stale-endpoint handling.
+
+
+### 2026-12-28T23:39:17.449Z
+
+Verified current worktree with npm test (995), node scripts/run-native-tests.mjs (661), npm run test:e2e (10), npm run validate:assets, and git diff --check. Updated resume context for 076 and 090; external/manual validation is still explicitly unverified.
+
+req:release-readiness-2026-12-28

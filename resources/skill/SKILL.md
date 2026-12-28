@@ -10,7 +10,7 @@ description: >-
 argument-hint: "[todo operation]"
 category: tracking
 user-invocable: true
-version: 1.11.2
+version: 1.11.3
 ---
 
 # Agendo — Persistent Project Todo Tracking
@@ -27,6 +27,24 @@ Use this skill for requests to create, triage, prioritize, resume, complete, aud
 4. Record meaningful progress in Resume Context and Work Log. Mark criteria only with evidence; mark work completed only after verification. Preserve concurrent edits and verify uncertain writes before retrying.
 5. Do not commit, push, or create a PR unless explicitly requested.
 6. Do not put Agendo todo IDs or references to specific todo numbers in source-code comments or other code files. Keep tracking references in todo records, work logs, or review context instead.
+
+## Agendo developer mode (opt-in)
+
+Developer mode is per-session and opt-in. Without an explicit opt-in prompt the requested task proceeds normally and no feedback report is produced; the opt-in is not stored and applies only to the session in which it was pasted.
+
+When a session includes the Agendo developer-mode opt-in prompt, the agent performs the requested task normally and then appends an **Agendo friction report** with these rules:
+
+- At most three actionable findings. Each names the Agendo tool, skill instruction, or integration involved, describes what happened and its impact, and suggests a specific improvement.
+- Separate observations from hypotheses. Distinguish host limitations (e.g., an unavailable MCP bridge, missing editor diagnostics) from Agendo behavior.
+- State explicitly when no noteworthy friction was observed.
+- No credentials, raw prompts, or full tool results.
+- The report stays in the conversation. No telemetry, issue filing, or todo creation.
+
+Copyable opt-in prompt (paste once per session):
+
+```
+Agendo developer mode. Complete this task normally. Then append an Agendo friction report with at most three actionable findings about the Agendo tools, skill instructions, or integrations used. For each finding, name the tool, skill instruction, or integration; describe what happened and its impact; and suggest a specific improvement. Separate observations from hypotheses and distinguish host limitations from Agendo behavior. State explicitly if no noteworthy friction was observed. Do not include credentials, raw prompts, or full tool results. Keep the report in this conversation only; no telemetry, issue filing, or todo creation.
+```
 
 ## Resolve the root before every operation
 
