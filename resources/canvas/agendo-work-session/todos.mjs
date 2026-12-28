@@ -1213,39 +1213,42 @@ function decodeBranchKey(key) {
  * inconsistent. Each lane snapshot carries the same basic v1 shape as the
  * primary snapshot.
  */
-function validateScannerLane(lane, expected, expectedTarget, seen) {
+/**
+ * Shape checks for a lane entry that must run before the key and snapshot
+ * checks in validateScannerLane. Returns the reason string when the lane fails
+ * any check, otherwise undefined.
+ */
+function scannerLaneShapeIssue(lane) {
   if (
     !lane || typeof lane !== 'object' || Array.isArray(lane) ||
     typeof lane.key !== 'string' || !('branch' in lane) ||
     !lane.snapshot || typeof lane.snapshot !== 'object' || Array.isArray(lane.snapshot)
   ) {
-    return { invalid: 'Consolidated branch lane is malformed.' };
+    return 'Consolidated branch lane is malformed.';
   }
   const key = lane.key;
   const incomplete = lane.incomplete;
   if (incomplete !== undefined && typeof incomplete !== 'boolean') {
-    return { invalid: `Consolidated branch lane "${key}" has an invalid incomplete flag.` };
+    return `Consolidated branch lane "${key}" has an invalid incomplete flag.`;
   }
-  const decoded = decodeBranchKey(key);
-  if (decoded === null) {
-    return { invalid: `Consolidated branch lane key "${key}" is not decodable.` };
+  if (decodeBranchKey(key) === null) {
+    return `Consolidated branch lane key "${key}" is not decodable.`;
   }
   const laneBranch = lane.branch === null ? undefined : lane.branch;
   if (laneBranch !== undefined && typeof laneBranch !== 'string') {
-    return { invalid: `Consolidated branch lane "${key}" has an invalid branch value.` };
+    return `Consolidated branch lane "${key}" has an invalid branch value.`;
   }
-  if (decoded !== laneBranch) {
-    return { invalid: `Consolidated branch lane key "${key}" does not match its branch value.` };
-  }
-  const branchId = JSON.stringify(decoded ?? null);
-  if (seen.has(branchId)) {
-    return { invalid: `Duplicate consolidated branch lane "${key}" for branch "${decoded ?? 'default'}".` };
-  }
-  seen.add(branchId);
+  return undefined;
+}
 
-  const snapshot = lane.snapshot;
+/**
+ * Validate the persisted snapshot of a lane against the lane's own branch and
+ * the v1 snapshot shape. Returns the reason string when the snapshot fails,
+ * otherwise undefined.
+ */
+function scannerSnapshotIssue(key, laneBranch, snapshot) {
   if (snapshot.branch !== laneBranch) {
-    return { invalid: `Consolidated branch lane "${key}" disagrees with its snapshot branch.` };
+    return `Consolidated branch lane "${key}" disagrees with its snapshot branch.`;
   }
   if (
     snapshot.version !== 1 ||
@@ -1258,25 +1261,59 @@ function validateScannerLane(lane, expected, expectedTarget, seen) {
     !Number.isFinite(Date.parse(snapshot.retrievedAt)) ||
     !snapshot.findings.every((f) => f && typeof f.id === 'string' && typeof f.returned === 'boolean')
   ) {
-    return { invalid: `Consolidated branch lane "${key}" failed snapshot validation.` };
+    return `Consolidated branch lane "${key}" failed snapshot validation.`;
   }
-  if (expected) {
-    if (expected.source !== undefined && snapshot.source !== expected.source) {
-      return { invalid: `Consolidated branch lane "${key}" has a mismatched scanner source.` };
-    }
-    if (expected.grouping !== undefined && snapshot.grouping !== expected.grouping) {
-      return { invalid: `Consolidated branch lane "${key}" has a mismatched grouping.` };
-    }
-    if (expected.scope !== undefined && snapshot.scope !== expected.scope) {
-      return { invalid: `Consolidated branch lane "${key}" has a mismatched scope.` };
-    }
-    if (
-      expected.target !== undefined && expectedTarget !== undefined &&
-      consolidatedScanningTarget(expected.source, expected.grouping, snapshot.target) !== expectedTarget
-    ) {
-      return { invalid: `Consolidated branch lane "${key}" has a mismatched target.` };
-    }
+  return undefined;
+}
+
+/**
+ * Cross-check a lane snapshot against the expected provenance. Returns the
+ * reason string on the first mismatch, otherwise undefined.
+ */
+function scannerExpectedIssue(key, snapshot, expected, expectedTarget) {
+  if (!expected) return undefined;
+  if (expected.source !== undefined && snapshot.source !== expected.source) {
+    return `Consolidated branch lane "${key}" has a mismatched scanner source.`;
   }
+  if (expected.grouping !== undefined && snapshot.grouping !== expected.grouping) {
+    return `Consolidated branch lane "${key}" has a mismatched grouping.`;
+  }
+  if (expected.scope !== undefined && snapshot.scope !== expected.scope) {
+    return `Consolidated branch lane "${key}" has a mismatched scope.`;
+  }
+  if (
+    expected.target !== undefined && expectedTarget !== undefined &&
+    consolidatedScanningTarget(expected.source, expected.grouping, snapshot.target) !== expectedTarget
+  ) {
+    return `Consolidated branch lane "${key}" has a mismatched target.`;
+  }
+  return undefined;
+}
+
+function validateScannerLane(lane, expected, expectedTarget, seen) {
+  const shapeIssue = scannerLaneShapeIssue(lane);
+  if (shapeIssue) return { invalid: shapeIssue };
+
+  const key = lane.key;
+  const incomplete = lane.incomplete;
+  const decoded = decodeBranchKey(key);
+  const laneBranch = lane.branch === null ? undefined : lane.branch;
+  if (decoded !== laneBranch) {
+    return { invalid: `Consolidated branch lane key "${key}" does not match its branch value.` };
+  }
+  const branchId = JSON.stringify(decoded ?? null);
+  if (seen.has(branchId)) {
+    return { invalid: `Duplicate consolidated branch lane "${key}" for branch "${decoded ?? 'default'}".` };
+  }
+  seen.add(branchId);
+
+  const snapshot = lane.snapshot;
+  const snapshotIssue = scannerSnapshotIssue(key, laneBranch, snapshot);
+  if (snapshotIssue) return { invalid: snapshotIssue };
+
+  const expectedIssue = scannerExpectedIssue(key, snapshot, expected, expectedTarget);
+  if (expectedIssue) return { invalid: expectedIssue };
+
   return { lane: { snapshot, ...(incomplete === undefined ? {} : { incomplete }) } };
 }
 
@@ -1312,7 +1349,7 @@ function readScannerBranchContainer(raw, expected, primary) {
   if (!Array.isArray(container.lanes) || container.lanes.length === 0) {
     return { invalid: 'Consolidated branch container has no lanes.' };
   }
-  const expectedTarget = expected && expected.target !== undefined
+  const expectedTarget = expected?.target !== undefined
     ? consolidatedScanningTarget(expected.source, expected.grouping, expected.target)
     : undefined;
   const seen = new Set();
