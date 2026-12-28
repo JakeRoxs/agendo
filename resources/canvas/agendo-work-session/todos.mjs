@@ -1318,10 +1318,10 @@ function validateScannerLane(lane, expected, expectedTarget, seen) {
 }
 
 /**
- * Read and validate the additive branch sidecar. Returns undefined when the
- * todo carries no marker (the common legacy case), `{ lanes }` when valid, or
+ * Read and validate the additive branch sidecar. Returns `undefined` if the
+ * marker is absent (the common legacy case), `{ lanes }` when valid, or
  * `{ invalid: reason }` when malformed, duplicated, unclosed, or missing the
- * primary lane — the guarded completion path fails closed on all of these so a
+ * primary lane. Guarded completion fails closed on invalid sidecars so a
  * corrupt or truncated container can never fall back to a cleared primary.
  *
  * Marker presence is detected independently of the closing delimiter: a sidecar
