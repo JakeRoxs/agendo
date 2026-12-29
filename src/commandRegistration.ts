@@ -89,11 +89,7 @@ import {
   type TodoViewScope,
 } from "./todos/todoModel";
 import type { TodoRepository } from "./todos/todoRepository";
-import {
-  getTreeNodeKey,
-  type TodoNode,
-  type TreeNode,
-} from "./todos/todoTreeProvider";
+import { getTreeNodeKey, type TreeNode } from "./todos/todoTreeProvider";
 import type { TreeStateService } from "./todos/treeStateService";
 
 /** Hardcoded FOSSA API server. Tokens are stored per project locator in
@@ -2147,10 +2143,10 @@ function resolveFromTreeNode(
     return undefined;
   }
   const node = arg as TreeNode;
-  if (node.kind !== "todo") {
+  if (node.kind !== "todo" && node.kind !== "dependency") {
     return undefined;
   }
-  const selectedTodo = (node as TodoNode).todo;
+  const selectedTodo = node.todo;
   const activeMember = services.repository.getTodos().some(
     (t) => t.uri.toString() === selectedTodo.uri.toString(),
   );
@@ -3167,8 +3163,8 @@ function resolveBoardTodo(arg: unknown, todos: readonly Todo[]): Todo | undefine
 export function resolveTodo(arg: unknown): Todo | undefined {
   if (arg && typeof arg === "object" && "kind" in arg) {
     const node = arg as TreeNode;
-    if (node.kind === "todo") {
-      return (node as TodoNode).todo;
+    if (node.kind === "todo" || node.kind === "dependency") {
+      return node.todo;
     }
   }
   return undefined;

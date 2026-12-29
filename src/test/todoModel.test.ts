@@ -4135,6 +4135,19 @@ suite("todoModel", () => {
       `showDeps=${showDeps} depNode=${(depNode as { kind: string } | undefined)?.kind} children=${children.length} kinds=${children.map((n) => (n as { kind: string }).kind).join(",")}`,
     );
     assert.strictEqual(item.resourceUri.fsPath, "/tmp/001-pending-p1-blocker.md");
+    // Clicking a dependency node opens its blocker todo, not just toggling the node.
+    assert.strictEqual(item.command?.command, Command.OpenPreview);
+    assert.strictEqual(item.command?.title, "Open Blocker Todo");
+    assert.deepStrictEqual(item.command?.arguments, [depNode]);
+
+    // The expand control still exposes the blocked dependents as plain todo leaves.
+    const dependents = provider.getChildren(depNode) as never[];
+    assert.deepStrictEqual(
+      dependents.map((n) => (n as { kind: string }).kind),
+      ["todo"],
+    );
+    const dependentItem = provider.getTreeItem(dependents[0] as never);
+    assert.strictEqual(dependentItem.command?.command, Command.OpenPreview);
 
   });
 

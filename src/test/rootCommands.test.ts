@@ -526,6 +526,96 @@ suite("root commands", () => {
     assert.strictEqual(openCall[1]?.toString(), todoUri1.toString());
   });
 
+  test("OpenPreview with a dependency tree node opens its blocker todo in the owning root", async () => {
+    const dir1 = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-depopen1-"));
+    const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-depopen2-"));
+    restores.push(() => fs.rm(dir1, { recursive: true, force: true }));
+    restores.push(() => fs.rm(dir2, { recursive: true, force: true }));
+
+    const rootDir1 = path.join(dir1, "docs", "todos");
+    const rootDir2 = path.join(dir2, "docs", "todos");
+    await vscode.workspace.fs.createDirectory(vscode.Uri.file(rootDir1));
+    await vscode.workspace.fs.createDirectory(vscode.Uri.file(rootDir2));
+
+    const todoContent = "---\nstatus: pending\n---\n# Test Todo\n\nBody";
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.file(path.join(rootDir1, "001-pending-p3-blocker.md")),
+      Buffer.from(todoContent, "utf8"),
+    );
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.file(path.join(rootDir2, "001-pending-p3-blocker.md")),
+      Buffer.from(todoContent, "utf8"),
+    );
+
+    const folder1 = makeFolder("root1", dir1);
+    const folder2 = makeFolder("root2", dir2);
+    const restoreFolders = mockWorkspaceFolders([folder1, folder2]);
+    restores.push(restoreFolders);
+
+    const restoreConfig = mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => ({ workspaceFolderValue: "docs/todos" }),
+    });
+    restores.push(restoreConfig);
+
+    const memento = makeMemento();
+    const config = new ConfigService(memento);
+    const registry = new TodoRootRegistry(config, memento);
+    const contexts = registry.getContexts();
+    for (const ctx of contexts) {
+      await ctx.repository.refresh();
+    }
+
+    const { captured } = await setupCommands(memento, registry);
+
+    // The blocker todo lives in root1; root2 holds a duplicate ID.
+    const blockerUri = vscode.Uri.file(path.join(rootDir1, "001-pending-p3-blocker.md"));
+    const blockerTodo = {
+      id: "001",
+      title: "Blocker",
+      uri: blockerUri,
+      status: "pending",
+      priority: "p3",
+      tags: [],
+      dependencies: [],
+      children: [],
+      epic: false,
+      folder: "",
+      fileName: "001-pending-p3-blocker.md",
+      description: "",
+      frontmatter: {},
+    } as unknown as import("../todos/todoModel").Todo;
+    const dependentTodo = {
+      ...blockerTodo,
+      id: "002",
+      title: "Dependent",
+      fileName: "002-pending-p3-dependent.md",
+    } as unknown as import("../todos/todoModel").Todo;
+
+    const depNode = {
+      kind: "dependency",
+      todo: blockerTodo,
+      dependents: [dependentTodo],
+    };
+
+    const openCalls: [string, unknown][] = [];
+    const restoreExecute = mock(vscode.commands, "executeCommand", async (_command: string, ...args: unknown[]) => {
+      openCalls.push([_command, ...args] as [string, unknown]);
+      return undefined;
+    });
+    restores.push(restoreExecute);
+
+    const openPreview = captured.find((c) => c.command === Command.OpenPreview)?.callback;
+    assert.ok(openPreview);
+
+    await openPreview(depNode);
+
+    const openCall = openCalls.find(([cmd]) => cmd === "vscode.open" || cmd === "markdown.showPreview");
+    assert.ok(openCall, "OpenPreview should open the blocker todo");
+    assert.strictEqual(openCall[1]?.toString(), blockerUri.toString());
+  });
+
   test("SetStatus with a stale TreeItem (todo not in any root) is a safe no-op", async () => {
     const folder = makeFolder("folder-a", "/path/a");
     const restoreFolders = mockWorkspaceFolders([folder]);
