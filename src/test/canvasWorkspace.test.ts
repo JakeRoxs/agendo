@@ -344,6 +344,14 @@ suite("Shared workspace host boundary", () => {
       const info = (await actions.getSettingsInfo?.()) as Record<string, unknown>;
       assert.strictEqual(info.settingsOnly, true, "Info must carry the settingsOnly flag");
       assert.strictEqual(info.extensionVersion, "1.0.0");
+      // The rootless canvas is still the extension host; only the root and
+      // board capabilities are withheld.
+      assert.deepStrictEqual(info.host, {
+        extensionHost: true,
+        workspaceRoot: false,
+        boardContext: false,
+        secretStorage: true,
+      });
 
       await actions.handleSettingsAction?.({ action: "set-default-root", value: "docs/todos" });
       await actions.handleSettingsAction?.({ action: "set-show-ask-agent", value: false });

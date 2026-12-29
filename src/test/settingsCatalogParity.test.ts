@@ -7,9 +7,14 @@ import {
   BOARD_PREFERENCE_KEYS,
   BOARD_PREFERENCES,
   SETTINGS_CATALOG,
+  SETTING_REQUIREMENT_LABELS,
   VSCODE_SETTINGS,
+  isSettingAvailable,
+  missingSettingRequirements,
   type BoardScope,
+  type CanvasHostContext,
   type CatalogEntry,
+  type SettingRequirement,
 } from "../todos/settingsCatalog";
 import {
   BOARD_CARD_ACCENTS,
@@ -273,6 +278,257 @@ suite("settings catalog parity", () => {
     for (const key of Object.keys(manifest)) {
       assert.ok(!/token/i.test(key), `${key} does not expose a token setting`);
       assert.ok(!/secret/i.test(key), `${key} does not expose a secret setting`);
+    }
+  });
+
+  // ─── Host/root availability metadata ───────────────────────────────────────
+
+  const FULL_CONTEXT: CanvasHostContext = {
+    extensionHost: true,
+    workspaceRoot: true,
+    boardContext: true,
+    secretStorage: true,
+  };
+
+  /** Rootless settings-only canvas: host present, no workspace root or board. */
+  const ROOTLESS_CONTEXT: CanvasHostContext = {
+    extensionHost: true,
+    workspaceRoot: false,
+    boardContext: false,
+    secretStorage: true,
+  };
+
+  test("every catalog entry declares requirements derived from its scope and kind", () => {
+    for (const entry of SETTINGS_CATALOG) {
+      assert.ok(
+        Array.isArray(entry.requirements),
+        `${entry.key} declares a requirements array`,
+      );
+      for (const requirement of entry.requirements) {
+        assert.ok(
+          [
+            "extension-host",
+            "workspace-root",
+            "board-context",
+            "secret-storage",
+          ].includes(requirement),
+          `${entry.key} requirement "${requirement}" is a known token`,
+        );
+      }
+      // Requirements never repeat.
+      assert.strictEqual(
+        new Set(entry.requirements).size,
+        entry.requirements.length,
+        `${entry.key} lists each requirement once`,
+      );
+    }
+  });
+
+  test("contributed VS Code settings require the extension host and their scope root", () => {
+    for (const entry of VSCODE_SETTINGS) {
+      const expected: SettingRequirement[] =
+        entry.scope === "application"
+          ? ["extension-host"]
+          : ["extension-host", "workspace-root"];
+      assert.deepStrictEqual(
+        entry.requirements,
+        expected,
+        `${entry.key} (${entry.scope} scope) derives its requirements from scope`,
+      );
+    }
+  });
+
+  test("board preferences require host, root, and a board view provider", () => {
+    for (const entry of BOARD_PREFERENCES) {
+      assert.deepStrictEqual(
+        entry.requirements,
+        ["extension-host", "workspace-root", "board-context"],
+        `${entry.key} requires a board context to be edited`,
+      );
+    }
+  });
+
+  test("secret entries require the extension host and SecretStorage only", () => {
+    const secrets = SETTINGS_CATALOG.filter((entry) => entry.kind === "secret");
+    assert.ok(secrets.length > 0, "the catalog records at least one secret");
+    for (const entry of secrets) {
+      assert.deepStrictEqual(
+        entry.requirements,
+        ["extension-host", "secret-storage"],
+        `${entry.key} never requires a workspace root or board`,
+      );
+    }
+  });
+
+  test("section order is edited from the canvas board UI, not the settings page", () => {
+    const entry = SETTINGS_CATALOG.find(
+      (candidate) => candidate.key === "agendo.canvas.sectionOrder",
+    );
+    assert.ok(entry, "section order is cataloged");
+    assert.strictEqual(
+      entry.editSurface,
+      "board-ui",
+      "the todo page's section reorder controls own this setting",
+    );
+    assert.ok(
+      /section reorder controls/i.test(entry.description),
+      "the description names the board UI as the edit surface",
+    );
+  });
+
+  test("availability is computed from requirements against the host context", () => {
+    const workspaceSetting = SETTINGS_CATALOG.find(
+      (entry) => entry.key === "agendo.root",
+    ) as CatalogEntry;
+    const applicationSetting = SETTINGS_CATALOG.find(
+      (entry) => entry.key === "agendo.canvas.showAskAgent",
+    ) as CatalogEntry;
+    const boardSetting = BOARD_PREFERENCES[0];
+    const secretSetting = SETTINGS_CATALOG.find(
+      (entry) => entry.kind === "secret",
+    ) as CatalogEntry;
+
+    // Full workspace-aware canvas: everything is editable.
+    for (const entry of SETTINGS_CATALOG) {
+      assert.ok(
+        isSettingAvailable(entry, FULL_CONTEXT),
+        `${entry.key} is available with a full host context`,
+      );
+    }
+
+    // Rootless settings-only canvas: host present, no root or board.
+    assert.ok(
+      isSettingAvailable(applicationSetting, ROOTLESS_CONTEXT),
+      "application-scoped settings stay editable without a workspace root",
+    );
+    assert.deepStrictEqual(
+      missingSettingRequirements(workspaceSetting, ROOTLESS_CONTEXT),
+      ["workspace-root"],
+      "workspace-scoped settings report the missing root",
+    );
+    assert.deepStrictEqual(
+      missingSettingRequirements(boardSetting, ROOTLESS_CONTEXT),
+      ["workspace-root", "board-context"],
+      "board preferences report both missing contexts",
+    );
+    assert.deepStrictEqual(
+      missingSettingRequirements(secretSetting, ROOTLESS_CONTEXT),
+      [],
+      "secrets need no root or board",
+    );
+
+    // Hostless canvas: nothing is editable.
+    const HOSTLESS: CanvasHostContext = {
+      extensionHost: false,
+      workspaceRoot: false,
+      boardContext: false,
+      secretStorage: false,
+    };
+    for (const entry of SETTINGS_CATALOG) {
+      assert.ok(
+        !isSettingAvailable(entry, HOSTLESS),
+        `${entry.key} is unavailable without the extension host`,
+      );
+      assert.ok(
+        missingSettingRequirements(entry, HOSTLESS).length > 0,
+        `${entry.key} reports at least one missing requirement when hostless`,
+      );
+    }
+  });
+
+  test("availability metadata never discloses credential values", () => {
+    const knownTokens = new Set([
+      "extension-host",
+      "workspace-root",
+      "board-context",
+      "secret-storage",
+    ]);
+    for (const entry of SETTINGS_CATALOG) {
+      for (const requirement of entry.requirements) {
+        assert.ok(
+          knownTokens.has(requirement),
+          `${entry.key} requirement "${requirement}" is a capability token, not a secret`,
+        );
+      }
+    }
+  });
+
+  test("the canvas mirror agrees with the catalog for every rendered setting", () => {
+    // `resources/canvas/agendo-work-session/settings.mjs` hand-mirrors the
+    // catalog because the canvas cannot import TypeScript. Parse its tables and
+    // compare against the catalog so drift fails here, not in a user's browser.
+    const canvasPath = path.resolve(
+      __dirname,
+      "../../resources/canvas/agendo-work-session/settings.mjs",
+    );
+    const source = fs.readFileSync(canvasPath, "utf8");
+
+    // Requirement labels must match word for word; users read them.
+    const labelBlock = source.match(/const REQUIREMENT_LABELS = \{([\s\S]*?)\};/)?.[1] ?? "";
+    for (const [token, label] of Object.entries(SETTING_REQUIREMENT_LABELS)) {
+      assert.ok(
+        labelBlock.includes(`'${token}': '${label}'`),
+        `the canvas mirrors "${token}" as "${label}"`,
+      );
+    }
+    // One catalog key can back several canvas actions (e.g. `agendo.root` for
+    // the workspace setting and the user default), so compare per action.
+    const mirror: Array<{ action: string; key: string; scope: string }> = [];
+    const pattern =
+      /\{\s*action:\s*'([^']+)',\s*key:\s*'([^']+)',\s*scope:\s*'([^']+)'[^}]*\}/g;
+    for (const found of source.matchAll(pattern)) {
+      mirror.push({ action: found[1], key: found[2], scope: found[3] });
+    }
+    assert.ok(mirror.length > 0, "the canvas mirror table was parsed");
+
+    const renderedKeys = new Set(
+      VSCODE_SETTINGS.map((entry) => entry.key).filter((key) =>
+        // The canvas renders a subset of contributed settings; board
+        // preferences are mirrored separately by the canvas test.
+        [
+          "agendo.viewMode",
+          "agendo.groupBy",
+          "agendo.sortByDate",
+          "agendo.codeScanning.sortByDate",
+          "agendo.showDependencyNodes",
+          "agendo.criteriaChanges.enabled",
+          "agendo.sessions.enabled",
+          "agendo.mcp.problems.enabled",
+          "agendo.skillUpdateCheck",
+          "agendo.skillUpdateSource",
+          "agendo.canvasUpdateSource",
+          "agendo.root",
+          "agendo.gitignoreTodos",
+          "agendo.backloggedFolder",
+          "agendo.cancelledFolder",
+          "agendo.completedFolder",
+          "agendo.codeScanning.sonarqube.url",
+          "agendo.codeScanning.sonarqube.projectKey",
+          "agendo.defaultPriority",
+          "agendo.canvas.showAskAgent",
+          "agendo.mcp.resultFormat",
+        ].includes(key),
+      ),
+    );
+
+    for (const { action, key, scope } of mirror) {
+      if (!renderedKeys.has(key)) continue;
+      const entry = SETTINGS_CATALOG.find((candidate) => candidate.key === key);
+      assert.ok(entry, `${key} is cataloged`);
+      // The mirror labels the scope the canvas *writes* to, which can differ
+      // from the catalog's effective scope when an action edits the user
+      // default rather than the workspace setting.
+      assert.ok(
+        scope === "window" || scope === "application",
+        `${action} mirrors ${key} at a scope the catalog can express`,
+      );
+      if (action.startsWith("set-default-")) {
+        assert.strictEqual(
+          scope,
+          "application",
+          `${action} edits the user default, not the workspace setting`,
+        );
+      }
     }
   });
 });

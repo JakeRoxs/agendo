@@ -477,12 +477,34 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     send(res, 200, 'application/json', JSON.stringify({ ...digest, content }));
   }
 
+  /**
+   * Host capabilities reported to the settings renderer. A host that exposes a
+   * settings bridge owns its own `host` metadata; a standalone page with no
+   * bridge is explicitly hostless so the renderer marks every setting
+   * unsupported instead of assuming capabilities from missing metadata.
+   */
+  const HOSTLESS_INFO = {
+    host: { extensionHost: false, workspaceRoot: false, boardContext: false, secretStorage: false },
+  };
+  const settingsBridge = typeof actions.getSettingsInfo === 'function';
+
   async function serveSettings(req, res) {
     let info = {};
-    try { info = await actions.getSettingsInfo?.() ?? {}; } catch { /* ignore */ }
-    send(res, 200, 'text/html; charset=utf-8', renderSettingsPage(
-      settingsOnly ? { ...info, settingsOnly: true } : info,
-    ), { 'Content-Security-Policy': CSP });
+    let settingsInfoAvailable = !settingsBridge;
+    try {
+      info = await actions.getSettingsInfo?.() ?? {};
+      settingsInfoAvailable = true;
+    } catch {
+      // A broken settings bridge cannot safely claim host capabilities.
+      settingsInfoAvailable = false;
+    }
+    // No settings bridge means no host to infer from: fail closed rather than
+    // render editable controls the host cannot apply.
+    const reported = settingsBridge && settingsInfoAvailable && info && typeof info === 'object'
+      ? { ...info }
+      : { ...HOSTLESS_INFO };
+    const rendered = settingsOnly ? { ...reported, settingsOnly: true } : reported;
+    send(res, 200, 'text/html; charset=utf-8', renderSettingsPage(rendered), { 'Content-Security-Policy': CSP });
   }
 
   function renderSpecialIndex(res) {

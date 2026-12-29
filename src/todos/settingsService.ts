@@ -380,6 +380,26 @@ function normalizeComponentStatus(status: unknown): ComponentSettingsStatus {
 }
 
 /**
+ * Host and root capabilities the settings canvas can rely on when it renders
+ * and edits settings. The canvas mirrors this shape (`hostContext` in
+ * `resources/canvas/agendo-work-session/settings.mjs`) and the catalog's
+ * `CanvasHostContext`, so the three surfaces must agree on the field names.
+ *
+ * A setting is only editable where every requirement it lists is satisfied;
+ * otherwise the canvas renders it read-only with the missing capability named.
+ */
+export interface HostCapabilities {
+  /** The Agendo VS Code extension host is running and serving this canvas. */
+  readonly extensionHost: boolean;
+  /** An Agendo todos root is configured and open for this canvas. */
+  readonly workspaceRoot: boolean;
+  /** A board view provider is wired for the requested board scope. */
+  readonly boardContext: boolean;
+  /** VS Code SecretStorage is reachable for credential-backed settings. */
+  readonly secretStorage: boolean;
+}
+
+/**
  * Validated settings actions for the consolidated settings canvas.
  *
  * Workspace-scoped actions write through the injected setter. Project-data
@@ -439,12 +459,37 @@ export class SettingsService {
     this.getCanvasStatus = context.getCanvasStatus;
   }
 
+  /**
+   * Host and root capabilities for the canvas-facing settings contract.
+   *
+   * The extension host always runs this service, so `extensionHost` and
+   * `secretStorage` are known facts rather than guesses. Root and board
+   * presence come from the active root's resolved URI: `ConfigService.root`
+   * always falls back to the packaged default, so reading the root *string*
+   * would report a root that is not actually open. When the URI cannot be
+   * resolved the service fails closed instead of asserting support.
+   */
+  private hostCapabilities(): HostCapabilities {
+    const rootUri = this.config.getRootUri?.();
+    const workspaceRoot = rootUri !== undefined;
+    return {
+      extensionHost: true,
+      workspaceRoot,
+      boardContext:
+        workspaceRoot &&
+        Boolean(this.boardViewProvider?.handleCanvasMessage) &&
+        Boolean(this.scanningBoardViewProvider?.handleCanvasMessage),
+      secretStorage: true,
+    };
+  }
+
   /** Read-only snapshot of the effective settings for the settings canvas. */
   async getSettingsInfo(): Promise<SettingsInfo> {
     const skillStatus = await this.getSkillStatus();
     const canvasStatus = await this.getCanvasStatus();
     return {
       extensionVersion: this.extensionVersion,
+      host: this.hostCapabilities(),
       skill: normalizeComponentStatus(skillStatus),
       canvas: normalizeComponentStatus(canvasStatus),
       workspace: {
@@ -1014,6 +1059,8 @@ export class SettingsService {
 
 export interface SettingsInfo {
   extensionVersion: string;
+  /** Host/root capabilities this snapshot was produced in. */
+  host: HostCapabilities;
   skill: ComponentSettingsStatus;
   canvas: ComponentSettingsStatus;
   workspace: {

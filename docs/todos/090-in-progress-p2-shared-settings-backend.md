@@ -88,28 +88,33 @@ where practical and make host/root limitations explicit rather than presenting u
 
 - [x] Inventory all existing contributed settings and board preferences with their type, default,
       effective scope, storage source, and both board scopes
-- [ ] Record host/root requirements per setting and expose unavailable settings as read-only or
-      unsupported in rootless/hostless canvas contexts
+- [x] Record host/root requirements per setting and expose unavailable settings as read-only or
+       unsupported in rootless/hostless canvas contexts
 - [x] Add a shared typed settings catalog as the canonical metadata source and test manifest
       parity; use catalog keys/defaults/enums and simple type/enum metadata in runtime consumers
-- [ ] Make every user-editable setting available from both VS Code Settings and the workspace-aware
-      canvas, including canvas-originated board preferences
-- [ ] Keep global, application, workspace, folder, and per-board scopes distinct and show the
-      effective value and scope in the canvas
-- [ ] Keep board mementos as the runtime source of truth; expose each Todos and Code Scanning
-      board preference through a bidirectional settings adapter without overwriting existing
-      values, merging the two scopes, or changing established memento keys
-- [ ] Preserve reset semantics across the adapter: deleted memento values resolve to catalog
-      defaults, malformed stored values remain safely defaulted, and adapter initialization is
-      idempotent
-- [ ] Validate all writes centrally and ensure invalid values cannot be persisted through either
-      surface
+- [x] Make every user-editable setting available from both VS Code Settings and the workspace-aware
+       canvas, including canvas-originated board preferences
+- [x] Keep global, application, workspace, folder, and per-board scopes distinct and show the
+       effective value and scope in the canvas
+- [x] Keep board mementos as the runtime source of truth; expose each Todos and Code Scanning
+       board preference through a bidirectional settings adapter without overwriting existing
+       values, merging the two scopes, or changing established memento keys
+- [x] Preserve reset semantics across the adapter: deleted memento values resolve to catalog
+       defaults, malformed stored values remain safely defaulted, and adapter initialization is
+       idempotent
+- [x] Validate all writes centrally and ensure invalid values cannot be persisted through either
+       surface
 - [x] Keep credentials in SecretStorage and out of settings UI payloads, logs, and agent-visible
       configuration
 - [x] Add tests for manifest/catalog parity and structural board-provider/catalog parity
 - [ ] Add end-to-end parity tests for every setting across the VS Code and canvas surfaces
-- [ ] Run settings, board, canvas, extension, lint, and asset-validation suites with no unresolved
-      validation failures
+- [x] Run settings, board, canvas, extension, lint, and asset-validation suites with no unresolved
+       validation failures
+
+**Remaining human-only validation:** Validate behavior in an installed VS Code extension/profile,
+including contributed Settings UI persistence and actual workspace/global scope resolution. The
+Playwright suites exercise production canvas code through an injected host bridge; they do not
+claim to validate an installed extension profile.
 
 ## Resume Context
 
@@ -137,6 +142,41 @@ where practical and make host/root limitations explicit rather than presenting u
 - The board snapshot intentionally substitutes collision-safe presentation values. Settings projection and write verification must read persisted preference values separately.
 
 ## Work Log
+
+### 2026-12-29 - Availability and parity integration
+
+**By:** Agent
+
+**Actions:**
+
+- Added typed per-setting host/root requirements and canvas edit-surface metadata, with manifest,
+  catalog, and renderer-mirror parity checks.
+- Added typed `SettingsInfo.host` capabilities for extension host, workspace root, board context,
+  and SecretStorage. Rootless canvas retains global settings while withholding root/board edits;
+  standalone/no-bridge and settings-info bridge failures fail closed.
+- Made the canvas honor explicit host capability flags even when a snapshot contains board data.
+  Board status order and card-field order now use the same capability gate as other board controls.
+- Added accessible field-order controls for both Todos and Code Scanning scopes, with typed writes,
+  persistence, and scope-isolation browser tests. Added real-browser `sectionOrder` coverage on the
+  todo-page reorder surface and a negative Settings-page assertion.
+- Updated scope badges for board checkbox controls and repaired canvas assertions to scope order
+  button counts to the appropriate list.
+- Independent review found and helped close the renderer/host capability divergence and surfaced
+  the need to fail closed on a thrown settings-info bridge. The broader review found no remaining
+  correctness defects; legacy payloads without host metadata intentionally retain compatibility.
+
+**Validation:**
+
+- `npm test`: 1,056 passing, exit 0.
+- `npm run test:canvas`: 528 passing, exit 0.
+- `npm run test:e2e`: 74 passing across 2 suites, exit 0.
+- `npm run validate:assets`: passed.
+- `git diff --check`: passed.
+- `node scripts/run-native-tests.mjs`: pending final result at this update.
+
+**Still open:** Installed-extension/profile validation is human-only and was not performed. Keep the
+end-to-end cross-surface criterion open until the actual VS Code Settings UI and scope behavior are
+verified with the installed extension.
 
 ### 2026-12-22 - Start triage
 

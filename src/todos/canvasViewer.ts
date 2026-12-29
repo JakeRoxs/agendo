@@ -184,8 +184,16 @@ export class CanvasViewer implements vscode.Disposable {
     this.show(external.toString());
   }
 
-  /** Wrap the base settings actions for the rootless canvas: flag the info
-   * with `settingsOnly` and allowlist the actions reachable without a root. */
+  /**
+   * Wrap the base settings actions for the rootless canvas: flag the info
+   * with `settingsOnly`, override the root/board capabilities the canvas cannot
+   * satisfy here, and allowlist the actions reachable without a root.
+   *
+   * The rootless canvas still runs inside the extension host, so the host and
+   * SecretStorage capabilities stay true even though no todo root is open.
+   * When the host exposes no settings bridge at all there is nothing to infer
+   * from, so the page is explicitly marked hostless rather than assuming.
+   */
   private rootlessActions(): {
     getSettingsInfo?: () => Promise<unknown>;
     handleSettingsAction?: (payload: unknown) => Promise<unknown>;
@@ -193,7 +201,20 @@ export class CanvasViewer implements vscode.Disposable {
     return {
       getSettingsInfo: async () => {
         const info = (await this.actions.getSettingsInfo?.()) ?? {};
-        return { ...(info as Record<string, unknown>), settingsOnly: true };
+        const host = (info as { host?: Record<string, unknown> }).host;
+        const extensionHost = this.actions.getSettingsInfo
+          ? host?.extensionHost !== false
+          : false;
+        return {
+          ...(info as Record<string, unknown>),
+          settingsOnly: true,
+          host: {
+            extensionHost,
+            workspaceRoot: false,
+            boardContext: false,
+            secretStorage: extensionHost && host?.secretStorage !== false,
+          },
+        };
       },
       handleSettingsAction: async (payload: unknown) => {
         const action =

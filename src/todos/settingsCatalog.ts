@@ -5,10 +5,12 @@
  * extension: VS Code contributed settings (mirroring `contributes.configuration`
  * in package.json), board preferences persisted in workspace-state memento,
  * and secrets stored in VS Code SecretStorage. Runtime consumers use catalog
- * types, enum domains, keys, and defaults where applicable.
+ * types, enum domains, keys, defaults, and per-entry availability requirements
+ * where applicable.
  *
  * The catalog does not generate the manifest or drive UI yet. Parity tests
- * assert that catalog metadata and manifest contributions remain aligned.
+ * assert that catalog metadata, manifest contributions, and the hand-mirrored
+ * canvas tables remain aligned.
  */
 
 export type CatalogKind = "vscode" | "board" | "secret";
@@ -21,6 +23,37 @@ export type CatalogSource = "package.json" | "board memento" | "secret storage";
 
 export type BoardScope = "todos" | "code-scanning";
 
+/**
+ * Host or root capability a setting depends on in order to be read or written.
+ * A setting is available only when every requirement it lists is satisfied by
+ * the current context. Surfaces render unavailable settings as read-only
+ * instead of implying a successful save.
+ */
+export type SettingRequirement =
+  | "extension-host"
+  | "workspace-root"
+  | "board-context"
+  | "secret-storage";
+
+/** Human-readable reasons used when a setting cannot be edited. */
+export const SETTING_REQUIREMENT_LABELS: Readonly<Record<SettingRequirement, string>> = {
+  "extension-host": "the Agendo VS Code extension host",
+  "workspace-root": "an open Agendo todos root",
+  "board-context": "a board view provider",
+  "secret-storage": "VS Code SecretStorage",
+};
+
+/** The environment a surface renders settings against. */
+export interface CanvasHostContext {
+  readonly extensionHost: boolean;
+  readonly workspaceRoot: boolean;
+  readonly boardContext: boolean;
+  readonly secretStorage: boolean;
+}
+
+/** The surface that actually edits a setting when the settings canvas does not. */
+export type SettingEditSurface = "settings-canvas" | "board-ui" | "vscode-settings" | "none";
+
 export interface CatalogEntry {
   readonly key: string;
   readonly kind: CatalogKind;
@@ -31,11 +64,69 @@ export interface CatalogEntry {
   readonly enumValues?: readonly string[];
   /** Board scopes that persist this preference independently (board entries only). */
   readonly boardScopes?: readonly BoardScope[];
+  /** Host/root capabilities this setting requires; empty when available everywhere. */
+  readonly requirements: readonly SettingRequirement[];
+  /** Surface that edits the setting, when it is not the settings canvas. */
+  readonly editSurface?: SettingEditSurface;
   readonly description: string;
 }
 
+/** Requirements implied by a VS Code setting's effective scope. */
+function vscodeRequirements(scope: CatalogScope): readonly SettingRequirement[] {
+  return scope === "application" ? ["extension-host"] : ["extension-host", "workspace-root"];
+}
+
+/** Requirements for a board preference mirrored into VS Code settings. */
+const BOARD_REQUIREMENTS: readonly SettingRequirement[] = [
+  "extension-host",
+  "workspace-root",
+  "board-context",
+];
+
+/** Requirements for a credential stored in SecretStorage. */
+const SECRET_REQUIREMENTS: readonly SettingRequirement[] = ["extension-host", "secret-storage"];
+
+/** Whether a surface may edit a setting in the given context. */
+export function isSettingAvailable(entry: CatalogEntry, context: CanvasHostContext): boolean {
+  return missingSettingRequirements(entry, context).length === 0;
+}
+
+/** Requirement token to the `CanvasHostContext` flag that satisfies it. */
+const REQUIREMENT_FLAGS: Readonly<Record<SettingRequirement, keyof CanvasHostContext>> = {
+  "extension-host": "extensionHost",
+  "workspace-root": "workspaceRoot",
+  "board-context": "boardContext",
+  "secret-storage": "secretStorage",
+};
+
+/** Requirements a setting still needs in the given context. */
+export function missingSettingRequirements(
+  entry: CatalogEntry,
+  context: CanvasHostContext,
+): SettingRequirement[] {
+  return entry.requirements.filter((requirement) => !context[REQUIREMENT_FLAGS[requirement]]);
+}
+
+/** A catalog entry before derived availability metadata is applied. */
+type RawEntry = Omit<CatalogEntry, "requirements">;
+
+/**
+ * Per-key overrides for derived availability metadata. Most entries derive
+ * their requirements from scope and kind; these are the exceptions that need
+ * an explicit statement.
+ */
+const ENTRY_OVERRIDES: Readonly<Record<string, Partial<CatalogEntry>>> = {
+  // Section order is edited from the canvas todo page's drag handles, not the
+  // settings page, so the settings canvas must not render a duplicate editor.
+  "agendo.canvas.sectionOrder": { editSurface: "board-ui" },
+};
+
+function derive(entry: RawEntry, requirements: readonly SettingRequirement[]): CatalogEntry {
+  return { ...entry, requirements, ...ENTRY_OVERRIDES[entry.key] };
+}
+
 /** VS Code contributed settings, mirroring package.json contributes.configuration. */
-export const VSCODE_SETTINGS: readonly CatalogEntry[] = [
+const VSCODE_RAW: readonly RawEntry[] = [
   {
     key: "agendo.codeScanning.sortByDate",
     kind: "vscode",
@@ -170,7 +261,7 @@ export const VSCODE_SETTINGS: readonly CatalogEntry[] = [
     scope: "window",
     source: "package.json",
     description:
-      "Per-status section order for the work-session canvas todo page, keyed by todo status. Managed by dragging or moving section handles in the canvas; each status keeps an independent order and the defaults apply until customized.",
+      "Per-status section order for the work-session canvas todo page, keyed by todo status. Managed by dragging or moving section handles in the canvas; each status keeps an independent order and the defaults apply until customized. The todo page's section reorder controls are the only edit surface for this setting; the settings page shows it read-only.",
   },
   {
     key: "agendo.showDependencyNodes",
@@ -327,7 +418,7 @@ export const BOARD_PREFERENCE_KEYS = {
  * keys with `agendo.codeScanning.board.`. Defaults and enum domains reference
  * the typed constants above — the single runtime source.
  */
-export const BOARD_PREFERENCES: readonly CatalogEntry[] = [
+const BOARD_RAW: readonly RawEntry[] = [
   {
     key: BOARD_PREFERENCE_KEYS.hiddenStatuses,
     kind: "board",
@@ -536,7 +627,7 @@ export const BOARD_PREFERENCES: readonly CatalogEntry[] = [
  * memento. Keys below are patterns only; the catalog never stores credential
  * values.
  */
-export const SECRET_ENTRIES: readonly CatalogEntry[] = [
+const SECRET_RAW: readonly RawEntry[] = [
   {
     key: "agendo.sonarqube:<server>",
     kind: "secret",
@@ -558,6 +649,25 @@ export const SECRET_ENTRIES: readonly CatalogEntry[] = [
       "FOSSA API token stored in VS Code SecretStorage under a per-project key. Never surfaced as a contributed setting.",
   },
 ];
+
+/**
+ * VS Code contributed settings with derived availability metadata. Application
+ * scope needs only the extension host; workspace scope additionally needs an
+ * open todos root.
+ */
+export const VSCODE_SETTINGS: readonly CatalogEntry[] = VSCODE_RAW.map((entry) =>
+  derive(entry, vscodeRequirements(entry.scope)),
+);
+
+/** Board preferences mirrored into VS Code settings, one key per board scope. */
+export const BOARD_PREFERENCES: readonly CatalogEntry[] = BOARD_RAW.map((entry) =>
+  derive(entry, BOARD_REQUIREMENTS),
+);
+
+/** Credential key patterns; values live in SecretStorage, never here. */
+export const SECRET_ENTRIES: readonly CatalogEntry[] = SECRET_RAW.map((entry) =>
+  derive(entry, SECRET_REQUIREMENTS),
+);
 
 export const SETTINGS_CATALOG: readonly CatalogEntry[] = [
   ...VSCODE_SETTINGS,

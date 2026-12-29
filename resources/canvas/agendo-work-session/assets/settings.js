@@ -52,14 +52,19 @@
     control.addEventListener('change', () => perform(control, boardPayload(control)));
   });
 
-  // Status order edits swap two adjacent entries and post the full ordered
-  // array so the server never reconstructs a partial order.
+  // Status and card field order edits swap two adjacent entries and post the
+  // full ordered array so the server never reconstructs a partial order. Each
+  // list carries its own id attribute (`data-status` or `data-field`) and
+  // payload key (`statuses` or `fields`).
   document.querySelectorAll('.settings-order-list[data-setting]').forEach(list => {
+    const setting = list.dataset.setting;
+    const idKey = setting === 'set-board-card-field-order' ? 'field' : 'status';
+    const payloadKey = setting === 'set-board-card-field-order' ? 'fields' : 'statuses';
     list.querySelectorAll('button[data-move]').forEach(button => {
       button.addEventListener('click', () => {
         if (button.disabled) return;
         const ids = list.dataset.order.split(',').filter(Boolean);
-        const index = ids.indexOf(button.dataset.status);
+        const index = ids.indexOf(button.dataset[idKey]);
         const step = button.dataset.move === 'up' ? -1 : 1;
         const target = index + step;
         if (index < 0 || target < 0 || target >= ids.length) return;
@@ -68,9 +73,9 @@
         // `perform` owns its own error reporting and pending guard, so the
         // rejection is intentionally not surfaced to the click handler.
         void perform(button, {
-          action: list.dataset.setting,
+          action: setting,
           scope: list.dataset.scope,
-          statuses: ids,
+          [payloadKey]: ids,
         });
       });
     });

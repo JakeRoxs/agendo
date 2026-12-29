@@ -316,7 +316,7 @@ describe('renderSettingsPage', () => {
     assert.ok(block.includes('legacy-value'));
   });
 
-  it('renders read-only order preferences and per-column WIP limits per scope', () => {
+  it('renders editable order preferences and per-column WIP limits per scope', () => {
     const html = renderSettingsPage({
       extensionVersion: '0.3.0',
       viewOptions: {},
@@ -328,10 +328,9 @@ describe('renderSettingsPage', () => {
     });
     assert.ok(html.includes('Column order'));
     assert.ok(html.includes('Field order'));
-    // Field order is still read-only; status order is now editable.
-    assert.ok(html.includes('Field order</span>'));
-    assert.ok(html.includes('id → key'));
-    assert.ok(html.includes('key → id'));
+    const fieldsFor = scope => html.match(new RegExp(`data-setting="set-board-card-field-order"[^>]*data-scope="${scope}"[^>]*data-order="([^"]+)"`))?.[1];
+    assert.strictEqual(fieldsFor('todos'), 'id,key');
+    assert.strictEqual(fieldsFor('code-scanning'), 'key,id');
     const orderFor = scope => {
       const bySettingFirst = html.match(new RegExp(`data-setting="set-board-status-order"[^>]*data-scope="${scope}"[^>]*data-order="([^"]+)"`))?.[1];
       return bySettingFirst ?? html.match(new RegExp(`data-scope="${scope}"[^>]*data-setting="set-board-status-order"[^>]*data-order="([^"]+)"`))?.[1];
@@ -369,18 +368,21 @@ describe('renderSettingsPage', () => {
         ?? html.match(new RegExp(`data-scope="${scope}"[^>]*data-setting="set-board-status-order"[^>]*data-order="([^"]+)"`))?.[1];
       assert.ok(list, `${scope} status order list missing`);
       assert.strictEqual(list.split(',').length, 6);
-      const up = (html.match(new RegExp(`data-move="up"[^>]*data-scope="${scope}"`, 'g')) || []).length;
-      const down = (html.match(new RegExp(`data-move="down"[^>]*data-scope="${scope}"`, 'g')) || []).length;
+      const statusList = html.match(new RegExp(`<div class="settings-order-list" data-setting="set-board-status-order"[^>]*data-scope="${scope}"[^>]*>[\\s\\S]*?<\\/div>`))?.[0]
+        ?? html.match(new RegExp(`<div class="settings-order-list" data-scope="${scope}"[^>]*data-setting="set-board-status-order"[^>]*>[\\s\\S]*?<\\/div>`))?.[0]
+        ?? '';
+      const up = (statusList.match(/data-move="up"/g) || []).length;
+      const down = (statusList.match(/data-move="down"/g) || []).length;
       assert.strictEqual(up, 6, `${scope} up controls`);
       assert.strictEqual(down, 6, `${scope} down controls`);
       // First and last entries disable their boundary button.
       assert.strictEqual(
-        (html.match(new RegExp(`data-move="up"[^>]*data-scope="${scope}"[^>]*disabled`, 'g')) || []).length,
+        (statusList.match(/data-move="up"[^>]*disabled/g) || []).length,
         1,
         `${scope} exactly one disabled up control`,
       );
       assert.strictEqual(
-        (html.match(new RegExp(`data-move="down"[^>]*data-scope="${scope}"[^>]*disabled`, 'g')) || []).length,
+        (statusList.match(/data-move="down"[^>]*disabled/g) || []).length,
         1,
         `${scope} exactly one disabled down control`,
       );
@@ -735,6 +737,136 @@ describe('renderSettingsPage', () => {
     assert.ok(!html.includes('hidden-toggle'));
     assert.ok(!html.includes('show-toggle'));
   });
+
+  // ─── Effective scope and availability ──────────────────────────────────────
+
+  it('assumes full capabilities when the host reports nothing', () => {
+    // A legacy or empty payload must keep rendering editable controls rather
+    // than degrading every setting on a guess.
+    const html = renderSettingsPage({});
+    assert.ok(html.includes('data-setting="set-group-by"'));
+    assert.ok(html.includes('data-setting="set-root"'));
+    assert.ok(!html.includes('Not available in this canvas'));
+  });
+
+  it('labels each setting with its effective scope, not just the section heading', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: { groupBy: 'priority' },
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', cardDensity: 'compact', hiddenStatuses: ['cancelled'] },
+        { scope: 'code-scanning', cardDensity: 'spacious', hiddenStatuses: ['completed'] },
+      ],
+    });
+    // Workspace-scoped controls are labeled Workspace...
+    assert.ok(html.includes('Tree grouping <small>Workspace</small>'));
+    assert.ok(html.includes('Root folder <small>Workspace</small>'));
+    // ...user defaults are labeled User default...
+    assert.ok(html.includes('Default priority <small>User default</small>'));
+    assert.ok(html.includes('Show Ask Agent panel <small>User default</small>'));
+    // ...and board preferences name the board they belong to.
+    assert.ok(html.includes('Card density <small>Board: Todos</small>'));
+    assert.ok(html.includes('Card density <small>Board: Code-scanning</small>'));
+    assert.ok(html.includes('Cancelled <small>Board: Todos</small>'));
+    assert.ok(html.includes('Completed <small>Board: Code-scanning</small>'));
+  });
+
+  it('renders unavailable settings as read-only rows, never as editable controls', () => {
+    // Rootless: host present, but no workspace root or board context.
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      settingsOnly: true,
+      viewOptions: { groupBy: 'priority' },
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+    });
+    assert.ok(html.includes('Not available in this canvas'));
+    // Workspace-scoped settings lose their editable controls entirely.
+    for (const action of ['set-view-mode', 'set-group-by', 'set-root', 'set-sonarqube-url']) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+    }
+    // The reason names the missing capability.
+    assert.ok(html.includes('Requires an open Agendo todos root'));
+    // Application-scoped defaults remain editable.
+    assert.ok(html.includes('data-setting="set-default-priority"'));
+    assert.ok(html.includes('data-setting="set-show-ask-agent"'));
+  });
+
+  it('honors explicit host capability flags even when the payload contains board snapshots', () => {
+    const html = renderSettingsPage({
+      host: {
+        extensionHost: true,
+        workspaceRoot: false,
+        boardContext: false,
+        secretStorage: false,
+      },
+      workspace: { root: 'docs/todos', gitignored: false },
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', cardDensity: 'compact', statusOrder: ['pending', 'ready'] },
+        { scope: 'code-scanning', cardDensity: 'spacious', statusOrder: ['ready', 'pending'] },
+      ],
+    });
+    assert.ok(!html.includes('data-setting="set-root"'), 'workspace settings are not editable without a root');
+    for (const action of ['set-board-card-density', 'set-board-status-order']) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} is unavailable without board context`);
+    }
+    assert.ok(html.includes('Requires an open Agendo todos root'));
+    assert.ok(html.includes('Requires an open Agendo todos root and a board view provider'));
+  });
+
+  it('lists every workspace-scoped setting the rootless canvas cannot edit', () => {
+    const html = renderSettingsPage({ extensionVersion: '0.3.0', settingsOnly: true });
+    const section = html.match(/<section class="settings-section" id="unavailable-settings">([\s\S]*?)<\/section>/)?.[1] ?? '';
+    assert.ok(section, 'the rootless page lists unavailable settings');
+    for (const label of [
+      'Root folder',
+      'Tree grouping',
+      'Sort Todos by last modified date',
+      'SonarQube URL',
+      'Canvas section order',
+    ]) {
+      assert.ok(section.includes(label), `${label} is listed as unavailable`);
+      assert.ok(section.includes('Requires an open Agendo todos root'), `${label} states why`);
+    }
+    // Application-scoped settings are not listed.
+    assert.ok(!section.includes('Show Ask Agent panel'));
+    assert.ok(!section.includes('MCP result format'));
+  });
+
+  it('marks every setting read-only when the canvas runs without the extension host', () => {
+    // The host explicitly reports no extension host: a standalone canvas.
+    const html = renderSettingsPage({ host: { extensionHost: false } });
+    assert.ok(html.includes('Not available in this canvas'));
+    assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+    for (const action of [
+      'set-view-mode', 'set-group-by', 'set-root', 'set-default-priority',
+      'set-show-ask-agent', 'set-mcp-result-format',
+    ]) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+    }
+  });
+
+  it('documents section order as edited from the todo page, not the settings page', () => {
+    const html = renderSettingsPage({ extensionVersion: '0.3.0' });
+    assert.ok(html.includes("Canvas section order is edited from the todo page's section reorder controls"));
+    // No duplicate editor is rendered for it in the settings page.
+    assert.ok(!html.includes('data-setting="set-section-order"'));
+  });
+
+  it('explains board preferences need the workspace-aware canvas in rootless mode', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      settingsOnly: true,
+      viewOptions: {},
+      defaults: {},
+    });
+    assert.ok(html.includes('Board Preferences'));
+    assert.ok(html.includes('Open the workspace-aware canvas from a folder that contains Agendo todos'));
+    for (const action of ['set-board-card-density', 'set-board-status-order', 'set-board-wip-limit']) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+    }
+  });
 });
 
 describe('settings HTTP server', () => {
@@ -775,6 +907,57 @@ describe('settings HTTP server', () => {
       });
       assert.strictEqual(res.status, 400);
       assert.ok(await res.text());
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('marks the settings page unsupported when no host bridge exists', async () => {
+    // A standalone canvas with no settings bridge cannot infer host
+    // capabilities, so it must state them rather than rely on the renderer's
+    // fail-open default for missing metadata.
+    const entry = await setup({});
+    try {
+      const html = await (await fetch(entry.url + 'settings')).text();
+      assert.ok(html.includes('Not available in this canvas'));
+      assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+      for (const action of ['set-view-mode', 'set-group-by', 'set-root', 'set-default-priority']) {
+        assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+      }
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('forwards the host capabilities reported by the bridge', async () => {
+    // The server must pass the bridge's host metadata through untouched rather
+    // than substituting its own guess.
+    const entry = await setup({
+      getSettingsInfo: async () => ({
+        extensionVersion: '0.3.0',
+        host: { extensionHost: false, workspaceRoot: false, boardContext: false, secretStorage: false },
+      }),
+      handleSettingsAction: async () => ({ success: true }),
+    });
+    try {
+      const html = await (await fetch(entry.url + 'settings')).text();
+      assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+      assert.ok(!html.includes('data-setting="set-default-priority"'));
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('fails closed when the settings-info bridge throws', async () => {
+    const entry = await setup({
+      getSettingsInfo: async () => { throw new Error('settings unavailable'); },
+      handleSettingsAction: async () => ({ success: true }),
+    });
+    try {
+      const html = await (await fetch(entry.url + 'settings')).text();
+      assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+      assert.ok(!html.includes('data-setting="set-default-priority"'));
+      assert.ok(!html.includes('data-setting="set-board-card-density"'));
     } finally {
       await new Promise(resolve => entry.server.close(resolve));
     }

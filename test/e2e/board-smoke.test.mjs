@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { closeServer, createInstanceServer, listen, navigate } from '../../resources/canvas/agendo-work-session/server.mjs';
+import { DEFAULT_SECTION_ORDERS, SECTION_IDS, normalizeSectionOrder } from '../../resources/canvas/agendo-work-session/sectionOrder.mjs';
 import { listTodoSummaries } from '../../resources/canvas/agendo-work-session/todos.mjs';
 
 const FIXTURE_ID = '901';
@@ -67,6 +68,15 @@ function seedFixtures(todosRoot) {
         '- [ ] Criterion one is verifiable',
         '- [ ] Criterion two remains unchecked',
         '',
+        '## Problem Statement',
+        '',
+        'The board needs a real-browser test for the section-order edit surface.',
+        '',
+        '## Resume Context',
+        '',
+        '- Current state: section order coverage is missing from the browser suite.',
+        '- Next step: prove the rendered order persists through a host reload.',
+        '',
         '## Work Log',
         '',
         '### 2026-12-11T00:00:00Z',
@@ -84,11 +94,12 @@ function seedFixtures(todosRoot) {
  * carry the per-scope command prefix (`agendo` vs `agendo.codeScanning`), and a
  * saved hidden status preference persists independently of the active filter.
  *
- * Bridge-vs-host semantics: the real host (FilterService + BoardViewProvider)
- * owns the saved `hiddenStatuses` preference and the filter logic. This bridge
- * reproduces only the observable snapshot contract the renderer consumes, so the
- * test proves the renderer restores saved visibility (not all statuses) after
- * clearing — without exercising host-side validation.
+ * Bridge-vs-host semantics: the real host (FilterService + BoardViewProvider +
+ * SettingsService) owns the saved `hiddenStatuses` preference, the filter logic,
+ * and the per-status canvas section order. This bridge reproduces only the
+ * observable contracts the renderer consumes, so the tests prove the renderer
+ * restores saved visibility (not all statuses) after clearing and re-reads a
+ * saved section order after reload — without exercising host-side validation.
  */
 function createBridge(root, getEntry) {
   // Seeded saved hidden preference for the todos scope, mirroring what the host
@@ -98,6 +109,12 @@ function createBridge(root, getEntry) {
     hidden: { todos: ['backlogged'], 'code-scanning': [] },
     filters: { todos: false, 'code-scanning': false },
     commands: [],
+    // Per-status canvas section orders, the workspace-scoped
+    // `agendo.canvas.sectionOrder` object the host persists. Seeded with one
+    // custom layout so per-status independence is observable. reset() keeps it:
+    // it is a saved preference, not transient state.
+    sectionOrders: { pending: ['work-log', 'criteria', 'description'] },
+    actions: [],
   };
   return {
     state,
@@ -105,6 +122,26 @@ function createBridge(root, getEntry) {
       state.filters.todos = false;
       state.filters['code-scanning'] = false;
       state.commands.length = 0;
+    },
+    /** Mirrors SettingsService.getSectionOrders(): malformed entries are skipped. */
+    getSectionOrders: async () => ({ ...state.sectionOrders }),
+    /**
+     * Mirrors SettingsService.handleSectionOrder(): the status must be a known
+     * lifecycle status and the order an array of section ids. Only the moved
+     * status is written, so other statuses keep their own orders.
+     */
+    handleSettingsAction: async payload => {
+      state.actions.push(structuredClone(payload));
+      if (payload?.action !== 'set-section-order') return { success: true, reload: false };
+      const { status, order } = payload;
+      if (!Object.hasOwn(DEFAULT_SECTION_ORDERS, status)) {
+        throw new TypeError('Unknown section order status');
+      }
+      if (!Array.isArray(order) || order.some(id => typeof id !== 'string')) {
+        throw new TypeError('Missing or invalid section order');
+      }
+      state.sectionOrders[status] = normalizeSectionOrder(status, order);
+      return { success: true, reload: false };
     },
     getBoardSnapshot: async scope => {
       const all = [...listTodoSummaries(root).values()];
@@ -184,6 +221,8 @@ describe('canvas board browser smoke', () => {
       entry = createInstanceServer(root, {
         getBoardSnapshot: bridge.getBoardSnapshot,
         handleBoardMessage: bridge.handleBoardMessage,
+        getSectionOrders: bridge.getSectionOrders,
+        handleSettingsAction: bridge.handleSettingsAction,
       });
       await listen(entry);
       navigate(entry, { kind: 'board', scope: 'todos' });
@@ -390,6 +429,77 @@ describe('canvas board browser smoke', () => {
       );
     } catch (error) {
       await captureDiagnostics('board-filter-lifecycle');
+      throw error;
+    }
+  });
+
+  it('reorders a status section order from the todo page and persists it', async () => {
+    try {
+      await gotoBoard('todos');
+      const card = page.locator(`.card[data-todo-id="${FIXTURE_ID}"]`);
+      await card.waitFor({ timeout: 15_000 });
+      await card.locator('.card-title').click();
+      await page.locator(`body[data-todo-id="${FIXTURE_ID}"]`).waitFor({ timeout: 15_000 });
+
+      const status = 'ready';
+      const orderFromDom = () =>
+        page.$$eval('[data-section-handle]', elements => elements.map(element => element.dataset.sectionHandle));
+      const initial = await orderFromDom();
+      assert.ok(initial.length >= 3, 'todo page should render several reorderable sections');
+      // Sections that carry no content are omitted, so compare against the
+      // default order restricted to what actually rendered.
+      const rendered = new Set(initial);
+      const expectedDefault = DEFAULT_SECTION_ORDERS[status].filter(id => rendered.has(id));
+      assert.deepStrictEqual(initial, expectedDefault, 'sections start in the default order');
+
+      // Real keyboard interaction on a focused reorder handle moves one section.
+      const firstHandle = page.locator('[data-section-handle]').first();
+      await firstHandle.press('ArrowDown');
+      await page.waitForFunction(
+        text => document.getElementById('status-message')?.textContent === text,
+        `Section order saved for ${status} todos.`,
+        { timeout: 15_000 },
+      );
+
+      const moved = [...initial];
+      [moved[0], moved[1]] = [moved[1], moved[0]];
+      assert.deepStrictEqual(await orderFromDom(), moved, 'DOM order reflects the move');
+
+      // The POST carries the status and the full resulting order.
+      const payload = bridge.state.actions.at(-1);
+      assert.deepStrictEqual(payload, { action: 'set-section-order', status, order: moved });
+      assert.ok(moved.every(id => SECTION_IDS.includes(id)), 'posted order uses known section ids');
+      // The host normalizes the posted order before persisting: known ids keep
+      // their positions and missing sections are appended in default order.
+      assert.deepStrictEqual(
+        bridge.state.sectionOrders[status],
+        normalizeSectionOrder(status, moved),
+        'host bridge persists the normalized order',
+      );
+      // Only the moved status is written; other statuses keep independent orders.
+      assert.deepStrictEqual(Object.keys(bridge.state.sectionOrders), ['pending', status]);
+
+      // Reload: the server re-renders from the persisted order, not the default.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator(`body[data-todo-id="${FIXTURE_ID}"]`).waitFor({ timeout: 15_000 });
+      assert.deepStrictEqual(await orderFromDom(), moved, 'saved order survives a reload');
+      assert.deepStrictEqual(bridge.state.actions.length, 1, 'reloading must not re-post the order');
+
+      // Isolation: a todo in another status renders its own seeded saved order,
+      // not the order just written for `ready`. The pending default starts with
+      // `scanner`, so a `work-log`-first order can only come from the seed.
+      await page.locator('[data-nav="back"]').click();
+      await card.waitFor({ timeout: 15_000 });
+      await page.locator('.card[data-todo-id="902"] .card-title').click();
+      await page.locator('body[data-todo-id="902"]').waitFor({ timeout: 15_000 });
+      assert.deepStrictEqual(
+        await orderFromDom(),
+        ['work-log', 'criteria', 'description', 'resume'],
+        'another status keeps its own saved order',
+      );
+      assert.deepStrictEqual(bridge.state.actions.length, 1, 'opening another todo must not post an order');
+    } catch (error) {
+      await captureDiagnostics('board-section-order');
       throw error;
     }
   });

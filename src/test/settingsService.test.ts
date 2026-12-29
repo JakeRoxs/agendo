@@ -96,7 +96,7 @@ type ConfigFake = ConfigService & {
   applyGitignoreCalls: number;
 };
 
-function configFake(root = "docs/todos"): ConfigFake {
+function configFake(root = "docs/todos", hasRoot = true): ConfigFake {
   let writeConfigFileCalls = 0;
   let applyGitignoreCalls = 0;
   const config: any = {
@@ -106,6 +106,7 @@ function configFake(root = "docs/todos"): ConfigFake {
     cancelledFolder: "cancelled",
     completedFolder: "completed",
     viewMode: "preview",
+    getRootUri: () => (hasRoot ? vscode.Uri.file("/workspace") : undefined),
     getWorkspaceFolder: () => ({
       uri: vscode.Uri.file("/workspace"),
       name: "workspace",
@@ -1202,5 +1203,52 @@ suite("settings service", () => {
       service.handleSettingsAction({ action: "set-canvas-update-source", value: "ftp://evil.com" }),
     );
     assert.strictEqual(setCalls.length, 1);
+  });
+
+  test("host capabilities describe the extension host and the open root", async () => {
+    const { service } = makeService();
+    const info = await service.getSettingsInfo();
+    assert.deepStrictEqual(info.host, {
+      extensionHost: true,
+      workspaceRoot: true,
+      boardContext: true,
+      secretStorage: true,
+    });
+  });
+
+  test("host capabilities fail closed when no todos root is open", async () => {
+    // `config.root` always falls back to the packaged default, so the root
+    // string alone must not be read as an open root.
+    const { service } = makeService({ config: configFake("docs/todos", false) });
+    const info = await service.getSettingsInfo();
+    assert.strictEqual(info.workspace.root, "docs/todos");
+    assert.deepStrictEqual(info.host, {
+      extensionHost: true,
+      workspaceRoot: false,
+      boardContext: false,
+      secretStorage: true,
+    });
+  });
+
+  test("board context requires both board providers to be wired", async () => {
+    const { service, board } = makeService();
+    delete (board as unknown as Record<string, unknown>).handleCanvasMessage;
+    const info = await service.getSettingsInfo();
+    assert.strictEqual(info.host.workspaceRoot, true);
+    assert.strictEqual(info.host.boardContext, false);
+  });
+
+  test("host capabilities are typed and never carry credentials", async () => {
+    const { service } = makeService();
+    const info = await service.getSettingsInfo();
+    assert.deepStrictEqual(Object.keys(info.host).sort(), [
+      "boardContext",
+      "extensionHost",
+      "secretStorage",
+      "workspaceRoot",
+    ]);
+    for (const value of Object.values(info.host)) {
+      assert.strictEqual(typeof value, "boolean");
+    }
   });
 });
