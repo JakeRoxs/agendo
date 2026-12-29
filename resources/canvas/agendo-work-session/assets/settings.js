@@ -65,7 +65,9 @@
         if (index < 0 || target < 0 || target >= ids.length) return;
         [ids[index], ids[target]] = [ids[target], ids[index]];
         list.dataset.order = ids.join(',');
-        perform(button, {
+        // `perform` owns its own error reporting and pending guard, so the
+        // rejection is intentionally not surfaced to the click handler.
+        void perform(button, {
           action: list.dataset.setting,
           scope: list.dataset.scope,
           statuses: ids,

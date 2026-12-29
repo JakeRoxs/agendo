@@ -272,17 +272,36 @@ export class BoardSettingsAdapter implements BoardSettingsAdapterLike {
 /**
  * No-op adapter for hosts without the VS Code configuration API (rootless
  * canvas). The memento remains canonical; settings are not projected.
+ *
+ * Every method is an intentional no-op that still satisfies the shared
+ * `BoardSettingsAdapterLike` contract, so callers never need to know which
+ * implementation they hold.
  */
 export class NoopBoardSettingsAdapter implements BoardSettingsAdapterLike {
   readonly scope: BoardScope;
   constructor(scope: BoardScope) {
     this.scope = scope;
   }
-  async initialize(): Promise<void> {}
-  async onMementoWrite(_key: string, _value: unknown): Promise<void> {}
-  async onReset(): Promise<void> {}
-  async handleSettingsChange(_key: string, _value: unknown): Promise<void> {}
-  dispose(): void {}
+  /** No settings namespace exists to reconcile against. */
+  initialize(): Promise<void> {
+    return Promise.resolve();
+  }
+  /** Nothing is mirrored back into the settings view. */
+  onMementoWrite(_key: string, _value: unknown): Promise<void> {
+    return Promise.resolve();
+  }
+  /** No settings view exists to reset to catalog defaults. */
+  onReset(): Promise<void> {
+    return Promise.resolve();
+  }
+  /** No configuration events are delivered in a rootless host. */
+  handleSettingsChange(_key: string, _value: unknown): Promise<void> {
+    return Promise.resolve();
+  }
+  /** No configuration listener was subscribed, so there is nothing to release. */
+  dispose(): void {
+    // Intentionally empty: this adapter holds no resources.
+  }
 }
 
 /** Deep equality for JSON-serializable values (settings are JSON). */

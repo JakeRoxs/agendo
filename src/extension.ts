@@ -289,7 +289,9 @@ export async function activate(context: vscode.ExtensionContext) {
         .update(boardSettingPath(key), value, vscode.ConfigurationTarget.Workspace);
     },
     onDidChangeSetting: (listener) => {
-      const sub = vscode.workspace.onDidChangeConfiguration(async (event) => {
+      // Listeners are synchronous by contract; the adapter fires its own
+      // async work with `void`, so nothing here needs to await.
+      const sub = vscode.workspace.onDidChangeConfiguration((event) => {
         for (const entry of BOARD_PREFERENCES) {
           for (const scope of entry.boardScopes ?? []) {
             const key =
@@ -297,7 +299,7 @@ export async function activate(context: vscode.ExtensionContext) {
                 ? entry.key
                 : `agendo.codeScanning.board.${entry.key.replace("agendo.board.", "")}`;
             if (event.affectsConfiguration(key)) {
-              await listener(
+              listener(
                 key,
                 vscode.workspace
                   .getConfiguration(Settings.Identifier)
