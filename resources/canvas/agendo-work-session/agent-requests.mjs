@@ -113,6 +113,22 @@ function encodePacket(packet) {
   return object(packet, 0).join('\n');
 }
 
+// Importer-owned scanner metadata is bookkeeping with no value to the agent;
+// it wastes prompt tokens and adds noise. Strip it at the request boundary so
+// it never reaches the payload. Only the persisted todo files are authoritative;
+// this never rewrites them. Patterns mirror the importer's own markers so
+// ordinary HTML comments and user prose survive untouched.
+const SCAN_SNAPSHOT_BLOCK_RE = /<!-- agendo:scan-snapshot\r?\n[\s\S]*?\r?\n-->/g;
+const SCAN_BRANCHES_BLOCK_RE = /<!-- agendo:scan-branches\r?\n[\s\S]*?\r?\n-->/g;
+const SCAN_RESUME_MARKER_LINE_RE = /^[ \t]*<!-- agendo:scan-resume:(?:start|end) -->[ \t]*(?:\r?\n|$)/gm;
+
+function stripInternalScannerMetadata(text) {
+  return String(text ?? '')
+    .replace(SCAN_SNAPSHOT_BLOCK_RE, '')
+    .replace(SCAN_BRANCHES_BLOCK_RE, '')
+    .replace(SCAN_RESUME_MARKER_LINE_RE, '');
+}
+
 function boundedText(value, limit) {
   const redacted = String(value ?? '')
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, '[REDACTED PRIVATE KEY]')
@@ -141,7 +157,8 @@ export function buildAgentPrompt({ intent, todos, selection }) {
     const item = {
       id: todo.id, ...(intent === 'report' ? {} : { source: todoSourceKey(todo) }), title: boundedText(todo.title, 200), status: todo.status, priority: todo.priority,
       group: boundedText(todo.group, 200), description: boundedText(todo.description, 1000),
-      scannerEvidence: boundedText(todo.scannerEvidence, 2000), resumeContext: boundedText(todo.resumeContext, 500),
+      scannerEvidence: boundedText(stripInternalScannerMetadata(todo.scannerEvidence), 2000),
+      resumeContext: boundedText(stripInternalScannerMetadata(todo.resumeContext), 500),
       criteria: (todo.criteria ?? []).slice(0, 10).map(c => ({ met: c.met, text: boundedText(c.text, 160) })),
       dependencies: (todo.dependencies ?? []).slice(0, 15).map(id => boundedText(id, 100)), validation: (todo.validation ?? []).slice(0, 5).map(v => boundedText(v, 150))
     };

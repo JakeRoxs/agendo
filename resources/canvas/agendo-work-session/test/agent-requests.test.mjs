@@ -209,6 +209,78 @@ describe('buildAgentPrompt', () => {
     assert.match(prompt, /Test validation/);
   });
 
+  it('strips internal scanner metadata from agent-facing payload text', () => {
+    // Importer-owned bookkeeping must not reach the agent; persisted files are untouched.
+    const evidence = [
+      '**Problem:** Regex misses uppercase tags.',
+      '',
+      '<!-- agendo:scan-branches',
+      '{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"org/repo","grouping":"file","target":"src/a.ts","version":1,"retrievedAt":"2026-12-09T16:19:07.138Z","findings":[{"id":"3","rule":"js/bad-tag-filter","severity":"high","message":"msg","path":"src/a.ts","line":364,"url":"https://example.com/3","resolved":true,"returned":true}],"rules":[]}}]}',
+      '-->',
+      '',
+      '**Severity:** high',
+      '',
+      '<!-- agendo:scan-snapshot',
+      '{"source":"codeql","scope":"org/repo","grouping":"file","target":"src/a.ts","version":1,"retrievedAt":"2026-12-09T16:19:07.138Z","findings":[],"rules":[]}',
+      '-->',
+      '',
+      'See [finding 3](https://example.com/3).'
+    ].join('\n');
+    const resume = [
+      '### Previous context',
+      '',
+      '<!-- agendo:scan-resume:start -->',
+      '**Current state:** Scanner results retrieved.',
+      '**Next step:** None.',
+      '<!-- agendo:scan-resume:end -->'
+    ].join('\n');
+    const todo = {
+      id: 'sq-001', title: 'Test', status: 'pending', priority: 'p2', group: 'security',
+      description: 'Ordinary text.\n\n<!-- user-authored comment -->\nStill ordinary.',
+      scannerEvidence: evidence, resumeContext: resume,
+      criteria: [], dependencies: [], validation: []
+    };
+    const prompt = buildAgentPrompt({ intent: 'explain', todos: [todo], selection: {} });
+    assert.ok(!prompt.includes('agendo:scan-branches'), 'branches marker must not appear');
+    assert.ok(!prompt.includes('"lanes"'), 'branches JSON must not appear');
+    assert.ok(!prompt.includes('agendo:scan-snapshot'), 'snapshot marker must not appear');
+    assert.ok(!prompt.includes('js/bad-tag-filter'), 'snapshot JSON content must not appear');
+    assert.ok(!prompt.includes('agendo:scan-resume'), 'resume markers must not appear');
+    // Substantive prose survives.
+    assert.match(prompt, /\*\*Problem:\*\* Regex misses uppercase tags\./);
+    assert.match(prompt, /\*\*Severity:\*\* high/);
+    assert.match(prompt, /See \[finding 3\]\(https:\/\/example\.com\/3\)\./);
+    assert.match(prompt, /\*\*Current state:\*\* Scanner results retrieved\./);
+    assert.match(prompt, /\*\*Next step:\*\* None\./);
+    // Ordinary HTML comments and user text are not stripped.
+    assert.match(prompt, /user-authored comment/);
+    // The input todo record is not mutated; only the payload text is stripped.
+    assert.equal(todo.scannerEvidence, evidence);
+    assert.equal(todo.resumeContext, resume);
+  });
+
+  it('keeps resume marker tokens that are not on their own line', () => {
+    const resume = 'User note mentioning the marker inline: <!-- agendo:scan-resume:start --> inside prose stays.\n**Next step:** Done.';
+    const todos = [{
+      id: 'sq-001', title: 'Test', status: 'pending', priority: 'p2',
+      description: '', scannerEvidence: null, resumeContext: resume, criteria: [], dependencies: [], validation: []
+    }];
+    const prompt = buildAgentPrompt({ intent: 'explain', todos, selection: {} });
+    assert.ok(prompt.includes('inside prose stays'), 'inline marker mention is user prose, not a boundary');
+  });
+
+  it('does not strip metadata beyond the scanner fields', () => {
+    // Only scannerEvidence and resumeContext carry importer metadata; a title
+    // containing marker-like text must survive.
+    const title = 'Fix <!-- agendo:scan-branches --> in docs';
+    const todos = [{
+      id: 'sq-001', title, status: 'pending', priority: 'p2',
+      description: '', scannerEvidence: null, resumeContext: null, criteria: [], dependencies: [], validation: []
+    }];
+    const prompt = buildAgentPrompt({ intent: 'explain', todos, selection: {} });
+    assert.ok(prompt.includes(title));
+  });
+
   it('redacts private keys', () => {
     const todos = [{
       id: 'sq-001', title: 'Test', status: 'pending', priority: 'p2',
