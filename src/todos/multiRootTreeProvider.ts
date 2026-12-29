@@ -52,9 +52,12 @@ export function rootFilterKey(rootId: string, scope: TodoViewScope): string {
 }
 
 function rootKeys(rootId: string, scope: TodoViewScope): { filter: string; tree: string } {
+  const suffix = encodeRootId(rootId);
   return {
     filter: rootFilterKey(rootId, scope),
-    tree: `agendo.tree.collapsed.${encodeRootId(rootId)}`,
+    tree: scope === "code-scanning"
+      ? `agendo.codeScanning.tree.collapsed.${suffix}`
+      : `agendo.tree.collapsed.${suffix}`,
   };
 }
 

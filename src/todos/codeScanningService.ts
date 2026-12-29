@@ -2854,11 +2854,13 @@ async function readConsolidatedBaseline(
   before: string;
   records: ScannerBranchRecord[] | undefined;
   originalTitle: string | undefined;
+  hasBranchBlock: boolean;
 }> {
   const before = await readText(todo.uri);
   const provenance = readScanningProvenance(before);
   if (!provenance) throw new Error(`Todo ${todo.id} has no scanner provenance.`);
   let records = readScannerBranches(before, provenance);
+  const hasBranchBlock = records !== undefined;
   if (!records) {
     const owned = before.slice(before.indexOf(START), before.indexOf(END) + END.length);
     const v1Snapshot = readScanningSnapshot(owned, provenance);
@@ -2866,7 +2868,7 @@ async function readConsolidatedBaseline(
       records = [{ snapshot: { ...v1Snapshot, target: consolidatedScanningTarget(source, grouping, v1Snapshot.target) } }];
     }
   }
-  return { before, records, originalTitle: firstHeadingTitle(before) };
+  return { before, records, originalTitle: firstHeadingTitle(before), hasBranchBlock };
 }
 
 /** Gate, clearance, change detection, and persisted snapshot for one lane. */
@@ -3316,13 +3318,15 @@ async function processConsolidatedGroup(
   let before: string | undefined;
   let records: ScannerBranchRecord[] | undefined;
   let originalTitle: string | undefined;
+  let hasBranchBlock = true;
   if (todo) {
     const baseline = await readConsolidatedBaseline(todo, source, grouping);
     before = baseline.before;
     records = baseline.records;
     originalTitle = baseline.originalTitle;
+    hasBranchBlock = baseline.hasBranchBlock;
   }
-  const wasLegacy = todo !== undefined && records === undefined;
+  const wasLegacy = todo !== undefined && !hasBranchBlock;
   const incomingRecord = records?.find(r => scannerBranchKey(r.snapshot.branch) === incomingLaneKey);
 
   const lane = resolveLaneSnapshot({
@@ -3481,7 +3485,7 @@ async function importConsolidatedScanningFindings(
       { target, groupFindings, existingByTarget, nextId },
     );
     nextId = outcome.nextId;
-    if (!outcome.isNew || outcome.write.changed) writes.push(outcome.write);
+    if (outcome.isNew || outcome.write.changed) writes.push(outcome.write);
     accumulateImportResult(result, outcome.write, outcome.changes);
     options.onProgress?.({ completed: index + 1, total: importGroups.length, label: target });
   }

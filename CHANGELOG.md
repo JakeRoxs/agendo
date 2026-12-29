@@ -28,6 +28,8 @@ Includes Agendo skill **1.11.3** and work-session canvas **0.1.28**
 - Open the blocker todo in its owning root when selecting a dependency node in the TreeView
 - Route MCP requests to the matching VS Code workspace even when its todo root is a subdirectory
 - Prevent scanner imports and guarded MCP updates from completing todos while any tracked branch still has open or unverified findings
+- Keep collapsed sections independent between the Todos and Code Scanning views across restarts
+- Avoid rewriting scanner todo files when a consolidated refresh finds no meaningful changes
 
 ## [0.3.9] - 2026-12-19
 Includes work-session canvas **0.1.26**

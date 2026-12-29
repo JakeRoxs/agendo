@@ -284,6 +284,69 @@ suite("MultiRootTreeProvider", () => {
     registry.dispose();
   });
 
+  test("regular and code-scanning collapse state persists independently per scope", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-collapse-scope-"));
+    restore.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const rootDir = path.join(dir, "docs", "todos");
+    await writeTodo(rootDir, "001", "pending", "p2", "Regular Todo");
+    await writeTodo(rootDir, "cql-001", "ready", "p2", "Scanner Todo");
+
+    const folder = makeFolder("folder-a", dir);
+    const { registry, memento, restore: cleanup } = await setupRegistry(
+      [folder],
+      [],
+      [{ dir: rootDir, files: [] }],
+    );
+    restore.push(cleanup);
+
+    const regular = new MultiRootTreeProvider(registry, memento);
+    const scanning = new MultiRootTreeProvider(registry, memento, undefined, "code-scanning");
+
+    // Collapse a distinct status node in each scope.
+    const regularPending = regular.getChildren().find(
+      (node) => node.kind === "status" && (node as unknown as { status: string }).status === "pending",
+    );
+    const scanningReady = scanning.getChildren().find(
+      (node) => node.kind === "status" && (node as unknown as { status: string }).status === "ready",
+    );
+    assert.ok(regularPending, "expected a pending status node in regular scope");
+    assert.ok(scanningReady, "expected a ready status node in scanning scope");
+
+    regular.collapse(regularPending);
+    scanning.collapse(scanningReady);
+
+    // Reconstruct both providers over the same memento. Each scope must retain
+    // its own collapse state regardless of which scope persisted last.
+    const regularRestored = new MultiRootTreeProvider(registry, memento);
+    const scanningRestored = new MultiRootTreeProvider(registry, memento, undefined, "code-scanning");
+
+    const regularPendingRestored = regularRestored.getChildren().find(
+      (node) => node.kind === "status" && (node as unknown as { status: string }).status === "pending",
+    );
+    assert.ok(regularPendingRestored);
+    assert.strictEqual(
+      (regularRestored.getTreeItem(regularPendingRestored) as vscode.TreeItem).collapsibleState,
+      vscode.TreeItemCollapsibleState.Collapsed,
+      "regular scope collapse must survive reconstruction independently of scanning scope",
+    );
+
+    const scanningReadyRestored = scanningRestored.getChildren().find(
+      (node) => node.kind === "status" && (node as unknown as { status: string }).status === "ready",
+    );
+    assert.ok(scanningReadyRestored);
+    assert.strictEqual(
+      (scanningRestored.getTreeItem(scanningReadyRestored) as vscode.TreeItem).collapsibleState,
+      vscode.TreeItemCollapsibleState.Collapsed,
+      "scanning scope collapse must survive reconstruction independently of regular scope",
+    );
+
+    regular.dispose();
+    scanning.dispose();
+    regularRestored.dispose();
+    scanningRestored.dispose();
+    registry.dispose();
+  });
+
   test("multi mode shows named root containers with separate child hierarchies", async () => {
     const dir1 = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-root1-"));
     const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-root2-"));

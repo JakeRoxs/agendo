@@ -519,6 +519,24 @@ suite("native code scanning", () => {
     }
   });
 
+  test("consolidated SonarQube identical refresh triggers no file write", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, [finding], "file", { branch: "main" },
+    );
+    const uri = repository.getTodos()[0].uri;
+    const before = await readText(uri);
+    let writing = 0;
+    const result = await importScanningFindings(
+      config, repository, "sonarqube", scope, [finding], "file",
+      { branch: "main", onWriting: () => writing++ },
+    );
+    assert.strictEqual(result.refreshed, 1);
+    assert.strictEqual(result.updated, 0);
+    assert.strictEqual(writing, 0, "consolidated identical refresh must not trigger onWriting");
+    assert.strictEqual(await readText(uri), before);
+  });
+
   test("getTrackedSonarDuplications returns branch-aware duplications for consolidated todos", async () => {
     const scope = "https://sonar.example.com/#project-key";
     const findings: ScanningFinding[] = [
