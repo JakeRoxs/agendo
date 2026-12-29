@@ -171,7 +171,6 @@ describe('MCP session storage roots', () => {
     assert.strictEqual(listed.total, captured.length);
     for (const metadata of captured) {
       const note = join(directory, `${metadata.id}.md`);
-      assert.ok((await stat(note)).isFile());
       assert.match(await readFile(note, 'utf8'), /Concurrent capture/);
     }
     for (const metadata of captured) {

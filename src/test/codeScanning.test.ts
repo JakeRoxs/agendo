@@ -494,8 +494,9 @@ suite("native code scanning", () => {
     const todo = repository.getTodos()[0];
     const content = await readText(todo.uri);
     // No server hostname may appear anywhere in the todo
-    assert.ok(
-      !content.includes("sonar.example.com"),
+    assert.doesNotMatch(
+      content,
+      /sonar[.]example[.]com/i,
       "the configured server hostname must not appear in the consolidated todo",
     );
     for (const branch of ["main", "dev"]) {
@@ -510,8 +511,9 @@ suite("native code scanning", () => {
         lane.snapshot.scope.startsWith("sonarqube:"),
         "scope must remain canonical URL-free",
       );
-      assert.ok(
-        !lane.snapshot.scope.includes("sonar.example.com"),
+      assert.doesNotMatch(
+        lane.snapshot.scope,
+        /sonar[.]example[.]com/i,
         "no server hostname in any lane's canonical scope",
       );
     }
@@ -583,7 +585,7 @@ suite("native code scanning", () => {
     const [upgraded] = repository.getTodos();
     assert.strictEqual(upgraded.id, todo.id);
     const content = await readText(upgraded.uri);
-    assert.ok(!content.includes("sonar.example.com"));
+    assert.doesNotMatch(content, /sonar[.]example[.]com/i);
     const nextProvenance = readScanningProvenance(content);
     assert.ok(nextProvenance);
     const lanes = readScannerBranches(content, nextProvenance);
