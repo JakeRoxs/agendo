@@ -4,7 +4,7 @@
   "icon": "resources/images/agendo-icon.png",
   "description": "Agendo \u2014 view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
   "version": "0.4.0",
-  "publisher": "jakemorgeson",
+  "publisher": "jakeroxs",
   "license": "MIT",
   "repository": {
     "type": "git",

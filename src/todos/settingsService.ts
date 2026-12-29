@@ -629,7 +629,7 @@ export class SettingsService {
   ): Promise<SettingsActionResult> {
     switch (action) {
       case "open-extension-settings":
-        await this.executeCommand("workbench.action.openSettings", "@ext:jakemorgeson.agendo");
+        await this.executeCommand("workbench.action.openSettings", "@ext:jakeroxs.agendo");
         return { success: true, reload: false };
       case "open-board":
         if (scope !== undefined && scope !== "todos" && scope !== "code-scanning") {
