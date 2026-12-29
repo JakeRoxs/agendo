@@ -705,22 +705,29 @@ describe('renderSettingsPage', () => {
   it('keeps settings CSS scoped so board panel hints are not restyled', () => {
     const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
     // Board page reuses .settings-hint; it must stay unscoped.
-    assert.ok(css.includes('.settings-hint{'));
-    assert.ok(css.includes('.settings-page{color-scheme:dark;}'));
-    assert.ok(css.includes('.settings-page .settings-status.is-error{'));
+    assert.match(css, /\.settings-hint\s*\{/);
+    assert.match(css, /\.settings-page\s*\{\s*color-scheme:\s*dark/);
+    assert.match(css, /\.settings-page \.settings-status\.is-error\s*\{/);
     // Settings-only layout classes must not leak to other canvas views.
-    const unscoped = (name) => new RegExp(`(?<!\\.settings-page )\\${name}\\{`).test(css);
+    const unscoped = (name) => new RegExp(`(?<!\\.settings-page )\\${name}\\s*\\{`).test(css);
     assert.ok(!unscoped('settings-section'), '.settings-section should be scoped to .settings-page');
     assert.ok(!unscoped('settings-link'), '.settings-link should be scoped to .settings-page');
     assert.ok(!unscoped('settings-jump-links'), '.settings-jump-links should be scoped to .settings-page');
-    assert.match(css, /\.settings-page \.settings-section\{/);
-    assert.match(css, /\.settings-page \.settings-component\{/);
+    assert.match(css, /\.settings-page \.settings-section\s*\{/);
+    assert.match(css, /\.settings-page \.settings-component\s*\{/);
     assert.ok(
-      css.indexOf('.settings-page .settings-component h3{') >
-        css.indexOf('.settings-page .settings-section h3{'),
+      css.indexOf('.settings-page .settings-component h3 {') >
+        css.indexOf('.settings-page .settings-section h3 {'),
       'component heading rule must follow the section heading rule so its compact margin wins',
     );
-    assert.match(css, /\.settings-page \.settings-actions a\{[^}]*border:1px solid #737373/);
+    assert.match(css, /\.settings-page \.settings-actions a\s*\{[^}]*border:\s*1px solid #737373/);
+  });
+
+  it('right-aligns reorder arrows in a consistent fixed-width button group', () => {
+    const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+    assert.match(css, /\.settings-page \.settings-order li\s*\{[^}]*justify-content:\s*space-between/);
+    assert.match(css, /\.settings-page \.settings-order-buttons\s*\{[^}]*display:\s*flex/);
+    assert.match(css, /\.settings-page \.settings-order-buttons button\s*\{[^}]*width:\s*36px/);
   });
 
   it('does not disclose tokens and omits hidden/show toolbar buttons', () => {

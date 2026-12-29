@@ -430,7 +430,7 @@ describe('Settings button and page', () => {
   it('collapses shared toolbar action labels only when its container is narrow', () => {
     const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
     assert.match(css, /container-type:\s*inline-size/);
-    assert.match(css, /@container\s*\(max-width:\s*360px\)\s*\{[^}]*\.toolbar-actions\s+\.edit-button>span\s*\{\s*display:\s*none/);
+    assert.match(css, /@container\s*\(max-width:\s*360px\)\s*\{[^}]*\.toolbar-actions\s+\.edit-button\s*>\s*span\s*\{\s*display:\s*none/);
     assert.match(css, /\.edit-button\s*>\s*span\s*\{[^}]*display:\s*inline-block/);
   });
 

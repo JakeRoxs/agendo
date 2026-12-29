@@ -180,19 +180,19 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 300));
 test('responsive toolbar CSS keeps the omnibox on the primary row while actions compact', () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'page.css'), 'utf8');
   // The omnibox keeps a low px basis so it can participate in the primary row.
-  const omniboxRule = css.match(/^\.omnibox\{([^}]*)\}/m);
+  const omniboxRule = css.match(/^\.omnibox\s*\{([^}]*)\}/m);
   assert.ok(omniboxRule, 'base .omnibox rule exists');
   const flex = omniboxRule[1].match(/flex:\s*\d+\s+\d+\s+(\d+)px/);
   assert.ok(flex, '.omnibox declares an explicit px flex basis');
   assert.ok(Number(flex[1]) < 200, `omnibox basis ${flex[1]}px must be below 200px`);
-  assert.match(omniboxRule[1], /min-width:0/, 'omnibox can shrink below its basis');
+  assert.match(omniboxRule[1], /min-width:\s*0/, 'omnibox can shrink below its basis');
   // Actions must stay shrinkable so they can fit beside the omnibox.
-  const actionsRule = css.match(/\.toolbar-actions\{([^}]*)\}/);
+  const actionsRule = css.match(/\.toolbar-actions\s*\{([^}]*)\}/);
   assert.ok(actionsRule, '.toolbar-actions rule exists');
   assert.doesNotMatch(actionsRule[1], /flex:\s*0\s+0\s+auto|flex-shrink:\s*0/);
   // Compact action labels and nav controls at both tiers.
-  assert.match(css, /@container \(max-width: 360px\)\{\.toolbar-actions \.edit-button>span\{display:none;\}/);
-  assert.match(css, /@container \(max-width: 560px\)\{[^@]*\.history button\[data-nav\]\{padding:4px 8px/);
+  assert.match(css, /@container\s*\(max-width:\s*360px\)\s*\{\s*\.toolbar-actions \.edit-button\s*>\s*span\s*\{\s*display:\s*none/);
+  assert.match(css, /@container\s*\(max-width:\s*560px\)\s*\{[^@]*\.history button\[data-nav\]\s*\{\s*padding:\s*4px 8px/);
 });
 
 test('omnibox shows curated commands when focused with empty input', () => {
