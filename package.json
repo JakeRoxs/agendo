@@ -2,7 +2,7 @@
   "name": "agendo",
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
-  "description": "Give coding agents a shared Markdown todo list, with a VS Code TreeView, Kanban board, and code-scanning imports.",
+  "description": "Bring structure and continuity to development, whether you're writing the code or delegating it.",
   "version": "0.4.0",
   "publisher": "jakeroxs",
   "license": "MIT",

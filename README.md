@@ -1,11 +1,16 @@
 <h1><img src="resources/images/agendo-icon.png" alt="A" width="44" height="44" align="absmiddle">gendo</h1>
 
-**Track project work in VS Code with Markdown todos you and your coding agent can share.**
+**Bring structure and continuity to development, whether you're writing the code or delegating it.**
 
-Ask your agent to capture work, find the next unblocked task, or resume a todo from its acceptance
-criteria, blockers, and work log. Manage those same tasks yourself in the Activity Bar TreeView,
-Kanban board, or work-session canvas. Every todo is a Markdown file you can edit directly, keep
-locally, or share with your team through Git.
+Agendo gives developers and coding agents a shared workspace for planning, tracking, and verifying
+work directly in VS Code. Switch agents, models, or sessions without losing track of what's been
+done, what needs attention, or what comes next.
+
+Ask your agent to capture work, identify the next unblocked task, or resume development using
+acceptance criteria, blockers, and work logs. Manage those same tasks yourself through the Activity
+Bar, Kanban board, or work-session canvas.
+
+Every todo is a Markdown file you can edit directly, keep locally, or share with your team through Git.
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
 ![Extension Version](https://img.shields.io/badge/extension-0.4.0-blue.svg)
