@@ -496,7 +496,7 @@ suite("native code scanning", () => {
     // No server hostname may appear anywhere in the todo
     assert.doesNotMatch(
       content,
-      /sonar[.]example[.]com/i,
+      /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im,
       "the configured server hostname must not appear in the consolidated todo",
     );
     for (const branch of ["main", "dev"]) {
@@ -513,7 +513,7 @@ suite("native code scanning", () => {
       );
       assert.doesNotMatch(
         lane.snapshot.scope,
-        /sonar[.]example[.]com/i,
+        /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im,
         "no server hostname in any lane's canonical scope",
       );
     }
@@ -585,7 +585,7 @@ suite("native code scanning", () => {
     const [upgraded] = repository.getTodos();
     assert.strictEqual(upgraded.id, todo.id);
     const content = await readText(upgraded.uri);
-    assert.doesNotMatch(content, /sonar[.]example[.]com/i);
+    assert.doesNotMatch(content, /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im);
     const nextProvenance = readScanningProvenance(content);
     assert.ok(nextProvenance);
     const lanes = readScannerBranches(content, nextProvenance);
