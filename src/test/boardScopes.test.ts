@@ -876,7 +876,7 @@ suite("board view scope", () => {
       assert.ok(script);
       assert.doesNotThrow(() => new Script(script));
       assert.ok(script.includes("columnElement.parentElement.children"));
-      assert.ok(html.includes(".board.source-sections { display: block"));
+      assert.match(html, /\.board\.source-sections\s*\{\s*display:\s*block/);
     } finally {
       regular.dispose();
       scanning.dispose();

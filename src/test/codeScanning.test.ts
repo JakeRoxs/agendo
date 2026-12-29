@@ -308,10 +308,10 @@ suite("native code scanning", () => {
       path.resolve(__dirname, "../../resources/canvas/agendo-work-session/assets/page.css"),
       "utf8",
     );
-    assert.match(css, /h2\{[^}]*font-size:1\.3em/);
-    assert.match(css, /h3\{[^}]*font-size:1\.15em/);
-    assert.match(css, /h4\{[^}]*font-size:1\.05em/);
-    assert.match(css, /h5,h6\{[^}]*font-size:1em/);
+    assert.match(css, /h2\s*\{[^}]*font-size:\s*1\.3em/);
+    assert.match(css, /h3\s*\{[^}]*font-size:\s*1\.15em/);
+    assert.match(css, /h4\s*\{[^}]*font-size:\s*1\.05em/);
+    assert.match(css, /h5\s*,\s*h6\s*\{[^}]*font-size:\s*1em/);
   });
 
   test("SonarQube evidence renders a URL-free reference resolved at click time", () => {
