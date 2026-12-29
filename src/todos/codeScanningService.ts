@@ -3401,7 +3401,13 @@ async function processConsolidatedGroup(
   allRecords.sort((a, b) => {
     const left = scannerBranchKey(a.snapshot.branch);
     const right = scannerBranchKey(b.snapshot.branch);
-    return left < right ? -1 : left > right ? 1 : 0;
+    if (left < right) {
+      return -1;
+    }
+    if (left > right) {
+      return 1;
+    }
+    return 0;
   });
   const propagateAggregate = allRecords.length > 1;
 
