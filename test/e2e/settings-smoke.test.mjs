@@ -36,7 +36,7 @@ const INITIAL_INFO = {
   viewOptions: { viewMode: 'default', groupBy: 'status', sortByDate: false },
   defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
   boards: [
-    { scope: 'todos', hiddenStatuses: [] },
+    { scope: 'todos', hiddenStatuses: [], wipLimits: { pending: 5 }, columnSorts: { pending: 'global' } },
     { scope: 'code-scanning', hiddenStatuses: [] },
   ],
   skill: { known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1' },
@@ -55,6 +55,7 @@ describe('canvas settings browser smoke', () => {
   let browser;
   let page;
   const consoleLines = [];
+  const actionPayloads = [];
 
   before(async () => {
     rmSync(REPORTS_DIR, { recursive: true, force: true });
@@ -65,6 +66,7 @@ describe('canvas settings browser smoke', () => {
       actions = {
         getSettingsInfo: async () => deepClone(info),
         handleSettingsAction: async payload => {
+          actionPayloads.push(deepClone(payload));
           applyAction(payload);
           return { success: true, reload: true };
         },
@@ -123,6 +125,30 @@ describe('canvas settings browser smoke', () => {
         if (value === true || value === 'true') hidden.delete(payload.status);
         else hidden.add(payload.status);
         board.hiddenStatuses = [...hidden];
+        break;
+      }
+      case 'set-board-wip-limit': {
+        const scope = payload.scope === 'code-scanning' ? 'code-scanning' : 'todos';
+        const board = info.boards.find(candidate => candidate.scope === scope);
+        if (!board || typeof payload.status !== 'string') break;
+        // The client script forwards `limit` from data-limit when the UI markup
+        // includes it; fall back to the generic `value` string for older markup.
+        const limit = typeof payload.limit === 'number' ? payload.limit : Number(value);
+        if (Number.isNaN(limit) || limit < 0) break;
+        board.wipLimits = board.wipLimits ?? {};
+        board.wipLimits[payload.status] = Math.min(limit, 999);
+        break;
+      }
+      case 'set-board-column-sort': {
+        const scope = payload.scope === 'code-scanning' ? 'code-scanning' : 'todos';
+        const board = info.boards.find(candidate => candidate.scope === scope);
+        if (!board || typeof payload.status !== 'string') break;
+        // The client script forwards `columnSort` from data-column-sort when
+        // the UI markup includes it; fall back to the generic `value` string.
+        const columnSort = typeof payload.columnSort === 'string' ? payload.columnSort : value;
+        if (typeof columnSort !== 'string') break;
+        board.columnSorts = board.columnSorts ?? {};
+        board.columnSorts[payload.status] = columnSort;
         break;
       }
       default:
@@ -235,6 +261,70 @@ describe('canvas settings browser smoke', () => {
       );
     } catch (error) {
       await captureDiagnostics('settings-board-visibility');
+      throw error;
+    }
+  });
+
+  it('sets WIP limit in one board scope and persists it across reload', async () => {
+    try {
+      const todosLimit = page.locator('input[data-setting="set-board-wip-limit"][data-scope="todos"][data-status="pending"]');
+      assert.strictEqual(await todosLimit.inputValue(), '5', 'todos pending WIP limit should show initial value');
+
+      await todosLimit.fill('10');
+      // Number inputs fire `change` on blur, not on programmatic fill.
+      await todosLimit.blur();
+      await page.waitForLoadState('load');
+      await page.waitForSelector('input[data-setting="set-board-wip-limit"][data-scope="todos"][data-status="pending"]');
+
+      // Assert bridge received numeric limit in the correct scope and status.
+      const wipPayload = actionPayloads.filter(p => p.action === 'set-board-wip-limit').at(-1);
+      assert.ok(wipPayload, 'bridge should have received a WIP limit action');
+      assert.strictEqual(wipPayload.scope, 'todos', 'limit must be in todos scope');
+      assert.strictEqual(wipPayload.status, 'pending', 'limit must be for pending status');
+      assert.strictEqual(typeof wipPayload.limit, 'number', 'limit must be numeric, not a string');
+      assert.strictEqual(wipPayload.limit, 10, 'limit value must be 10');
+
+      // Assert persistence through the bridge and re-rendered page.
+      assert.strictEqual(await todosLimit.inputValue(), '10', 'changed WIP limit should persist after reload');
+      assert.strictEqual(info.boards.find(b => b.scope === 'todos').wipLimits.pending, 10, 'bridge state should reflect the new limit');
+
+      // Assert scope isolation: the other scope is untouched.
+      const scanningLimit = page.locator('input[data-setting="set-board-wip-limit"][data-scope="code-scanning"][data-status="pending"]');
+      assert.strictEqual(await scanningLimit.inputValue(), '0', 'code-scanning pending WIP limit should be untouched');
+    } catch (error) {
+      await captureDiagnostics('settings-wip-limit');
+      throw error;
+    }
+  });
+
+  it('sets column sort in one board scope and persists it across reload', async () => {
+    try {
+      // The column-sort select does not carry data-status in the current
+      // markup; pending is the second status in the STATUSES render order.
+      const todosSort = page.locator('select[data-setting="set-board-column-sort"][data-scope="todos"]').nth(1);
+      assert.strictEqual(await todosSort.inputValue(), 'global', 'todos pending column sort should start at global');
+
+      await todosSort.selectOption('priority');
+      await page.waitForLoadState('load');
+      await page.waitForSelector('select[data-setting="set-board-column-sort"][data-scope="todos"]');
+
+      // Assert bridge received a defined columnSort (not undefined) in the
+      // correct scope. This is the data-attribute bug the review found.
+      const sortPayload = actionPayloads.filter(p => p.action === 'set-board-column-sort').at(-1);
+      assert.ok(sortPayload, 'bridge should have received a column sort action');
+      assert.strictEqual(sortPayload.scope, 'todos', 'column sort must be in todos scope');
+      assert.ok(typeof sortPayload.columnSort === 'string', 'columnSort must be a defined string, not undefined');
+      assert.strictEqual(sortPayload.columnSort, 'priority', 'columnSort value must be priority');
+
+      // Assert persistence through the bridge and re-rendered page.
+      assert.strictEqual(await todosSort.inputValue(), 'priority', 'changed column sort should persist after reload');
+      assert.strictEqual(info.boards.find(b => b.scope === 'todos').columnSorts.pending, 'priority', 'bridge state should reflect the new column sort');
+
+      // Assert scope isolation: the other scope is untouched.
+      const scanningSort = page.locator('select[data-setting="set-board-column-sort"][data-scope="code-scanning"]').nth(1);
+      assert.strictEqual(await scanningSort.inputValue(), 'global', 'code-scanning pending column sort should be untouched');
+    } catch (error) {
+      await captureDiagnostics('settings-column-sort');
       throw error;
     }
   });

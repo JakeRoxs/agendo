@@ -2,7 +2,7 @@
   "name": "agendo",
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
-  "description": "Agendo — view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
+  "description": "Agendo \u2014 view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
   "version": "0.4.0",
   "publisher": "jakemorgeson",
   "license": "MIT",
@@ -61,7 +61,7 @@
     "viewsWelcome": [
       {
         "view": "agendo.codeScanning",
-        "contents": "Loading code-scanning todos…",
+        "contents": "Loading code-scanning todos\u2026",
         "when": "agendo.codeScanning.loading"
       },
       {
@@ -81,7 +81,7 @@
       },
       {
         "view": "agendo.todos",
-        "contents": "Loading todos…",
+        "contents": "Loading todos\u2026",
         "when": "agendo.loading"
       },
       {
@@ -912,6 +912,352 @@
           ],
           "default": "toon",
           "description": "Text format for Agendo MCP tool results. Restart the Agendo MCP server after changing this setting. Structured results are unchanged."
+        },
+        "agendo.board.hiddenStatuses": {
+          "type": "array",
+          "default": [],
+          "description": "Todo status columns hidden on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.codeScanning.board.hiddenStatuses": {
+          "type": "array",
+          "default": [],
+          "description": "Todo status columns hidden on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.board.statusOrder": {
+          "type": "array",
+          "default": [],
+          "description": "Display order of status columns on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.codeScanning.board.statusOrder": {
+          "type": "array",
+          "default": [],
+          "description": "Display order of status columns on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.board.cardFieldOrder": {
+          "type": "array",
+          "default": [],
+          "description": "Display order of card fields on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.codeScanning.board.cardFieldOrder": {
+          "type": "array",
+          "default": [],
+          "description": "Display order of card fields on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.board.hiddenCardFields": {
+          "type": "array",
+          "default": [
+            "createdAt",
+            "updatedAt"
+          ],
+          "description": "Card fields hidden on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.codeScanning.board.hiddenCardFields": {
+          "type": "array",
+          "default": [
+            "createdAt",
+            "updatedAt"
+          ],
+          "description": "Card fields hidden on the work-session board.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agendo.board.cardDensity": {
+          "type": "string",
+          "default": "comfortable",
+          "description": "Card density on the work-session board.",
+          "enum": [
+            "compact",
+            "comfortable",
+            "spacious"
+          ]
+        },
+        "agendo.codeScanning.board.cardDensity": {
+          "type": "string",
+          "default": "comfortable",
+          "description": "Card density on the work-session board.",
+          "enum": [
+            "compact",
+            "comfortable",
+            "spacious"
+          ]
+        },
+        "agendo.board.sort": {
+          "type": "string",
+          "default": "default",
+          "description": "Sort order of cards within a status column on the work-session board.",
+          "enum": [
+            "default",
+            "priority",
+            "id",
+            "title",
+            "createdAt",
+            "updatedAt"
+          ]
+        },
+        "agendo.codeScanning.board.sort": {
+          "type": "string",
+          "default": "default",
+          "description": "Sort order of cards within a status column on the work-session board.",
+          "enum": [
+            "default",
+            "priority",
+            "id",
+            "title",
+            "createdAt",
+            "updatedAt"
+          ]
+        },
+        "agendo.board.descriptionPreview": {
+          "type": "string",
+          "default": "hidden",
+          "description": "How much of a todo's description is shown on its board card.",
+          "enum": [
+            "hidden",
+            "oneLine",
+            "twoLines"
+          ]
+        },
+        "agendo.codeScanning.board.descriptionPreview": {
+          "type": "string",
+          "default": "hidden",
+          "description": "How much of a todo's description is shown on its board card.",
+          "enum": [
+            "hidden",
+            "oneLine",
+            "twoLines"
+          ]
+        },
+        "agendo.board.hideEmptyColumns": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hide status columns that contain no todos on the work-session board."
+        },
+        "agendo.codeScanning.board.hideEmptyColumns": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hide status columns that contain no todos on the work-session board."
+        },
+        "agendo.board.showMetadataLabels": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show metadata labels on board cards."
+        },
+        "agendo.codeScanning.board.showMetadataLabels": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show metadata labels on board cards."
+        },
+        "agendo.board.dateFormat": {
+          "type": "string",
+          "default": "full",
+          "description": "Date format used on board cards.",
+          "enum": [
+            "relative",
+            "short",
+            "full"
+          ]
+        },
+        "agendo.codeScanning.board.dateFormat": {
+          "type": "string",
+          "default": "full",
+          "description": "Date format used on board cards.",
+          "enum": [
+            "relative",
+            "short",
+            "full"
+          ]
+        },
+        "agendo.board.tagLimit": {
+          "type": "string",
+          "default": "all",
+          "description": "Maximum number of tags shown per board card.",
+          "enum": [
+            "all",
+            "1",
+            "2",
+            "3",
+            "5"
+          ]
+        },
+        "agendo.codeScanning.board.tagLimit": {
+          "type": "string",
+          "default": "all",
+          "description": "Maximum number of tags shown per board card.",
+          "enum": [
+            "all",
+            "1",
+            "2",
+            "3",
+            "5"
+          ]
+        },
+        "agendo.board.titleWrapping": {
+          "type": "string",
+          "default": "twoLines",
+          "description": "Title wrapping behavior on board cards.",
+          "enum": [
+            "oneLine",
+            "twoLines",
+            "unlimited"
+          ]
+        },
+        "agendo.codeScanning.board.titleWrapping": {
+          "type": "string",
+          "default": "twoLines",
+          "description": "Title wrapping behavior on board cards.",
+          "enum": [
+            "oneLine",
+            "twoLines",
+            "unlimited"
+          ]
+        },
+        "agendo.board.missingValueBehavior": {
+          "type": "string",
+          "default": "omit",
+          "description": "Whether board cards omit or show a placeholder for missing fields.",
+          "enum": [
+            "omit",
+            "placeholder"
+          ]
+        },
+        "agendo.codeScanning.board.missingValueBehavior": {
+          "type": "string",
+          "default": "omit",
+          "description": "Whether board cards omit or show a placeholder for missing fields.",
+          "enum": [
+            "omit",
+            "placeholder"
+          ]
+        },
+        "agendo.board.cardAccent": {
+          "type": "string",
+          "default": "priority",
+          "description": "Accent color source used on board cards.",
+          "enum": [
+            "priority",
+            "status",
+            "blocked",
+            "none"
+          ]
+        },
+        "agendo.codeScanning.board.cardAccent": {
+          "type": "string",
+          "default": "priority",
+          "description": "Accent color source used on board cards.",
+          "enum": [
+            "priority",
+            "status",
+            "blocked",
+            "none"
+          ]
+        },
+        "agendo.board.columnWidth": {
+          "type": "string",
+          "default": "standard",
+          "description": "Column width on the work-session board.",
+          "enum": [
+            "narrow",
+            "standard",
+            "wide"
+          ]
+        },
+        "agendo.codeScanning.board.columnWidth": {
+          "type": "string",
+          "default": "standard",
+          "description": "Column width on the work-session board.",
+          "enum": [
+            "narrow",
+            "standard",
+            "wide"
+          ]
+        },
+        "agendo.board.terminalCardLimit": {
+          "type": "string",
+          "default": "all",
+          "description": "Maximum number of cards shown in terminal status columns.",
+          "enum": [
+            "all",
+            "10",
+            "25",
+            "50",
+            "100"
+          ]
+        },
+        "agendo.codeScanning.board.terminalCardLimit": {
+          "type": "string",
+          "default": "all",
+          "description": "Maximum number of cards shown in terminal status columns.",
+          "enum": [
+            "all",
+            "10",
+            "25",
+            "50",
+            "100"
+          ]
+        },
+        "agendo.board.columnSorts": {
+          "type": "object",
+          "default": {},
+          "description": "Per-status sort overrides for the work-session board, keyed by todo status."
+        },
+        "agendo.codeScanning.board.columnSorts": {
+          "type": "object",
+          "default": {},
+          "description": "Per-status sort overrides for the work-session board, keyed by todo status."
+        },
+        "agendo.board.grouping": {
+          "type": "string",
+          "default": "none",
+          "description": "How cards are grouped on the work-session board.",
+          "enum": [
+            "none",
+            "priority",
+            "group",
+            "epic"
+          ]
+        },
+        "agendo.codeScanning.board.grouping": {
+          "type": "string",
+          "default": "none",
+          "description": "How cards are grouped on the work-session board.",
+          "enum": [
+            "none",
+            "priority",
+            "group",
+            "epic"
+          ]
+        },
+        "agendo.board.wipLimits": {
+          "type": "object",
+          "default": {},
+          "description": "Per-status WIP limits for the work-session board, keyed by todo status."
+        },
+        "agendo.codeScanning.board.wipLimits": {
+          "type": "object",
+          "default": {},
+          "description": "Per-status WIP limits for the work-session board, keyed by todo status."
         }
       }
     }

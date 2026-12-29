@@ -10,7 +10,7 @@ scan_scope: "https://app.fossa.com/#git+github.com/JakeRoxs/agendo"
 scan_grouping: package
 scan_target: "npm:semver"
 scan_branch: "dev"
-scan_revision: "33cebd98c184055287a39234eee6bb03f9d89e70"
+scan_revision: "e98d507b2b660d2b6565c665776493fa5eb67be1"
 scan_refreshed_at: "2026-12-23T00:16:13.561Z"
 scan_analysis_branch: "dev"
 scan_review_required: false
@@ -27,25 +27,38 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Branch:** dev
 
-**Revision:** 33cebd98c184055287a39234eee6bb03f9d89e70
+**Revision:** e98d507b2b660d2b6565c665776493fa5eb67be1
 
-**Lanes:** dev (rev 33cebd98c184055287a39234eee6bb03f9d89e70, scan 141052882)
+**Scan verification:** Full-project scan 143086902 completed at 2026-12-28T23:44:10.586Z for revision e98d507b2b660d2b6565c665776493fa5eb67be1.
 
-**Scan verification:** Full-project scan 141052882 completed at 2026-12-20T02:21:11.018Z for revision 33cebd98c184055287a39234eee6bb03f9d89e70.
+0 reported; 1 not returned. This retrieves existing scanner results, not a new analysis.
 
-1 not returned across 1 lane(s). This retrieves existing scanner results, not a new analysis.
+### Affected Locations
+
+#### Package: npm:semver@7.8.5
+
+**Rule:** vulnerability
+
+**Problem:** Uncontrolled Resource Consumption node-semver is the semver parser for node. Prior to versions 5.7.3, 6.3.2, and 7.8.6, parsing a crafted version range containing a long sequence of \`v\` or \`=\` characters can cause excessive CPU use in \`semver\`. Processing time grows quadratically with input length: doubling the input length takes approximately four times as long to process. The impact is denial of service only. Range parsing is synchronous, so a slow parse can block the Node.js event loop and delay other work in the same process. Applications are affected if they pass untrusted range strings to a range-parsing API, such as \`new Range()\`, \`validRange()\`, \`satisfies()\`, \`maxSatisfying()\`, or \`minSatisfying()\`, without an appropriate input-length limit. This issue concerns range parsing, not APIs that only parse or compare individual versions. The reported tests showed substantial delays for crafted strings longer than approximately 16,000 characters, including about 1.3 seconds for 32,000 characters and 5 seconds for 64,000 characters. These measurements depend on the runtime and hardware; 16,000 characters is not a guaranteed safe cutoff. Applications that only process trusted ranges, or enforce a sufficiently small range-length limit before parsing, are not exposed to this attack. The fixes in versions 5.7.3, 6.3.2, and 7.8.6 replace the affected regex-based comparator whitespace normalization with a scanner. The existing exported regular expressions are unchanged. As a workaround, reject untrusted range strings that exceed an application-appropriate length limit before calling any range-parsing API. For applications that only need short ranges, a limit of 256 characters is one option. Choose a limit that accommodates legitimate inputs; do not truncate ranges, because truncation can change their meaning.
+
+**Severity:** medium
+
+**Observation:** Cleared because it was absent from the latest successful result.
+
+[View finding vulnerability:24280458](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/72a6b30724c675a90da9cbaacbce8fce838cf129/issues/vulnerability/24280458?revisionScanId=139250630>)
+
 <!-- agendo:scan-snapshot
-{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"33cebd98c184055287a39234eee6bb03f9d89e70","target":"npm:semver","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"141052882","scanType":"project","scannedAt":"2026-12-20T02:21:11.018Z","revision":"33cebd98c184055287a39234eee6bb03f9d89e70"},"findings":[{"id":"vulnerability:24280458","rule":"vulnerability","severity":"medium","message":"Uncontrolled Resource Consumption\n\nnode-semver is the semver parser for node. Prior to versions 5.7.3, 6.3.2, and 7.8.6, parsing a crafted version range containing a long sequence of `v` or `=` characters can cause excessive CPU use in `semver`. Processing time grows quadratically with input length: doubling the input length takes approximately four times as long to process. The impact is denial of service only. Range parsing is synchronous, so a slow parse can block the Node.js event loop and delay other work in the same process. Applications are affected if they pass untrusted range strings to a range-parsing API, such as `new Range()`, `validRange()`, `satisfies()`, `maxSatisfying()`, or `minSatisfying()`, without an appropriate input-length limit. This issue concerns range parsing, not APIs that only parse or compare individual versions. The reported tests showed substantial delays for crafted strings longer than approximately 16,000 characters, including about 1.3 seconds for 32,000 characters and 5 seconds for 64,000 characters. These measurements depend on the runtime and hardware; 16,000 characters is not a guaranteed safe cutoff. Applications that only process trusted ranges, or enforce a sufficiently small range-length limit before parsing, are not exposed to this attack. The fixes in versions 5.7.3, 6.3.2, and 7.8.6 replace the affected regex-based comparator whitespace normalization with a scanner. The existing exported regular expressions are unchanged. As a workaround, reject untrusted range strings that exceed an application-appropriate length limit before calling any range-parsing API. For applications that only need short ranges, a limit of 256 characters is one option. Choose a limit that accommodates legitimate inputs; do not truncate ranges, because truncation can change their meaning.","path":"npm:semver@7.8.5","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/72a6b30724c675a90da9cbaacbce8fce838cf129/issues/vulnerability/24280458?revisionScanId=139250630","returned":false}],"rules":[],"clearedIds":["vulnerability:24280458"]}
+{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:semver","branch":"dev","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"143086902","scanType":"project","scannedAt":"2026-12-28T23:44:10.586Z","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1"},"findings":[{"id":"vulnerability:24280458","rule":"vulnerability","severity":"medium","message":"Uncontrolled Resource Consumption\n\nnode-semver is the semver parser for node. Prior to versions 5.7.3, 6.3.2, and 7.8.6, parsing a crafted version range containing a long sequence of `v` or `=` characters can cause excessive CPU use in `semver`. Processing time grows quadratically with input length: doubling the input length takes approximately four times as long to process. The impact is denial of service only. Range parsing is synchronous, so a slow parse can block the Node.js event loop and delay other work in the same process. Applications are affected if they pass untrusted range strings to a range-parsing API, such as `new Range()`, `validRange()`, `satisfies()`, `maxSatisfying()`, or `minSatisfying()`, without an appropriate input-length limit. This issue concerns range parsing, not APIs that only parse or compare individual versions. The reported tests showed substantial delays for crafted strings longer than approximately 16,000 characters, including about 1.3 seconds for 32,000 characters and 5 seconds for 64,000 characters. These measurements depend on the runtime and hardware; 16,000 characters is not a guaranteed safe cutoff. Applications that only process trusted ranges, or enforce a sufficiently small range-length limit before parsing, are not exposed to this attack. The fixes in versions 5.7.3, 6.3.2, and 7.8.6 replace the affected regex-based comparator whitespace normalization with a scanner. The existing exported regular expressions are unchanged. As a workaround, reject untrusted range strings that exceed an application-appropriate length limit before calling any range-parsing API. For applications that only need short ranges, a limit of 256 characters is one option. Choose a limit that accommodates legitimate inputs; do not truncate ranges, because truncation can change their meaning.","path":"npm:semver@7.8.5","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/72a6b30724c675a90da9cbaacbce8fce838cf129/issues/vulnerability/24280458?revisionScanId=139250630","returned":false}],"rules":[],"clearedIds":["vulnerability:24280458"]}
 -->
 <!-- agendo:scan-branches
-{"version":1,"lanes":[{"key":"b:dev","branch":"dev","incomplete":false,"snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"33cebd98c184055287a39234eee6bb03f9d89e70","target":"npm:semver","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"141052882","scanType":"project","scannedAt":"2026-12-20T02:21:11.018Z","revision":"33cebd98c184055287a39234eee6bb03f9d89e70"},"findings":[{"id":"vulnerability:24280458","rule":"vulnerability","severity":"medium","message":"Uncontrolled Resource Consumption\n\nnode-semver is the semver parser for node. Prior to versions 5.7.3, 6.3.2, and 7.8.6, parsing a crafted version range containing a long sequence of `v` or `=` characters can cause excessive CPU use in `semver`. Processing time grows quadratically with input length: doubling the input length takes approximately four times as long to process. The impact is denial of service only. Range parsing is synchronous, so a slow parse can block the Node.js event loop and delay other work in the same process. Applications are affected if they pass untrusted range strings to a range-parsing API, such as `new Range()`, `validRange()`, `satisfies()`, `maxSatisfying()`, or `minSatisfying()`, without an appropriate input-length limit. This issue concerns range parsing, not APIs that only parse or compare individual versions. The reported tests showed substantial delays for crafted strings longer than approximately 16,000 characters, including about 1.3 seconds for 32,000 characters and 5 seconds for 64,000 characters. These measurements depend on the runtime and hardware; 16,000 characters is not a guaranteed safe cutoff. Applications that only process trusted ranges, or enforce a sufficiently small range-length limit before parsing, are not exposed to this attack. The fixes in versions 5.7.3, 6.3.2, and 7.8.6 replace the affected regex-based comparator whitespace normalization with a scanner. The existing exported regular expressions are unchanged. As a workaround, reject untrusted range strings that exceed an application-appropriate length limit before calling any range-parsing API. For applications that only need short ranges, a limit of 256 characters is one option. Choose a limit that accommodates legitimate inputs; do not truncate ranges, because truncation can change their meaning.","path":"npm:semver@7.8.5","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/72a6b30724c675a90da9cbaacbce8fce838cf129/issues/vulnerability/24280458?revisionScanId=139250630","returned":false}],"rules":[],"clearedIds":["vulnerability:24280458"]}}]}
+{"version":1,"lanes":[{"key":"b:dev","branch":"dev","snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:semver","branch":"dev","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"143086902","scanType":"project","scannedAt":"2026-12-28T23:44:10.586Z","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1"},"findings":[{"id":"vulnerability:24280458","rule":"vulnerability","severity":"medium","message":"Uncontrolled Resource Consumption\n\nnode-semver is the semver parser for node. Prior to versions 5.7.3, 6.3.2, and 7.8.6, parsing a crafted version range containing a long sequence of `v` or `=` characters can cause excessive CPU use in `semver`. Processing time grows quadratically with input length: doubling the input length takes approximately four times as long to process. The impact is denial of service only. Range parsing is synchronous, so a slow parse can block the Node.js event loop and delay other work in the same process. Applications are affected if they pass untrusted range strings to a range-parsing API, such as `new Range()`, `validRange()`, `satisfies()`, `maxSatisfying()`, or `minSatisfying()`, without an appropriate input-length limit. This issue concerns range parsing, not APIs that only parse or compare individual versions. The reported tests showed substantial delays for crafted strings longer than approximately 16,000 characters, including about 1.3 seconds for 32,000 characters and 5 seconds for 64,000 characters. These measurements depend on the runtime and hardware; 16,000 characters is not a guaranteed safe cutoff. Applications that only process trusted ranges, or enforce a sufficiently small range-length limit before parsing, are not exposed to this attack. The fixes in versions 5.7.3, 6.3.2, and 7.8.6 replace the affected regex-based comparator whitespace normalization with a scanner. The existing exported regular expressions are unchanged. As a workaround, reject untrusted range strings that exceed an application-appropriate length limit before calling any range-parsing API. For applications that only need short ranges, a limit of 256 characters is one option. Choose a limit that accommodates legitimate inputs; do not truncate ranges, because truncation can change their meaning.","path":"npm:semver@7.8.5","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/72a6b30724c675a90da9cbaacbce8fce838cf129/issues/vulnerability/24280458?revisionScanId=139250630","returned":false}],"rules":[],"clearedIds":["vulnerability:24280458"]}}]}
 --><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 
 ### Findings
 
-- [x] [vulnerability:24280458] `vulnerability` — Uncontrolled Resource Consumption node-semver is the semver parser for node. Prior to versions 5.7.3, 6.3.2, and 7.8.6, parsing a crafted version range containing a long sequence of \`v\` or \`=\` characters can cause excessive CPU use in \`semver\`. Processing time grows quadratically with input length: doubling the input length takes approximately four times as long to process. The impact is denial of service only. Range parsing is synchronous, so a slow parse can block the Node.js event loop and delay other work in the same process. Applications are affected if they pass untrusted range strings to a range-parsing API, such as \`new Range()\`, \`validRange()\`, \`satisfies()\`, \`maxSatisfying()\`, or \`minSatisfying()\`, without an appropriate input-length limit. This issue concerns range parsing, not APIs that only parse or compare individual versions. The reported tests showed substantial delays for crafted strings longer than approximately 16,000 characters, including about 1.3 seconds for 32,000 characters and 5 seconds for 64,000 characters. These measurements depend on the runtime and hardware; 16,000 characters is not a guaranteed safe cutoff. Applications that only process trusted ranges, or enforce a sufficiently small range-length limit before parsing, are not exposed to this attack. The fixes in versions 5.7.3, 6.3.2, and 7.8.6 replace the affected regex-based comparator whitespace normalization with a scanner. The existing exported regular expressions are unchanged. As a workaround, reject untrusted range strings that exceed an application-appropriate length limit before calling any range-parsing API. For applications that only need short ranges, a limit of 256 characters is one option. Choose a limit that accommodates legitimate inputs; do not truncate ranges, because truncation can change their meaning. (npm:semver@7.8.5) (not returned) — dev: cleared
+- [x] [vulnerability:24280458] `vulnerability` — Uncontrolled Resource Consumption node-semver is the semver parser for node. Prior to versions 5.7.3, 6.3.2, and 7.8.6, parsing a crafted version range containing a long sequence of \`v\` or \`=\` characters can cause excessive CPU use in \`semver\`. Processing time grows quadratically with input length: doubling the input length takes approximately four times as long to process. The impact is denial of service only. Range parsing is synchronous, so a slow parse can block the Node.js event loop and delay other work in the same process. Applications are affected if they pass untrusted range strings to a range-parsing API, such as \`new Range()\`, \`validRange()\`, \`satisfies()\`, \`maxSatisfying()\`, or \`minSatisfying()\`, without an appropriate input-length limit. This issue concerns range parsing, not APIs that only parse or compare individual versions. The reported tests showed substantial delays for crafted strings longer than approximately 16,000 characters, including about 1.3 seconds for 32,000 characters and 5 seconds for 64,000 characters. These measurements depend on the runtime and hardware; 16,000 characters is not a guaranteed safe cutoff. Applications that only process trusted ranges, or enforce a sufficiently small range-length limit before parsing, are not exposed to this attack. The fixes in versions 5.7.3, 6.3.2, and 7.8.6 replace the affected regex-based comparator whitespace normalization with a scanner. The existing exported regular expressions are unchanged. As a workaround, reject untrusted range strings that exceed an application-appropriate length limit before calling any range-parsing API. For applications that only need short ranges, a limit of 256 characters is one option. Choose a limit that accommodates legitimate inputs; do not truncate ranges, because truncation can change their meaning. (npm:semver@7.8.5) (not returned)
 
 ### End Findings
 
@@ -54,6 +67,10 @@ Review these scanner findings and verify any fix before completing this todo.
 
 
 ## Work Log
+
+### 2026-12-23T00:16:13.561Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 
 ### 2026-12-23T00:16:13.561Z - Scanner import
 
@@ -78,21 +95,7 @@ req:fossa020-semver-lock-update-20261216
 
 **Next step:** Refresh/import FOSSA results for the updated revision and confirm the vulnerability is cleared.
 
-<!-- agendo:scan-resume:start -->
-**Current state:** Consolidated into one todo for `npm:semver`. Lanes: dev (rev 33cebd98c184055287a39234eee6bb03f9d89e70, scan 141052882). All findings resolved or cleared.
-**Next step:** All findings and recorded acceptance criteria are satisfied.
-<!-- agendo:scan-resume:end -->
 
-## Merged Source History
-
-This todo consolidates 1 scanner todos for `npm:semver`:
-- **fossa-020** (dev, `npm:semver@7.8.5`, completed, refreshed 2026-12-23T00:16:13.561Z)
-
-Original human-authored sections are preserved verbatim below for reversibility. Removing this section restores the original file set.
-
-### From fossa-020 — Resume Context (superseded by consolidation)
-
-## Resume Context
 
 **Current state:** `package-lock.json` now resolves semver to patched 7.8.6. The full local test suite passes (818 passing, 1 pending). The latest FOSSA result predates this lockfile update and still reports 7.8.5.
 
@@ -102,3 +105,18 @@ Original human-authored sections are preserved verbatim below for reversibility.
 **Current state:** Scanner results retrieved at 2026-12-23T00:16:13.561Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 **Next step:** All findings and recorded acceptance criteria are satisfied.
 <!-- agendo:scan-resume:end -->
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-23T00:16:13.561Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
+**Next step:** All findings and recorded acceptance criteria are satisfied.
+<!-- agendo:scan-resume:end -->
+
+
+## Merged Source History
+
+This todo consolidates 1 scanner todos for `npm:semver`:
+- **fossa-020** (dev, `npm:semver@7.8.5`, completed, refreshed 2026-12-23T00:16:13.561Z)
+
+Original human-authored sections are preserved verbatim below for reversibility. Removing this section restores the original file set.
+
+### From fossa-020 — Resume Context (superseded by consolidation)

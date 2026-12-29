@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { Command } from "../commands";
 import { type CanvasHostActions, createCanvasHostActions } from "./canvasHostActions";
+import type { BoardSettingsAdapterLike } from "./boardSettingsAdapter";
 import type { FilterService } from "./filterService";
 import type { StatusService } from "./statusService";
 import {
@@ -514,6 +515,7 @@ export class BoardViewProvider implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private readonly repositorySubscription: vscode.Disposable;
   private readonly scope: TodoViewScope;
+  private readonly settingsAdapter: BoardSettingsAdapterLike | undefined;
 
   constructor(
     private readonly repository: TodoRepository,
@@ -522,10 +524,21 @@ export class BoardViewProvider implements vscode.Disposable {
     private readonly state: vscode.Memento,
     scope: TodoViewScope = "todos",
     taskActions?: CanvasHostActions,
+    settingsAdapter?: BoardSettingsAdapterLike,
   ) {
     this.taskActions = taskActions ?? createCanvasHostActions({ repository, status });
     this.scope = scope;
+    this.settingsAdapter = settingsAdapter;
     this.repositorySubscription = repository.onDidChange(() => this.sendSnapshot());
+  }
+
+  /**
+   * Persist a board preference to the memento (canonical) and mirror it to
+   * the VS Code settings projection via the adapter (when available).
+   */
+  private async persist(key: string, value: unknown): Promise<void> {
+    await this.state.update(key, value);
+    await this.settingsAdapter?.onMementoWrite(key, value);
   }
 
   /** Public refresh that re-sends the current snapshot. */
@@ -891,7 +904,7 @@ export class BoardViewProvider implements vscode.Disposable {
     } else {
       hiddenStatuses.delete(status);
     }
-    await this.state.update(this.keyFor(BOARD_HIDDEN_STATUSES_KEY), [...hiddenStatuses]);
+    await this.persist(this.keyFor(BOARD_HIDDEN_STATUSES_KEY), [...hiddenStatuses]);
     return true;
   }
 
@@ -899,7 +912,7 @@ export class BoardViewProvider implements vscode.Disposable {
     if (!Array.isArray(statuses) || !statuses.every(isTodoStatus)) {
       return false;
     }
-    await this.state.update(
+    await this.persist(
       this.keyFor(BOARD_STATUS_ORDER_KEY),
       normalizeBoardStatusOrder(statuses),
     );
@@ -916,7 +929,7 @@ export class BoardViewProvider implements vscode.Disposable {
     } else {
       hiddenFields.add(field);
     }
-    await this.state.update(this.keyFor(BOARD_HIDDEN_CARD_FIELDS_KEY), [...hiddenFields]);
+    await this.persist(this.keyFor(BOARD_HIDDEN_CARD_FIELDS_KEY), [...hiddenFields]);
     return true;
   }
 
@@ -924,7 +937,7 @@ export class BoardViewProvider implements vscode.Disposable {
     if (!Array.isArray(fields) || !fields.every(isBoardCardField)) {
       return false;
     }
-    await this.state.update(
+    await this.persist(
       this.keyFor(BOARD_CARD_FIELD_ORDER_KEY),
       normalizeBoardCardFieldOrder(fields),
     );
@@ -939,7 +952,7 @@ export class BoardViewProvider implements vscode.Disposable {
     if (!validate(value)) {
       return false;
     }
-    await this.state.update(key, value);
+    await this.persist(key, value);
     return true;
   }
 
@@ -947,7 +960,7 @@ export class BoardViewProvider implements vscode.Disposable {
     if (typeof value !== "boolean") {
       return false;
     }
-    await this.state.update(key, value);
+    await this.persist(key, value);
     return true;
   }
 
@@ -961,7 +974,7 @@ export class BoardViewProvider implements vscode.Disposable {
     } else {
       columnSorts[status] = sort;
     }
-    await this.state.update(this.keyFor(BOARD_COLUMN_SORTS_KEY), columnSorts);
+    await this.persist(this.keyFor(BOARD_COLUMN_SORTS_KEY), columnSorts);
     return true;
   }
 
@@ -978,7 +991,7 @@ export class BoardViewProvider implements vscode.Disposable {
     } else {
       limits[status] = limit;
     }
-    await this.state.update(this.keyFor(BOARD_WIP_LIMITS_KEY), limits);
+    await this.persist(this.keyFor(BOARD_WIP_LIMITS_KEY), limits);
     return true;
   }
 
@@ -1014,7 +1027,7 @@ export class BoardViewProvider implements vscode.Disposable {
       },
     };
     await Promise.all(
-      Object.entries(preferences[preset]).map(([key, value]) => this.state.update(key, value)),
+      Object.entries(preferences[preset]).map(([key, value]) => this.persist(key, value)),
     );
     return true;
   }
@@ -1022,6 +1035,7 @@ export class BoardViewProvider implements vscode.Disposable {
   private async resetBoardSettings(): Promise<boolean> {
     const keys = Object.values(BOARD_PREFERENCE_KEYS).map((key) => this.keyFor(key));
     await Promise.all(keys.map((key) => this.state.update(key, undefined)));
+    await this.settingsAdapter?.onReset();
     return true;
   }
 
@@ -1128,6 +1142,21 @@ export class BoardViewProvider implements vscode.Disposable {
   getHiddenStatuses(): TodoStatus[] {
     const hiddenStatuses = this.state.get<unknown[]>(this.keyFor(BOARD_HIDDEN_STATUSES_KEY), []);
     return hiddenStatuses.filter(isTodoStatus);
+  }
+
+  /**
+   * Effective status column order for this board's scope. Returns the
+   * normalized order actually rendered by the board, so a settings surface can
+   * report the current order without duplicating normalization rules. Empty or
+   * partial stored orders resolve to the default order.
+   */
+  getStatusOrderPreference(): TodoStatus[] {
+    return this.getStatusOrder();
+  }
+
+  /** Persisted terminal-card limit, independent of collision-mode rendering. */
+  getTerminalCardLimitPreference(): BoardTerminalCardLimit {
+    return this.getTerminalCardLimit();
   }
 
   /** Set whether a status column is visible for this board's scope. */

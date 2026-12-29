@@ -15,10 +15,15 @@ import { IpcBridge } from "./mcp/ipcBridge";
 import { workspaceDiscoveryDirectory } from "./mcp/workspaceDiscovery";
 import { out, outputChannel } from "./output";
 import { BoardViewProvider } from "./todos/boardViewProvider";
+import {
+  BoardSettingsAdapter,
+  type BoardSettingsAdapterPorts,
+} from "./todos/boardSettingsAdapter";
 import { createCanvasHostActions } from "./todos/canvasHostActions";
 import { CanvasManager } from "./todos/canvasManager";
 import { CanvasViewer } from "./todos/canvasViewer";
 import { ConfigService } from "./todos/configService";
+import { BOARD_PREFERENCES } from "./todos/settingsCatalog";
 import { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
 import { SettingsService } from "./todos/settingsService";
@@ -266,6 +271,55 @@ export async function activate(context: vscode.ExtensionContext) {
   for (const ctx of registry.getContexts()) {
     ctx.repository.startWatching();
   }
+  // Board settings adapter: bidirectional projection between the canonical
+  // workspace-state memento and VS Code contributed settings. The memento
+  // remains the source of truth; settings are a derived view.
+  let refreshBoardProviders: () => void = () => {};
+  // `getConfiguration("agendo")` expects section-relative property names
+  // (`board.sort`), while catalog and memento keys are fully qualified
+  // (`agendo.board.sort`).
+  const boardSettingPath = (key: string): string =>
+    key.startsWith("agendo.") ? key.slice("agendo.".length) : key;
+  const boardPorts: BoardSettingsAdapterPorts = {
+    readSetting: (key) =>
+      vscode.workspace.getConfiguration(Settings.Identifier).get(boardSettingPath(key)),
+    writeSetting: async (key, value) => {
+      await vscode.workspace
+        .getConfiguration(Settings.Identifier)
+        .update(boardSettingPath(key), value, vscode.ConfigurationTarget.Workspace);
+    },
+    onDidChangeSetting: (listener) => {
+      const sub = vscode.workspace.onDidChangeConfiguration(async (event) => {
+        for (const entry of BOARD_PREFERENCES) {
+          for (const scope of entry.boardScopes ?? []) {
+            const key =
+              scope === "todos"
+                ? entry.key
+                : `agendo.codeScanning.board.${entry.key.replace("agendo.board.", "")}`;
+            if (event.affectsConfiguration(key)) {
+              await listener(
+                key,
+                vscode.workspace
+                  .getConfiguration(Settings.Identifier)
+                  .get(boardSettingPath(key)),
+              );
+            }
+          }
+        }
+        refreshBoardProviders();
+      });
+      return { dispose: () => sub.dispose() };
+    },
+  };
+  const todosAdapter = new BoardSettingsAdapter("todos", context.workspaceState, boardPorts);
+  const scanningAdapter = new BoardSettingsAdapter(
+    "code-scanning",
+    context.workspaceState,
+    boardPorts,
+  );
+  await todosAdapter.initialize();
+  await scanningAdapter.initialize();
+
   const boardViewProvider = new BoardViewProvider(
     repository,
     filter,
@@ -273,6 +327,7 @@ export async function activate(context: vscode.ExtensionContext) {
     context.workspaceState,
     "todos",
     taskActions,
+    todosAdapter,
   );
   const scanningBoardViewProvider = new BoardViewProvider(
     repository,
@@ -281,6 +336,15 @@ export async function activate(context: vscode.ExtensionContext) {
     context.workspaceState,
     "code-scanning",
     taskActions,
+    scanningAdapter,
+  );
+  refreshBoardProviders = () => {
+    boardViewProvider.refresh();
+    scanningBoardViewProvider.refresh();
+  };
+  context.subscriptions.push(
+    { dispose: () => todosAdapter.dispose() },
+    { dispose: () => scanningAdapter.dispose() },
   );
 
   const settingsService = new SettingsService({

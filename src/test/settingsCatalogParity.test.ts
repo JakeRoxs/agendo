@@ -5,8 +5,11 @@ import {
   BOARD_DEFAULTS,
   BOARD_ENUM_TUPLES,
   BOARD_PREFERENCE_KEYS,
+  BOARD_PREFERENCES,
   SETTINGS_CATALOG,
   VSCODE_SETTINGS,
+  type BoardScope,
+  type CatalogEntry,
 } from "../todos/settingsCatalog";
 import {
   BOARD_CARD_ACCENTS,
@@ -26,6 +29,7 @@ interface ManifestProperty {
   default?: unknown;
   scope?: string;
   enum?: unknown;
+  items?: { type?: string };
 }
 
 interface Manifest {
@@ -36,6 +40,27 @@ function readManifest(): Record<string, ManifestProperty> {
   const manifestPath = path.resolve(__dirname, "../../package.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Manifest;
   return manifest.contributes?.configuration?.properties ?? {};
+}
+
+/** Map a catalog board key to its scope-specific contributed settings key. */
+function scopeKeyFor(key: string, scope: BoardScope): string {
+  if (scope === "todos") return key;
+  return `agendo.codeScanning.board.${key.replace("agendo.board.", "")}`;
+}
+
+/** Map catalog type to the manifest JSON-schema type. */
+function manifestTypeFor(entry: CatalogEntry): string {
+  switch (entry.type) {
+    case "string[]":
+      return "array";
+    default:
+      return entry.type;
+  }
+}
+
+/** Map catalog scope to the effective manifest scope. */
+function manifestScopeFor(scope: string): string {
+  return scope === "board" ? "window" : scope;
 }
 
 /**
@@ -53,7 +78,16 @@ function expectedBoardMetadata(key: string): {
   const defaults = BOARD_DEFAULTS as Record<string, unknown>;
   const enums = BOARD_ENUM_TUPLES as Record<string, readonly string[]>;
   return {
-    type: typeof defaults[shortName] === "boolean" ? "boolean" : typeof defaults[shortName] === "object" && defaults[shortName] !== null && !Array.isArray(defaults[shortName]) ? "object" : Array.isArray(defaults[shortName]) ? "string[]" : "string",
+    type:
+      typeof defaults[shortName] === "boolean"
+        ? "boolean"
+        : typeof defaults[shortName] === "object" &&
+            defaults[shortName] !== null &&
+            !Array.isArray(defaults[shortName])
+          ? "object"
+          : Array.isArray(defaults[shortName])
+            ? "string[]"
+            : "string",
     defaultValue: defaults[shortName],
     enumValues: enums[shortName],
   };
@@ -92,19 +126,63 @@ suite("settings catalog parity", () => {
     }
   });
 
-  test("every manifest setting is cataloged", () => {
-    const catalogKeys = new Set(VSCODE_SETTINGS.map((entry) => entry.key));
+  test("every manifest setting is cataloged in both directions", () => {
+    const expectedKeys = [
+      ...VSCODE_SETTINGS.map((e) => e.key),
+      ...BOARD_PREFERENCES.flatMap((e) =>
+        (e.boardScopes ?? []).map((s) => scopeKeyFor(e.key, s)),
+      ),
+    ];
     const manifestKeys = Object.keys(manifest);
     assert.deepStrictEqual(
       manifestKeys.sort(),
-      [...catalogKeys].sort(),
+      expectedKeys.sort(),
       "catalog and manifest cover the same settings in both directions",
     );
     assert.strictEqual(
       manifestKeys.length,
-      VSCODE_SETTINGS.length,
+      expectedKeys.length,
       "no duplicate or missing settings between catalog and manifest",
     );
+  });
+
+  test("every board preference is contributed in both scope namespaces", () => {
+    for (const entry of BOARD_PREFERENCES) {
+      for (const scope of entry.boardScopes ?? []) {
+        const key = scopeKeyFor(entry.key, scope);
+        const property = manifest[key];
+        assert.ok(property !== undefined, `${key} is contributed in package.json`);
+        assert.strictEqual(
+          property.type,
+          manifestTypeFor(entry),
+          `${key} type matches the manifest JSON-schema representation`,
+        );
+        assert.deepStrictEqual(
+          property.default,
+          entry.defaultValue,
+          `${key} default matches the catalog`,
+        );
+        if (entry.enumValues) {
+          assert.deepStrictEqual(
+            property.enum,
+            [...entry.enumValues],
+            `${key} enum values match the catalog`,
+          );
+        }
+        if (entry.type === "string[]") {
+          assert.deepStrictEqual(
+            property.items,
+            { type: "string" },
+            `${key} items schema matches the catalog string[] type`,
+          );
+        }
+        assert.strictEqual(
+          property.scope ?? "window",
+          manifestScopeFor(entry.scope),
+          `${key} effective scope matches (board prefs default to window)`,
+        );
+      }
+    }
   });
 
   test("every board preference is cataloged exactly once with correct metadata", () => {
@@ -149,12 +227,6 @@ suite("settings catalog parity", () => {
           `${entry.key} enum values match catalog constants`,
         );
       }
-      // Board preferences are workspace-state memento, not contributed settings.
-      assert.strictEqual(
-        manifest[entry.key],
-        undefined,
-        `${entry.key} is not a contributed VS Code setting`,
-      );
     }
   });
 
@@ -196,16 +268,11 @@ suite("settings catalog parity", () => {
           !/token|secret/i.test(entry.key),
           `${entry.key} does not surface token or secret data as a setting key`,
         );
-      } else {
-        assert.strictEqual(
-          manifest[entry.key],
-          undefined,
-          `${entry.key} is not a contributed VS Code setting`,
-        );
       }
     }
     for (const key of Object.keys(manifest)) {
       assert.ok(!/token/i.test(key), `${key} does not expose a token setting`);
+      assert.ok(!/secret/i.test(key), `${key} does not expose a secret setting`);
     }
   });
 });

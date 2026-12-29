@@ -114,9 +114,27 @@ where practical and make host/root limitations explicit rather than presenting u
 ## Resume Context
 
 
-**Current state:** Todo 066 is completed and its dependency is satisfied. The catalog/runtime metadata slice remains verified (22 contributed settings, 19 preferences in both board scopes, manifest/provider parity; mementos remain canonical). In the current worktree, extension tests pass (995), native canvas/MCP tests pass (661), browser tests pass (10), and asset validation passes. Remaining criteria still include explicit host/root availability, workspace-aware canvas coverage of every editable setting, per-scope VS Code board-setting adapter and reset semantics, centralized validation across both surfaces, full cross-surface parity tests, and complete validation. This todo is not complete.
+**Current state:** Todo 066 is completed and its dependency is satisfied. The catalog/runtime metadata slice remains verified (22 contributed settings, 19 preferences in both board scopes, manifest/provider parity; mementos remain canonical). The bidirectional adapter and canvas controls cover both board scopes, including editable status order, and rootless settings-only mode explains that board preferences require the workspace-aware canvas. Lead-reviewed real-markup defects in WIP limit and per-column sort were fixed; collision-mode projections now read canonical hidden-status and terminal-limit values rather than snapshot overrides. Integrated validation passes: `npm test` (1,043), `npm run test:canvas` (517), `node scripts/run-native-tests.mjs` (679), `npm run test:e2e` (12), `npm run validate:assets`, and `git diff --check`. Per-setting host/root availability metadata and comprehensive cross-surface parity remain open; this todo is not complete.
 
-**Next step:** Implement a bounded design/adapter milestone for both board scopes before claiming cross-surface parity; preserve existing memento values and keys, then test idempotent initialization, reset/default, invalid values, hostless/rootless behavior, and workspace scope.
+**Next step:** Map the remaining acceptance criteria to implementation and tests. Keep the availability-metadata and comprehensive parity criteria open unless independently verified; current E2E tests edit the Todos-scope WIP limit and column sort, then verify persistence and that Code Scanning remains unchanged. They do not yet perform edits in both scopes or cover every setting.
+
+### 2026-12-29 - Board settings integration and review
+
+**By:** Agent
+
+**Actions:**
+
+- Completed the board-settings adapter and canvas slices for both Todos and Code Scanning scopes while preserving canonical memento storage and existing keys.
+- Exposed all 19 board preferences in VS Code Settings and the workspace-aware canvas; status order now uses accessible move controls and is checked against persisted provider state.
+- Added a rootless settings-only explanation for unavailable board preferences.
+- Independent review found missing rendered WIP-limit and column-sort payload attributes that synthetic tests did not catch. Fixed the markup and client payload conversion; real-browser round-trip tests now verify typed payloads, persistence after reload, and scope isolation for both controls.
+- Corrected collision-mode settings projection to use canonical hidden-status and terminal-limit values rather than snapshot display overrides.
+- Latest integrated validation passed: `npm test` (1,043); `npm run test:canvas` (517); `node scripts/run-native-tests.mjs` (679); `npm run test:e2e` (12); `npm run validate:assets`; and `git diff --check`.
+
+**Learnings:**
+
+- Synthetic client tests missed missing DOM dataset attributes; rendered-browser round-trip coverage caught and now guards those controls.
+- The board snapshot intentionally substitutes collision-safe presentation values. Settings projection and write verification must read persisted preference values separately.
 
 ## Work Log
 

@@ -2,35 +2,89 @@ import * as assert from "node:assert";
 import * as vscode from "vscode";
 import { Command } from "../commands";
 import { Settings } from "../configuration";
+import { normalizeBoardStatusOrder } from "../todos/boardViewProvider";
 import type { BoardViewProvider } from "../todos/boardViewProvider";
 import type { ConfigService } from "../todos/configService";
 import { SettingsService } from "../todos/settingsService";
 import type { TodoRepository } from "../todos/todoRepository";
+import type { TodoStatus } from "../todos/todoModel";
 import type { TodoTreeProvider } from "../todos/todoTreeProvider";
 
 type BoardProviderFake = BoardViewProvider & {
   getHiddenStatusesCalls: Array<{ scope: string; statuses: string[] }>;
   setStatusVisibilityCalls: Array<{ scope: string; status: string; visible: boolean }>;
+  handleCanvasMessageCalls: Array<{ scope: string; message: unknown }>;
   refreshCalls: number;
+  snapshot: Record<string, unknown>;
 };
 
 function boardProviderFake(scope: "todos" | "code-scanning"): BoardProviderFake {
   const getHiddenStatusesCalls: Array<{ scope: string; statuses: string[] }> = [];
   const setStatusVisibilityCalls: Array<{ scope: string; status: string; visible: boolean }> = [];
+  const handleCanvasMessageCalls: Array<{ scope: string; message: unknown }> = [];
+  const snapshot: Record<string, unknown> = {
+    cardFields: [
+      { field: "id", visible: true }, { field: "key", visible: true },
+      { field: "priority", visible: true }, { field: "group", visible: true },
+      { field: "blocked", visible: true }, { field: "tags", visible: true },
+      { field: "createdAt", visible: false }, { field: "updatedAt", visible: false },
+    ],
+  };
   return {
     getHiddenStatusesCalls,
     setStatusVisibilityCalls,
+    handleCanvasMessageCalls,
+    snapshot,
     getHiddenStatuses: () => {
-      getHiddenStatusesCalls.push({ scope, statuses: [] });
-      return [];
+      const statuses = Array.isArray(snapshot.hiddenStatuses)
+        ? (snapshot.hiddenStatuses as string[])
+        : [];
+      getHiddenStatusesCalls.push({ scope, statuses: [...statuses] });
+      return [...statuses];
     },
+    getStatusOrderPreference: () =>
+      Array.isArray(snapshot.statusOrder)
+        ? [...(snapshot.statusOrder as string[])]
+        : [...normalizeBoardStatusOrder([])],
     setStatusVisibility: async (_status: unknown, visible: unknown) => {
       setStatusVisibilityCalls.push({ scope, status: String(_status), visible: Boolean(visible) });
       return true;
     },
     refresh: () => {},
-    getSnapshot: () => ({}) as any,
-    handleCanvasMessage: async () => {},
+    getSnapshot: () => ({ scope, ...snapshot }),
+    handleCanvasMessage: async (message: unknown) => {
+      handleCanvasMessageCalls.push({ scope, message });
+      // Mirror the provider's validated persistence so the service can
+      // confirm the write took effect.
+      const msg = message as Record<string, unknown>;
+      switch (msg.type) {
+        case "setCardDensity": snapshot.cardDensity = msg.density; break;
+        case "setBoardSort": snapshot.sort = msg.sort; break;
+        case "setDescriptionPreview": snapshot.descriptionPreview = msg.descriptionPreview; break;
+        case "setHideEmptyColumns": snapshot.hideEmptyColumns = msg.enabled; break;
+        case "setMetadataLabels": snapshot.showMetadataLabels = msg.enabled; break;
+        case "setDateFormat": snapshot.dateFormat = msg.dateFormat; break;
+        case "setTagLimit": snapshot.tagLimit = msg.tagLimit; break;
+        case "setTitleWrapping": snapshot.titleWrapping = msg.titleWrapping; break;
+        case "setMissingValueBehavior": snapshot.missingValueBehavior = msg.missingValueBehavior; break;
+        case "setCardAccent": snapshot.cardAccent = msg.cardAccent; break;
+        case "setColumnWidth": snapshot.columnWidth = msg.columnWidth; break;
+        case "setTerminalCardLimit": snapshot.terminalCardLimit = msg.terminalCardLimit; break;
+        case "setGrouping": snapshot.grouping = msg.grouping; break;
+        case "setColumnSort": snapshot.columnSorts = { ...(snapshot.columnSorts as object), [String(msg.status)]: msg.columnSort }; break;
+        case "setWipLimit": snapshot.wipLimits = { ...(snapshot.wipLimits as object), [String(msg.status)]: msg.limit }; break;
+        // The provider normalizes before persisting; mirror that so a rejected
+        // reorder leaves the previous order intact.
+        case "reorderStatuses":
+          if (Array.isArray(msg.statuses) && msg.statuses.every((s) => typeof s === "string")) {
+            snapshot.statusOrder = normalizeBoardStatusOrder(
+              msg.statuses as unknown as readonly TodoStatus[],
+            );
+          }
+          break;
+        default: break;
+      }
+    },
     open: () => {},
     dispose: () => {},
     sendSnapshot: () => {},
@@ -706,16 +760,199 @@ suite("settings service", () => {
     assert.deepStrictEqual(orders, { pending: ["work-log"] });
   });
 
-  test("getSettingsInfo boards reflect per-scope persisted hidden statuses", async () => {
+  test("board preference actions route to the provider for the requested scope", async () => {
     const { service, board, scanning } = makeService();
-    board.getHiddenStatuses = () => ["cancelled"];
-    scanning.getHiddenStatuses = () => ["completed", "cancelled"];
+    for (const scope of ["todos", "code-scanning"] as const) {
+      const provider = scope === "todos" ? board : scanning;
+      provider.snapshot.cardDensity = scope === "todos" ? "compact" : "spacious";
+      await service.handleSettingsAction({
+        action: "set-board-card-density",
+        value: "spacious",
+        scope,
+      });
+      assert.deepStrictEqual(provider.handleCanvasMessageCalls.map((c) => c.message), [
+        { type: "setCardDensity", density: "spacious" },
+      ]);
+      assert.strictEqual(provider.handleCanvasMessageCalls[0].scope, scope);
+    }
+    // The other scope's provider was untouched.
+    assert.strictEqual(board.handleCanvasMessageCalls.length, 1);
+    assert.strictEqual(scanning.handleCanvasMessageCalls.length, 1);
+  });
+
+  test("board preference writes are rejected when the provider does not apply them", async () => {
+    const { service, scanning } = makeService();
+    // The fake mirrors every message, so make it reject one value.
+    scanning.handleCanvasMessage = async (message: unknown) => {
+      scanning.handleCanvasMessageCalls.push({ scope: "code-scanning", message });
+      if ((message as { sort?: string }).sort !== "priority") return;
+      scanning.snapshot.sort = "priority";
+    };
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-sort", value: "title", scope: "code-scanning" }),
+      /not applied to the code-scanning board/,
+    );
+  });
+
+  test("board preference actions validate the scope and enum values", async () => {
+    const { service, board } = makeService();
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-card-density", value: "compact" }),
+      /Missing or invalid string setting: scope/,
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-card-density", value: "huge", scope: "todos" }),
+      /Invalid card density/,
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-hide-empty-columns", value: "yes", scope: "todos" }),
+      /Missing or invalid boolean setting/,
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-card-field-visibility", field: "nope", value: true, scope: "todos" }),
+      /Invalid card field/,
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-wip-limit", status: "bogus", limit: 1, scope: "todos" }),
+      /Invalid status/,
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-wip-limit", status: "pending", limit: "3", scope: "todos" }),
+      /Invalid WIP limit/,
+    );
+    await assert.rejects(
+      service.handleSettingsAction({ action: "set-board-card-field-order", fields: "id", scope: "todos" }),
+      /Missing or invalid card field order/,
+    );
+    assert.strictEqual(board.handleCanvasMessageCalls.length, 0);
+  });
+
+  test("statusOrder is exposed per scope from the provider's persisted order", async () => {
+    const { service, board, scanning } = makeService();
+    board.getStatusOrderPreference = () => ["ready", "pending", "in-progress", "backlogged", "completed", "cancelled"];
+    scanning.getStatusOrderPreference = () => ["pending", "backlogged", "ready", "in-progress", "completed", "cancelled"];
 
     const info = await service.getSettingsInfo();
-    assert.deepStrictEqual(info.boards, [
-      { scope: "todos", hiddenStatuses: ["cancelled"] },
-      { scope: "code-scanning", hiddenStatuses: ["completed", "cancelled"] },
+    assert.deepStrictEqual(info.boards[0].statusOrder, [
+      "ready", "pending", "in-progress", "backlogged", "completed", "cancelled",
     ]);
+    assert.deepStrictEqual(info.boards[1].statusOrder, [
+      "pending", "backlogged", "ready", "in-progress", "completed", "cancelled",
+    ]);
+    // Distinctly scoped: each scope reads only its own provider.
+    assert.notDeepStrictEqual(info.boards[0].statusOrder, info.boards[1].statusOrder);
+  });
+
+  test("statusOrder falls back to the default order when nothing is persisted", async () => {
+    const { service } = makeService();
+    const info = await service.getSettingsInfo();
+    for (const board of info.boards) {
+      assert.deepStrictEqual(board.statusOrder, normalizeBoardStatusOrder([]));
+    }
+  });
+
+  test("set-board-status-order persists the normalized order and rerenders", async () => {
+    const { service, board, scanning } = makeService();
+    await service.handleSettingsAction({
+      action: "set-board-status-order",
+      statuses: ["ready", "pending", "in-progress", "backlogged", "completed", "cancelled"],
+      scope: "todos",
+    });
+    assert.deepStrictEqual(board.snapshot.statusOrder, normalizeBoardStatusOrder([
+      "ready", "pending", "in-progress", "backlogged", "completed", "cancelled",
+    ]));
+    // The other scope is untouched.
+    assert.deepStrictEqual(scanning.getStatusOrderPreference(), normalizeBoardStatusOrder([]));
+    const info = await service.getSettingsInfo();
+    assert.deepStrictEqual(info.boards[0].statusOrder, [
+      "ready", "pending", "in-progress", "backlogged", "completed", "cancelled",
+    ]);
+    assert.deepStrictEqual(info.boards[1].statusOrder, normalizeBoardStatusOrder([]));
+  });
+
+  test("a rejected status reorder is not reported as success", async () => {
+    const { service, board } = makeService();
+    // The provider silently rejects an invalid status id; the stored order
+    // stays at the previous value.
+    board.handleCanvasMessage = async () => {};
+    await assert.rejects(
+      service.handleSettingsAction({
+        action: "set-board-status-order",
+        statuses: ["ready", "not-a-status", "pending"],
+        scope: "todos",
+      }),
+      /set-board-status-order was not applied to the todos board/,
+    );
+    assert.deepStrictEqual(board.snapshot.statusOrder, undefined);
+  });
+
+  test("set-board-status-order accepts a partial order and normalizes it", async () => {
+    const { service, board } = makeService();
+    await service.handleSettingsAction({
+      action: "set-board-status-order",
+      statuses: ["completed", "pending"],
+      scope: "todos",
+    });
+    assert.deepStrictEqual(board.snapshot.statusOrder, normalizeBoardStatusOrder(["completed", "pending"]));
+  });
+
+  test("board preference values rerender from the provider snapshot", async () => {
+    const { service } = makeService();
+    await service.handleSettingsAction({ action: "set-board-sort", value: "priority", scope: "todos" });
+    const info = await service.getSettingsInfo();
+    assert.strictEqual(info.boards[0].sort, "priority");
+    assert.strictEqual(info.boards[1].sort, "default");
+  });
+
+  test("getSettingsInfo boards reflect per-scope persisted hidden statuses", async () => {
+    const { service, board, scanning } = makeService();
+    board.snapshot.hiddenStatuses = ["cancelled"];
+    board.snapshot.cardFields = [{ field: "id", label: "Agendo ID", visible: true }];
+    scanning.snapshot.hiddenStatuses = ["completed", "cancelled"];
+    scanning.snapshot.cardFields = [{ field: "id", label: "Agendo ID", visible: false }];
+
+    const info = await service.getSettingsInfo();
+    assert.strictEqual(info.boards.length, 2);
+    assert.deepStrictEqual(
+      info.boards.map((b) => [b.scope, b.hiddenStatuses]),
+      [
+        ["todos", ["cancelled"]],
+        ["code-scanning", ["completed", "cancelled"]],
+      ],
+    );
+    assert.deepStrictEqual(info.boards[0].hiddenCardFields, []);
+    assert.deepStrictEqual(info.boards[1].hiddenCardFields, ["id"]);
+  });
+
+  test("every cataloged board preference is exposed per scope with defaults", async () => {
+    const { service } = makeService();
+    const info = await service.getSettingsInfo();
+    const { BOARD_DEFAULTS } = await import("../todos/settingsCatalog");
+    for (const board of info.boards) {
+      assert.strictEqual(board.cardDensity, BOARD_DEFAULTS.cardDensity);
+      assert.strictEqual(board.sort, BOARD_DEFAULTS.sort);
+      assert.strictEqual(board.descriptionPreview, BOARD_DEFAULTS.descriptionPreview);
+      assert.strictEqual(board.hideEmptyColumns, BOARD_DEFAULTS.hideEmptyColumns);
+      assert.strictEqual(board.showMetadataLabels, BOARD_DEFAULTS.showMetadataLabels);
+      assert.strictEqual(board.dateFormat, BOARD_DEFAULTS.dateFormat);
+      assert.strictEqual(board.tagLimit, BOARD_DEFAULTS.tagLimit);
+      assert.strictEqual(board.titleWrapping, BOARD_DEFAULTS.titleWrapping);
+      assert.strictEqual(board.missingValueBehavior, BOARD_DEFAULTS.missingValueBehavior);
+      assert.strictEqual(board.cardAccent, BOARD_DEFAULTS.cardAccent);
+      assert.strictEqual(board.columnWidth, BOARD_DEFAULTS.columnWidth);
+      assert.strictEqual(board.terminalCardLimit, BOARD_DEFAULTS.terminalCardLimit);
+      assert.strictEqual(board.grouping, BOARD_DEFAULTS.grouping);
+      assert.deepStrictEqual(board.columnSorts, {});
+      assert.deepStrictEqual(board.wipLimits, {});
+      assert.deepStrictEqual(board.cardFieldOrder, [
+        "id", "key", "priority", "group", "blocked", "tags", "createdAt", "updatedAt",
+      ]);
+      assert.deepStrictEqual(board.hiddenCardFields, ["createdAt", "updatedAt"]);
+      assert.deepStrictEqual(board.hiddenStatuses, []);
+      assert.deepStrictEqual(board.statusOrder, normalizeBoardStatusOrder([]));
+    }
+    // Scopes are returned separately, never merged.
+    assert.notStrictEqual(info.boards[0].scope, info.boards[1].scope);
   });
 
   test("getSettingsInfo exposes sonar and update-source fields", async () => {

@@ -30,17 +30,130 @@ function textSetting(label, action, value, hint = '') {
   </form>`;
 }
 
+/**
+ * Board presentation preferences mirrored from the shared settings catalog
+ * (`src/todos/settingsCatalog.ts`). The canvas cannot import TypeScript, so
+ * these tables are hand-mirrored; the catalog parity test guards drift on the
+ * extension side. `read-only` entries are surfaced for transparency but edited
+ * on the board itself.
+ */
+const BOARD_ENUM_PREFS = [
+  { key: 'cardDensity', label: 'Card density', action: 'set-board-card-density', options: [['compact', 'Compact'], ['comfortable', 'Comfortable'], ['spacious', 'Spacious']] },
+  { key: 'sort', label: 'Card sort order', action: 'set-board-sort', options: [['default', 'Default'], ['priority', 'Priority'], ['id', 'Agendo ID'], ['title', 'Title'], ['createdAt', 'Created time'], ['updatedAt', 'Modified time']] },
+  { key: 'descriptionPreview', label: 'Description preview', action: 'set-board-description-preview', options: [['hidden', 'Hidden'], ['oneLine', 'One line'], ['twoLines', 'Two lines']] },
+  { key: 'dateFormat', label: 'Date format', action: 'set-board-date-format', options: [['relative', 'Relative'], ['short', 'Short'], ['full', 'Full']] },
+  { key: 'tagLimit', label: 'Tags per card', action: 'set-board-tag-limit', options: [['all', 'All'], ['1', '1'], ['2', '2'], ['3', '3'], ['5', '5']] },
+  { key: 'titleWrapping', label: 'Title wrapping', action: 'set-board-title-wrapping', options: [['oneLine', 'One line'], ['twoLines', 'Two lines'], ['unlimited', 'Unlimited']] },
+  { key: 'missingValueBehavior', label: 'Missing fields', action: 'set-board-missing-value-behavior', options: [['omit', 'Omit'], ['placeholder', 'Show placeholder']] },
+  { key: 'cardAccent', label: 'Card accent color', action: 'set-board-card-accent', options: [['priority', 'Priority'], ['status', 'Status'], ['blocked', 'Blocked state'], ['none', 'None']] },
+  { key: 'columnWidth', label: 'Column width', action: 'set-board-column-width', options: [['narrow', 'Narrow'], ['standard', 'Standard'], ['wide', 'Wide']] },
+  { key: 'terminalCardLimit', label: 'Cards in completed columns', action: 'set-board-terminal-card-limit', options: [['all', 'All'], ['10', '10'], ['25', '25'], ['50', '50'], ['100', '100']] },
+  { key: 'grouping', label: 'Card grouping', action: 'set-board-grouping', options: [['none', 'None (flat)'], ['priority', 'Priority'], ['group', 'Group'], ['epic', 'Epic']] },
+];
+
+const BOARD_BOOL_PREFS = [
+  { key: 'hideEmptyColumns', label: 'Hide empty status columns', action: 'set-board-hide-empty-columns' },
+  { key: 'showMetadataLabels', label: 'Show metadata labels on cards', action: 'set-board-metadata-labels' },
+];
+
+const BOARD_CARD_FIELD_LABELS = [
+  ['id', 'Agendo ID'], ['key', 'External key'], ['priority', 'Priority'], ['group', 'Group'],
+  ['blocked', 'Blocked state'], ['tags', 'Tags'], ['createdAt', 'Created time'], ['updatedAt', 'Modified time'],
+];
+
+/** Statuses that accept a WIP limit on the board. */
+const WIP_STATUSES = [['pending', 'Pending'], ['in-progress', 'In progress'], ['ready', 'Ready']];
+
+function boardSelect(label, action, value, options, scope, status) {
+  const known = options.some(([key]) => key === value);
+  const optionMarkup = [
+    ...(known ? options : [[value, String(value ?? 'unset')], ...options]),
+  ].map(([key, title]) => {
+    const selected = key === value ? ' selected' : '';
+    return `<option value="${escapeHtml(key)}"${selected}>${escapeHtml(title)}</option>`;
+  }).join('');
+  const statusAttribute = status ? ` data-status="${escapeHtml(status)}"` : '';
+  const sortAttribute = action === 'set-board-column-sort'
+    ? ` data-column-sort="${escapeHtml(value)}"`
+    : '';
+  return `<label class="settings-control"><span>${escapeHtml(label)}</span>
+    <select data-setting="${action}" data-scope="${scope}"${statusAttribute}${sortAttribute}>${optionMarkup}</select></label>`;
+}
+
+/** Read-only presentation of a preference the canvas does not edit. */
+function readOnlySetting(label, value) {
+  return `<label class="settings-control"><span>${escapeHtml(label)}</span>
+    <output class="settings-readonly">${escapeHtml(value)}</output></label>`;
+}
+
+function boardNumberSetting(label, action, value, scope, status) {
+  return `<label class="settings-control"><span>${escapeHtml(label)}</span>
+    <input type="number" min="0" max="999" step="1" data-setting="${action}" data-scope="${scope}" data-status="${status}" data-limit="${escapeHtml(value)}" value="${escapeHtml(value)}"></label>`;
+}
+
+/**
+ * Editable status column order for one board scope. The client swaps two
+ * adjacent entries and posts the complete ordered array, so the server never
+ * has to reconstruct a partial order. Boundary buttons are rendered disabled.
+ */
+function statusOrderSetting(scope, order) {
+  const ids = order.length ? order : STATUSES.map(([id]) => id);
+  const rows = ids.map((id, index) => {
+    const label = STATUSES.find(([status]) => status === id)?.[1] ?? id;
+    const upDisabled = index === 0 ? ' disabled' : '';
+    const downDisabled = index === ids.length - 1 ? ' disabled' : '';
+    return `<li><span>${escapeHtml(label)}</span>
+      <span class="settings-order-buttons">
+        <button type="button" data-move="up" data-scope="${scope}" data-status="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} earlier"${upDisabled}>↑</button>
+        <button type="button" data-move="down" data-scope="${scope}" data-status="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} later"${downDisabled}>↓</button>
+      </span></li>`;
+  }).join('');
+  return `<div class="settings-order-list" data-setting="set-board-status-order" data-scope="${scope}" data-order="${escapeHtml(ids.join(','))}">
+    <h4>Column order</h4>
+    <p class="settings-hint">Use the arrows to change the column order. Only this board is affected.</p>
+    <ol class="settings-order">${rows}</ol>
+  </div>`;
+}
+
 function boardSettings(boards) {
   if (!Array.isArray(boards) || !boards.length) return '';
-  return `<section class="settings-section" aria-labelledby="board-columns-heading">
-    <h2 id="board-columns-heading">Board Column Visibility</h2>
-    <p class="settings-hint">Checked columns are visible. These preferences are saved separately for each board in this workspace. Other filters and “hide empty columns” still apply.</p>
+  return `<section class="settings-section" aria-labelledby="board-settings-heading">
+    <h2 id="board-settings-heading">Board Preferences</h2>
+    <p class="settings-hint">Every preference below is saved separately for each board in this workspace. Changing one board does not change the other.</p>
     <div class="settings-board-columns">${boards.filter(board => ['todos', 'code-scanning'].includes(board.scope)).map(board => {
+      const scope = board.scope;
+      const scopeLabel = scope === 'todos' ? 'Todos board' : 'Code-scanning board';
       const hidden = new Set(board.hiddenStatuses ?? []);
-      return `<fieldset><legend>${board.scope === 'todos' ? 'Todos board' : 'Code-scanning board'}</legend>
-        ${STATUSES.map(([status, label]) => checkboxSetting(label, 'set-board-status-visibility', !hidden.has(status), ` data-scope="${board.scope}" data-status="${status}"`)).join('')}
+      const hiddenFields = new Set(board.hiddenCardFields ?? []);
+      const columnSorts = board.columnSorts ?? {};
+      const wipLimits = board.wipLimits ?? {};
+      return `<fieldset><legend>${scopeLabel}</legend>
+        <h3>Status columns</h3>
+        ${STATUSES.map(([status, label]) => checkboxSetting(label, 'set-board-status-visibility', !hidden.has(status), ` data-scope="${scope}" data-status="${status}"`)).join('')}
+        ${statusOrderSetting(scope, board.statusOrder ?? [])}
+        <h3>Card fields</h3>
+        ${BOARD_CARD_FIELD_LABELS.map(([field, label]) => checkboxSetting(label, 'set-board-card-field-visibility', !hiddenFields.has(field), ` data-scope="${scope}" data-field="${field}"`)).join('')}
+        ${readOnlySetting('Field order', (board.cardFieldOrder ?? []).join(' → ') || 'Default order')}
+        <h3>Card display</h3>
+        ${BOARD_ENUM_PREFS.map(pref => boardSelect(pref.label, pref.action, board[pref.key], pref.options, scope)).join('')}
+        ${BOARD_BOOL_PREFS.map(pref => checkboxSetting(pref.label, pref.action, Boolean(board[pref.key]), ` data-scope="${scope}"`)).join('')}
+        <h3>Per-column overrides</h3>
+        ${STATUSES.map(([status, label]) => boardSelect(`${label} column sort`, 'set-board-column-sort', columnSorts[status] ?? 'global', [['global', 'Use board default'], ...BOARD_ENUM_PREFS.find(p => p.key === 'sort').options], scope, status)).join('')}
+        ${WIP_STATUSES.map(([status, label]) => boardNumberSetting(`${label} WIP limit`, 'set-board-wip-limit', wipLimits[status] ?? 0, scope, status)).join('')}
       </fieldset>`;
     }).join('')}</div>
+  </section>`;
+}
+
+/**
+ * The rootless settings-only canvas has no workspace, so board preferences
+ * cannot be edited here. Say so explicitly instead of silently omitting the
+ * section; legacy payloads that simply omit `boards` get the same note.
+ */
+function boardSettingsNote() {
+  return `<section class="settings-section" id="board-settings-note">
+    <h2>Board Preferences</h2>
+    <p class="settings-hint">Board display preferences are stored per board in this workspace. Open the workspace-aware canvas from a folder that contains Agendo todos to change them.</p>
   </section>`;
 }
 
@@ -180,7 +293,7 @@ export function renderSettingsPage(info) {
         <a href="#extension-preferences">Extension preferences</a>
         <a href="#user-defaults">User defaults</a>
         <a href="#components">Components</a>
-        ${!settingsOnly && Array.isArray(info.boards) && info.boards.length ? '<a href="#board-columns-heading">Board columns</a>' : ''}
+        ${!settingsOnly && Array.isArray(info.boards) && info.boards.length ? '<a href="#board-settings-heading">Board preferences</a>' : ''}
       </nav>
       <p class="settings-status" id="status-message" role="status" aria-live="polite"></p>
 
@@ -209,7 +322,7 @@ export function renderSettingsPage(info) {
         ${mcpResultFormatControl}
       </section>
 
-      ${settingsOnly ? '' : boardSettings(info.boards)}
+      ${settingsOnly ? boardSettingsNote() : boardSettings(info.boards)}
 
       <section class="settings-section">
         <h2>Views</h2>

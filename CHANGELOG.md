@@ -3,7 +3,7 @@
 All notable changes to the Agendo extension are documented here.
 
 ## [0.4.0] - 2026-12-28
-Includes Agendo skill **1.11.3** and work-session canvas **0.1.27**
+Includes Agendo skill **1.11.3** and work-session canvas **0.1.28**
 
 ### Added
 
@@ -16,6 +16,7 @@ Includes Agendo skill **1.11.3** and work-session canvas **0.1.27**
 - List the existing todo IDs and stop the import when several todos already cover the same file or package
 - Use the current Git branch first for scanner imports and report when saved configuration is used as a fallback
 - Align the board toolbar and settings controls across the todo and code-scanning views
+- Expose per-board preferences in the VS Code Settings and workspace-aware canvas
 - Add an opt-in, conversation-local developer-mode friction report to the Agendo skill
 
 ### Fixed

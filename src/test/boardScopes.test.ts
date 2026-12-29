@@ -2,7 +2,7 @@ import * as assert from "node:assert";
 import { Script } from "node:vm";
 import * as vscode from "vscode";
 import { Command } from "../commands";
-import { BoardViewProvider, buildBoardSnapshot } from "../todos/boardViewProvider";
+import { BoardViewProvider, normalizeBoardStatusOrder, buildBoardSnapshot } from "../todos/boardViewProvider";
 import { FilterService } from "../todos/filterService";
 import type { StatusService } from "../todos/statusService";
 import { buildFileName, parseTodo, type Todo } from "../todos/todoModel";
@@ -214,6 +214,73 @@ suite("board view scope", () => {
     assert.strictEqual(typeof board.refresh, "function");
     // Should not throw when no panel exists
     board.refresh();
+  });
+
+  test("getStatusOrderPreference defaults to the normalized default order", () => {
+    const state = memoryState();
+    const repo = makeRepository(allTodos);
+    const filter = new FilterService(memoryState());
+    const status = {} as unknown as StatusService;
+    const board = new BoardViewProvider(repo, filter, status, state);
+    assert.deepStrictEqual(board.getStatusOrderPreference(), normalizeBoardStatusOrder([]));
+  });
+
+  test("getStatusOrderPreference reads the scope-specific persisted order", async () => {
+    const state = memoryState();
+    const repo = makeRepository(allTodos);
+    const filter = new FilterService(memoryState());
+    const status = {} as unknown as StatusService;
+    const regular = new BoardViewProvider(repo, filter, status, state);
+    const scanning = new BoardViewProvider(repo, filter, status, state, "code-scanning");
+
+    await regular.handleCanvasMessage({
+      type: "reorderStatuses",
+      statuses: ["ready", "pending", "in-progress", "backlogged", "completed", "cancelled"],
+    });
+    await scanning.handleCanvasMessage({
+      type: "reorderStatuses",
+      statuses: ["pending", "backlogged", "ready", "in-progress", "completed", "cancelled"],
+    });
+
+    assert.deepStrictEqual(regular.getStatusOrderPreference(), [
+      "ready", "pending", "in-progress", "backlogged", "completed", "cancelled",
+    ]);
+    assert.deepStrictEqual(scanning.getStatusOrderPreference(), [
+      "pending", "backlogged", "ready", "in-progress", "completed", "cancelled",
+    ]);
+  });
+
+  test("getStatusOrderPreference is not exposed on the snapshot wire shape", () => {
+    const state = memoryState();
+    const repo = makeRepository(allTodos);
+    const filter = new FilterService(memoryState());
+    const status = {} as unknown as StatusService;
+    const board = new BoardViewProvider(repo, filter, status, state);
+    // The read API is separate so the board renderer's wire contract is
+    // unchanged; columns still carry the displayed order.
+    assert.ok(!("statusOrder" in board.getSnapshot()));
+    assert.strictEqual(board.getSnapshot().columns.length > 0, true);
+  });
+
+  test("settings preference getters ignore temporary collision-mode snapshot overrides", async () => {
+    const state = memoryState();
+    const repo = makeRepository(allTodos);
+    const filter = new FilterService(memoryState());
+    const status = {} as unknown as StatusService;
+    const board = new BoardViewProvider(repo, filter, status, state);
+
+    await board.setStatusVisibility("cancelled", false);
+    await board.handleCanvasMessage({
+      type: "setTerminalCardLimit",
+      terminalCardLimit: "10",
+    });
+    await filter.set({ collision: { id: "001", source: "todo" } });
+
+    const snapshot = board.getSnapshot();
+    assert.deepStrictEqual(snapshot.hiddenStatuses, []);
+    assert.strictEqual(snapshot.terminalCardLimit, "all");
+    assert.deepStrictEqual(board.getHiddenStatuses(), ["cancelled"]);
+    assert.strictEqual(board.getTerminalCardLimitPreference(), "10");
   });
 
   test("scanning board refresh does not throw", () => {

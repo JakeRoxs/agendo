@@ -1,5 +1,5 @@
 ---
-status: ready
+status: completed
 priority: p2
 issue_id: "089"
 tags: [code-scanning, fossa, import, investigation]
@@ -106,9 +106,9 @@ An abridged vulnerability response illustrates the observed nested shape; other 
 ## Resume Context
 
 
-**Current state:** The latest MCP import reused the root-scoped saved FOSSA configuration, which is pinned to `main`; the source-only MCP request cannot select a branch. It refreshed the `main` lane for 8 todos and reported 6 review-required. This is not a `dev` import or clearance. The existing `dev` lane snapshots remain separate; their latest recorded revision is `33cebd98`.
+**Current state:** All nine implementation/investigation acceptance criteria are satisfied. FOSSA `dev` refresh is now confirmed: scan 143086902 completed 2026-12-28T23:44:10.586Z for revision `e98d507b2b660d2b6565c665776493fa5eb67be1`; Agendo retrieved branch `dev` results at 23:47 UTC. The refresh updated branch-specific snapshots and did not claim that ignored findings are resolved. FOSSA scanner todos retain their per-finding status and separate `main`/`dev` evidence.
 
-**Next step:** In the owning desktop VS Code window, run `Agendo: Import Code Scanning`, choose FOSSA → Choose configuration → select branch `dev`, and complete the import. Then rerun MCP `import_scanning` and verify its returned branch and analyzed revision before reconciling any findings.
+**Next step:** None for this investigation todo. Review individual scanner todos separately; do not equate ignored findings or missing findings with remediation without the recorded scan evidence.
 
 ## Work Log
 
@@ -252,3 +252,10 @@ req:089-fossa-reimport-main-mismatch-2026-12-26
 Traced the branch mismatch. `runScanningImportForMcp` reads `agendo.codeScanningImportBySource.<encoded-root>.fossa` from VS Code workspaceState and `selectionFromSavedConfig` passes its saved branch without prompting. The MCP request has no branch field. The returned `main` therefore confirms the saved configuration is pinned to `main`; the interactive branch picker persists the selected/default branch for later MCP reuse. Repo evidence shows the `dev` lane remains separate at revision `33cebd98` (2026-12-23). Safe remediation: use the owning VS Code window's Import Code Scanning flow, choose FOSSA → Choose configuration → `dev`, then rerun MCP and verify branch/revision. No scanner call was made during this investigation.
 
 req:089-fossa-saved-main-root-cause-2026-12-26
+
+
+### 2026-12-28T23:48:23.563Z
+
+Confirmed the refreshed FOSSA dev lane: scan 143086902 completed at 2026-12-28T23:44:10.586Z for revision e98d507b2b660d2b6565c665776493fa5eb67be1; imported snapshots retrieved around 23:47 UTC. Findings remain tracked per scanner criteria; ignored/not-returned was not treated as remediation. All nine investigation criteria verified.
+
+req:fossa-dev-refresh-verified-2026-12-28

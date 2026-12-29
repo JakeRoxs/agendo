@@ -4,15 +4,15 @@ priority: p3
 issue_id: "fossa-007"
 tags: [code-scanning, fossa]
 dependencies: []
-scan_identity: 5952d9eaf50d972ef18bdba3d19c5af04e1708114054a2361a7d7ed790800de3
+scan_identity: 8fd8dc5addb4f4bbe522c30c384fca4a54987e58abb8244dead9892a37e50b5c
 scan_source: fossa
 scan_scope: "https://app.fossa.com/#git+github.com/JakeRoxs/agendo"
 scan_grouping: package
 scan_target: "npm:supports-color"
-scan_branch: "main"
-scan_revision: "126b76fa36d1cd4e28298770b8705e8f3ca23e13"
-scan_refreshed_at: "2026-12-23T00:33:55.607Z"
-scan_analysis_branch: "main"
+scan_branch: "dev"
+scan_revision: "e98d507b2b660d2b6565c665776493fa5eb67be1"
+scan_refreshed_at: "2026-12-28T23:47:23.398Z"
+scan_analysis_branch: "dev"
 scan_review_required: true
 ---
 
@@ -23,13 +23,13 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-12-23T00:33:55.607Z
+**Retrieved:** 2026-12-28T23:47:23.398Z
 
-**Branch:** main
+**Branch:** dev
 
-**Revision:** 126b76fa36d1cd4e28298770b8705e8f3ca23e13
+**Revision:** e98d507b2b660d2b6565c665776493fa5eb67be1
 
-**Scan verification:** Full-project scan 141080536 completed at 2026-12-20T03:50:56.497Z for revision 126b76fa36d1cd4e28298770b8705e8f3ca23e13.
+**Scan verification:** Full-project scan 143086902 completed at 2026-12-28T23:44:10.586Z for revision e98d507b2b660d2b6565c665776493fa5eb67be1.
 
 2 reported; 0 not returned. This retrieves existing scanner results, not a new analysis.
 
@@ -43,7 +43,7 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Severity:** info
 
-[View finding quality:24188929](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188929?revisionScanId=141080536>)
+[View finding quality:24188929](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/e98d507b2b660d2b6565c665776493fa5eb67be1/issues/quality/24188929?revisionScanId=143086902>)
 
 #### Package: npm:supports-color@7.2.0
 
@@ -53,21 +53,21 @@ Review these scanner findings and verify any fix before completing this todo.
 
 **Severity:** info
 
-[View finding quality:24188932](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188932?revisionScanId=141080536>)
+[View finding quality:24188932](<https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/e98d507b2b660d2b6565c665776493fa5eb67be1/issues/quality/24188932?revisionScanId=143086902>)
 
 <!-- agendo:scan-snapshot
-{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:supports-color","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"quality:24188929","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@8.1.1","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188929?revisionScanId=141080536","ignored":true,"returned":true},{"id":"quality:24188932","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@7.2.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188932?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[]}
+{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:supports-color","branch":"dev","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1","version":1,"retrievedAt":"2026-12-28T23:47:23.398Z","analysisBranch":"dev","scanEvidence":{"scanId":"143086902","scanType":"project","scannedAt":"2026-12-28T23:44:10.586Z","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1"},"findings":[{"id":"quality:24188929","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@8.1.1","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/e98d507b2b660d2b6565c665776493fa5eb67be1/issues/quality/24188929?revisionScanId=143086902","ignored":true,"returned":true},{"id":"quality:24188932","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@7.2.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/e98d507b2b660d2b6565c665776493fa5eb67be1/issues/quality/24188932?revisionScanId=143086902","ignored":true,"returned":true}],"rules":[]}
 -->
 <!-- agendo:scan-branches
-{"version":1,"lanes":[{"key":"b:dev","branch":"dev","incomplete":false,"snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","branch":"dev","revision":"33cebd98c184055287a39234eee6bb03f9d89e70","target":"npm:supports-color","version":1,"retrievedAt":"2026-12-23T00:16:13.561Z","analysisBranch":"dev","scanEvidence":{"scanId":"141052882","scanType":"project","scannedAt":"2026-12-20T02:21:11.018Z","revision":"33cebd98c184055287a39234eee6bb03f9d89e70"},"findings":[{"id":"quality:24188929","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@8.1.1","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/quality/24188929?revisionScanId=141052882","ignored":true,"returned":true},{"id":"quality:24188932","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@7.2.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/33cebd98c184055287a39234eee6bb03f9d89e70/issues/quality/24188932?revisionScanId=141052882","ignored":true,"returned":true}],"rules":[],"clearedIds":[]}},{"key":"b:main","branch":"main","snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:supports-color","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"quality:24188929","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@8.1.1","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188929?revisionScanId=141080536","ignored":true,"returned":true},{"id":"quality:24188932","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@7.2.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188932?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[]}}]}
+{"version":1,"lanes":[{"key":"b:main","branch":"main","snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:supports-color","branch":"main","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13","version":1,"retrievedAt":"2026-12-23T00:33:55.607Z","analysisBranch":"main","scanEvidence":{"scanId":"141080536","scanType":"project","scannedAt":"2026-12-20T03:50:56.497Z","revision":"126b76fa36d1cd4e28298770b8705e8f3ca23e13"},"findings":[{"id":"quality:24188929","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@8.1.1","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188929?revisionScanId=141080536","ignored":true,"returned":true},{"id":"quality:24188932","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@7.2.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/main/126b76fa36d1cd4e28298770b8705e8f3ca23e13/issues/quality/24188932?revisionScanId=141080536","ignored":true,"returned":true}],"rules":[]}},{"key":"b:dev","branch":"dev","snapshot":{"source":"fossa","scope":"https://app.fossa.com/#git+github.com/JakeRoxs/agendo","grouping":"package","target":"npm:supports-color","branch":"dev","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1","version":1,"retrievedAt":"2026-12-28T23:47:23.398Z","analysisBranch":"dev","scanEvidence":{"scanId":"143086902","scanType":"project","scannedAt":"2026-12-28T23:44:10.586Z","revision":"e98d507b2b660d2b6565c665776493fa5eb67be1"},"findings":[{"id":"quality:24188929","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@8.1.1","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/e98d507b2b660d2b6565c665776493fa5eb67be1/issues/quality/24188929?revisionScanId=143086902","ignored":true,"returned":true},{"id":"quality:24188932","rule":"outdated_dependency","severity":"info","message":"Ignored in FOSSA: Major difference of 3 or more","path":"npm:supports-color@7.2.0","url":"https://app.fossa.com/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo/refs/branch/dev/e98d507b2b660d2b6565c665776493fa5eb67be1/issues/quality/24188932?revisionScanId=143086902","ignored":true,"returned":true}],"rules":[]}}]}
 --><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 
 ### Findings
 
-- [ ] [quality:24188929] `outdated_dependency` — Ignored in FOSSA: Major difference of 3 or more (npm:supports-color@8.1.1) (ignored) — dev: ignored · main: ignored
-- [ ] [quality:24188932] `outdated_dependency` — Ignored in FOSSA: Major difference of 3 or more (npm:supports-color@7.2.0) (ignored) — dev: ignored · main: ignored
+- [ ] [quality:24188929] `outdated_dependency` — Ignored in FOSSA: Major difference of 3 or more (npm:supports-color@8.1.1) (ignored) — main: ignored · dev: ignored
+- [ ] [quality:24188932] `outdated_dependency` — Ignored in FOSSA: Major difference of 3 or more (npm:supports-color@7.2.0) (ignored) — main: ignored · dev: ignored
 
 ### End Findings
 
@@ -76,6 +76,10 @@ Review these scanner findings and verify any fix before completing this todo.
 
 
 ## Work Log
+
+### 2026-12-28T23:47:23.398Z - Scanner import
+
+Scanner findings: 0 resolved, 2 ignored, 0 open, 0 unknown.
 
 ### 2026-12-23T00:33:55.607Z - Scanner import
 
@@ -162,11 +166,6 @@ Scanner findings: 0 resolved, 0 open, 1 unknown.
 
 ## Resume Context
 
-<!-- agendo:scan-resume:start -->
-**Current state:** Scanner results retrieved at 2026-12-23T00:33:55.607Z. Scanner findings: 0 resolved, 1 ignored, 0 open, 0 unknown.
-**Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
-<!-- agendo:scan-resume:end -->
-
 ### From fossa-016 — Work Log
 
 <!-- agendo:scan-resume:start -->
@@ -190,6 +189,11 @@ Scanner findings: 0 resolved, 0 open, 1 unknown.
 
 <!-- agendo:scan-resume:start -->
 **Current state:** Scanner results retrieved at 2026-12-23T00:33:55.607Z. Scanner findings: 0 resolved, 2 ignored, 0 open, 0 unknown.
+**Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
+<!-- agendo:scan-resume:end -->
+
+<!-- agendo:scan-resume:start -->
+**Current state:** Scanner results retrieved at 2026-12-28T23:47:23.398Z. Scanner findings: 0 resolved, 2 ignored, 0 open, 0 unknown.
 **Next step:** All scanner findings are explicitly ignored; review the backlog before completing.
 <!-- agendo:scan-resume:end -->
 

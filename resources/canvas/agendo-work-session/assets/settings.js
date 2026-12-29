@@ -31,13 +31,47 @@
     }
   };
 
-  document.querySelectorAll('select[data-setting], input[type="checkbox"][data-setting]').forEach(control => {
-    control.addEventListener('change', () => perform(control, {
+  // Board preference controls carry scope and, for per-column overrides, the
+  // status or card field they apply to. Forward only the dataset keys the
+  // server understands so unrelated attributes do not leak into the payload.
+  const BOARD_CONTROL_FIELDS = ['scope', 'status', 'field', 'limit', 'columnSort'];
+  const boardPayload = control => {
+    const payload = {
       action: control.dataset.setting,
       value: control.type === 'checkbox' ? control.checked : control.value,
-      scope: control.dataset.scope,
-      status: control.dataset.status,
-    }));
+    };
+    for (const key of BOARD_CONTROL_FIELDS) {
+      if (control.dataset[key] !== undefined) payload[key] = control.dataset[key];
+    }
+    if (control.dataset.setting === 'set-board-column-sort') payload.columnSort = control.value;
+    if (control.dataset.setting === 'set-board-wip-limit') payload.limit = Number(control.value);
+    return payload;
+  };
+
+  document.querySelectorAll('select[data-setting], input[type="checkbox"][data-setting], input[type="number"][data-setting]').forEach(control => {
+    control.addEventListener('change', () => perform(control, boardPayload(control)));
+  });
+
+  // Status order edits swap two adjacent entries and post the full ordered
+  // array so the server never reconstructs a partial order.
+  document.querySelectorAll('.settings-order-list[data-setting]').forEach(list => {
+    list.querySelectorAll('button[data-move]').forEach(button => {
+      button.addEventListener('click', () => {
+        if (button.disabled) return;
+        const ids = list.dataset.order.split(',').filter(Boolean);
+        const index = ids.indexOf(button.dataset.status);
+        const step = button.dataset.move === 'up' ? -1 : 1;
+        const target = index + step;
+        if (index < 0 || target < 0 || target >= ids.length) return;
+        [ids[index], ids[target]] = [ids[target], ids[index]];
+        list.dataset.order = ids.join(',');
+        perform(button, {
+          action: list.dataset.setting,
+          scope: list.dataset.scope,
+          statuses: ids,
+        });
+      });
+    });
   });
 
   document.querySelectorAll('form[data-setting]').forEach(form => {
