@@ -51,7 +51,9 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-snapshot
 {"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/todos/todoModel.ts","version":1,"retrievedAt":"2026-12-09T16:19:07.138Z","findings":[{"id":"1","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":122,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/1","resolved":true,"returned":true},{"id":"2","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":180,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/2","resolved":true,"returned":true}],"rules":[]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/todos/todoModel.ts","version":1,"retrievedAt":"2026-12-09T16:19:07.138Z","findings":[{"id":"1","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":122,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/1","resolved":true,"returned":true},{"id":"2","rule":"js/incomplete-sanitization","severity":"high","message":"This replaces only the first occurrence of \"\\r\".","path":"src/todos/todoModel.ts","line":180,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/2","resolved":true,"returned":true}],"rules":[]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 

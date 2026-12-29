@@ -233,6 +233,20 @@ describe('renderMarkdown blocks', () => {
     );
   });
 
+  it('hides HTML comments, including multiline scanner metadata', () => {
+    assert.strictEqual(
+      renderMarkdown('Before\n<!-- agendo:scan-branches\n{"lanes":[]}\n-->\nAfter'),
+      '<p>Before</p><p>After</p>',
+    );
+  });
+
+  it('keeps HTML comment examples visible inside fenced code blocks', () => {
+    assert.strictEqual(
+      renderMarkdown('```\n<!-- example -->\n```'),
+      '<pre><code>&lt;!-- example --&gt;</code></pre>',
+    );
+  });
+
   it('handles empty and whitespace-only input', () => {
     assert.strictEqual(renderMarkdown(''), '');
     assert.strictEqual(renderMarkdown('\n\n'), '');

@@ -410,9 +410,49 @@ function renderBlockLine(line, blocks, resolveImage) {
   blocks.paragraph.push(line.trim());
 }
 
+function hideHtmlComments(markdown) {
+  let inFence = false;
+  let inComment = false;
+  return String(markdown).split(/\r?\n/).map(line => {
+    if (inFence) {
+      if (line.trim().startsWith('```')) inFence = false;
+      return line;
+    }
+    if (line.trim().startsWith('```')) {
+      inFence = true;
+      return line;
+    }
+
+    let visible = '';
+    let offset = 0;
+    while (offset < line.length) {
+      if (inComment) {
+        const end = line.indexOf('-->', offset);
+        if (end < 0) return visible;
+        inComment = false;
+        offset = end + 3;
+        continue;
+      }
+      const start = line.indexOf('<!--', offset);
+      if (start < 0) {
+        visible += line.slice(offset);
+        break;
+      }
+      visible += line.slice(offset, start);
+      const end = line.indexOf('-->', start + 4);
+      if (end < 0) {
+        inComment = true;
+        break;
+      }
+      offset = end + 3;
+    }
+    return visible;
+  }).join('\n');
+}
+
 export function renderMarkdown(markdown, resolveImage = null) {
   const blocks = { out: [], paragraph: [], list: null, fence: null };
-  for (const line of String(markdown).split(/\r?\n/)) {
+  for (const line of hideHtmlComments(markdown).split(/\r?\n/)) {
     renderBlockLine(line, blocks, resolveImage);
   }
   if (blocks.fence !== null) pushCodeBlock(blocks, blocks.fence);

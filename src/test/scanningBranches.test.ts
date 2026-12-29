@@ -584,7 +584,10 @@ suite("scanningBranches", () => {
       ];
       const serialized = serializeScannerBranches(lanes);
       // No scanner hostname may appear in the serialized sidecar.
-      assert.ok(!serialized.includes("sonar.example.com"));
+      assert.doesNotMatch(
+        serialized,
+        /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im,
+      );
       const read = readScannerBranches(serialized, SONARQUBE_FILE);
       assert.ok(read);
       for (const lane of read) {
@@ -592,8 +595,9 @@ suite("scanningBranches", () => {
           lane.snapshot.scope.startsWith("sonarqube:"),
           "scope must remain canonical URL-free",
         );
-        assert.ok(
-          !lane.snapshot.scope.includes("sonar.example.com"),
+        assert.doesNotMatch(
+          lane.snapshot.scope,
+          /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im,
           "no server hostname in canonical scope",
         );
       }

@@ -41,7 +41,9 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-snapshot
 {"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/mcpProblems.test.ts","version":1,"retrievedAt":"2026-12-20T02:28:51.564Z","findings":[{"id":"13","rule":"js/incomplete-url-substring-sanitization","severity":"high","message":"'fossa.example.com' can be anywhere in the URL, and arbitrary hosts may come before or after it.","path":"src/test/mcpProblems.test.ts","line":2162,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/13","resolved":true,"returned":true}],"rules":[]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/mcpProblems.test.ts","version":1,"retrievedAt":"2026-12-20T02:28:51.564Z","findings":[{"id":"13","rule":"js/incomplete-url-substring-sanitization","severity":"high","message":"'fossa.example.com' can be anywhere in the URL, and arbitrary hosts may come before or after it.","path":"src/test/mcpProblems.test.ts","line":2162,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/13","resolved":true,"returned":true}],"rules":[]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 

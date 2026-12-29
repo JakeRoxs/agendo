@@ -51,7 +51,9 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-snapshot
 {"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/scanningSnapshot.test.ts","version":1,"retrievedAt":"2026-12-23T00:15:54.530Z","findings":[{"id":"16","rule":"js/incomplete-url-substring-sanitization","severity":"high","message":"'sonar.example.com' can be anywhere in the URL, and arbitrary hosts may come before or after it.","path":"src/test/scanningSnapshot.test.ts","line":227,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/16","ignored":true,"returned":true},{"id":"17","rule":"js/incomplete-url-substring-sanitization","severity":"high","message":"'sonar.example.com' can be anywhere in the URL, and arbitrary hosts may come before or after it.","path":"src/test/scanningSnapshot.test.ts","line":276,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/17","ignored":true,"returned":true}],"rules":[]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/scanningSnapshot.test.ts","version":1,"retrievedAt":"2026-12-23T00:15:54.530Z","findings":[{"id":"16","rule":"js/incomplete-url-substring-sanitization","severity":"high","message":"'sonar.example.com' can be anywhere in the URL, and arbitrary hosts may come before or after it.","path":"src/test/scanningSnapshot.test.ts","line":227,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/16","ignored":true,"returned":true},{"id":"17","rule":"js/incomplete-url-substring-sanitization","severity":"high","message":"'sonar.example.com' can be anywhere in the URL, and arbitrary hosts may come before or after it.","path":"src/test/scanningSnapshot.test.ts","line":276,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/17","ignored":true,"returned":true}],"rules":[]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 

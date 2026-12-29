@@ -41,7 +41,9 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-snapshot
 {"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/componentCommands.test.ts","version":1,"retrievedAt":"2026-12-14T03:29:36.985Z","findings":[{"id":"12","rule":"js/incomplete-hostname-regexp","severity":"high","message":"This string, which is used as a regular expression here, has an unescaped '.' before 'githubusercontent.com/example/repo/main/component', so it might match more hosts than expected.","path":"src/test/componentCommands.test.ts","line":142,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/12","resolved":true,"returned":true}],"rules":[]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"src/test/componentCommands.test.ts","version":1,"retrievedAt":"2026-12-14T03:29:36.985Z","findings":[{"id":"12","rule":"js/incomplete-hostname-regexp","severity":"high","message":"This string, which is used as a regular expression here, has an unescaped '.' before 'githubusercontent.com/example/repo/main/component', so it might match more hosts than expected.","path":"src/test/componentCommands.test.ts","line":142,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/12","resolved":true,"returned":true}],"rules":[]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 

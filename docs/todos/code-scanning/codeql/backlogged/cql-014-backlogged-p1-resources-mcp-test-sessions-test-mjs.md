@@ -41,7 +41,9 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-snapshot
 {"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/mcp/test/sessions.test.mjs","version":1,"retrievedAt":"2026-12-23T00:15:54.530Z","findings":[{"id":"40","rule":"js/file-system-race","severity":"high","message":"The file may have changed since it was checked.","path":"resources/mcp/test/sessions.test.mjs","line":30,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/40","ignored":true,"returned":true}],"rules":[]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/mcp/test/sessions.test.mjs","version":1,"retrievedAt":"2026-12-23T00:15:54.530Z","findings":[{"id":"40","rule":"js/file-system-race","severity":"high","message":"The file may have changed since it was checked.","path":"resources/mcp/test/sessions.test.mjs","line":30,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/40","ignored":true,"returned":true}],"rules":[]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 

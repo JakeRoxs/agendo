@@ -41,7 +41,9 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-snapshot
 {"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/canvas/agendo-work-session/test/digest.test.mjs","version":1,"retrievedAt":"2026-12-20T02:51:53.655Z","findings":[{"id":"20","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"resources/canvas/agendo-work-session/test/digest.test.mjs","line":17,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/20","resolved":true,"returned":true}],"rules":[]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/canvas/agendo-work-session/test/digest.test.mjs","version":1,"retrievedAt":"2026-12-20T02:51:53.655Z","findings":[{"id":"20","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"resources/canvas/agendo-work-session/test/digest.test.mjs","line":17,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/20","resolved":true,"returned":true}],"rules":[]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 

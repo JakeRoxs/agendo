@@ -51,7 +51,9 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-snapshot
 {"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/canvas/agendo-work-session/test/canvas.test.mjs","version":1,"retrievedAt":"2026-12-20T02:51:53.655Z","findings":[{"id":"23","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"resources/canvas/agendo-work-session/test/canvas.test.mjs","line":18,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/23","resolved":true,"returned":true},{"id":"24","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"resources/canvas/agendo-work-session/test/canvas.test.mjs","line":616,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/24","resolved":true,"returned":true}],"rules":[]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"codeql","scope":"JakeRoxs/agendo","grouping":"file","target":"resources/canvas/agendo-work-session/test/canvas.test.mjs","version":1,"retrievedAt":"2026-12-20T02:51:53.655Z","findings":[{"id":"23","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"resources/canvas/agendo-work-session/test/canvas.test.mjs","line":18,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/23","resolved":true,"returned":true},{"id":"24","rule":"js/insecure-temporary-file","severity":"high","message":"Insecure creation of file in the os temp dir.","path":"resources/canvas/agendo-work-session/test/canvas.test.mjs","line":616,"url":"https://github.com/JakeRoxs/agendo/security/code-scanning/24","resolved":true,"returned":true}],"rules":[]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 
