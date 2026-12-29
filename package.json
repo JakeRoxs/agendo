@@ -2,7 +2,7 @@
   "name": "agendo",
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
-  "description": "Track project work in Markdown with a Kanban board, code-scanning imports, and workflows for AI coding agents.",
+  "description": "Give coding agents a shared Markdown todo list, with a VS Code TreeView, Kanban board, and code-scanning imports.",
   "version": "0.4.0",
   "publisher": "jakeroxs",
   "license": "MIT",
