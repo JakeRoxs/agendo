@@ -2,27 +2,32 @@
 
 All notable changes to the Agendo extension are documented here.
 
-## [0.4.0] - 2026-12-28
+## [0.4.0] - 2026-12-29
 Includes Agendo skill **1.11.3** and work-session canvas **0.1.28**
 
 ### Added
 
 - Choose which branch to refresh when a code-scanning todo covers multiple branches; the refresh leaves the other branches' evidence untouched
+- Opt in to a conversation-local developer-mode friction report when using the Agendo skill
 
 ### Changed
 
-- Refresh the todos, code scanning, and board views as soon as an Agendo setting changes in VS Code
+- Change the extension ID to `jakeroxs.agendo` for the VS Code Marketplace. VS Code treats this as a separate extension from `jakemorgeson.agendo`
 - Consolidate CodeQL and SonarQube findings by file and FOSSA findings by package into a single todo that keeps each imported branch's evidence separate
 - List the existing todo IDs and stop the import when several todos already cover the same file or package
-- Use the current Git branch first for scanner imports and report when saved configuration is used as a fallback
+- Prefer the current Git branch for MCP scanner imports when the scanner has analyzed it, and report when the saved configuration is used instead
+- Refresh the Todos, Code Scanning, and board views when Agendo settings change. Changing the todo root also updates file watching and MCP discovery
+- Sync each board's preferences between VS Code Settings and the canvas, keeping the Todos and Code Scanning boards independent
+- Show which canvas settings are unavailable and whether they need an open workspace or board
 - Align the board toolbar and settings controls across the todo and code-scanning views
-- Expose per-board preferences in the VS Code Settings and workspace-aware canvas
-- Add an opt-in, conversation-local developer-mode friction report to the Agendo skill
+- Update the skill and MCP setup guides with examples of what to ask your agent
 
 ### Fixed
 
 - Keep the canvas toolbar, history navigation, and column headers usable in narrow panels
-- Prevent guarded MCP completion when any tracked branch still has open or unverified scanner findings
+- Open the blocker todo in its owning root when selecting a dependency node in the TreeView
+- Route MCP requests to the matching VS Code workspace even when its todo root is a subdirectory
+- Prevent scanner imports and guarded MCP updates from completing todos while any tracked branch still has open or unverified findings
 
 ## [0.3.9] - 2026-12-19
 Includes work-session canvas **0.1.26**
