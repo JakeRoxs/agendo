@@ -119,9 +119,9 @@ claim to validate an installed extension profile.
 ## Resume Context
 
 
-**Current state:** Todo 066 is completed and its dependency is satisfied. The catalog/runtime metadata slice remains verified (22 contributed settings, 19 preferences in both board scopes, manifest/provider parity; mementos remain canonical). The bidirectional adapter and canvas controls cover both board scopes, including editable status order, and rootless settings-only mode explains that board preferences require the workspace-aware canvas. Lead-reviewed real-markup defects in WIP limit and per-column sort were fixed; collision-mode projections now read canonical hidden-status and terminal-limit values rather than snapshot overrides. Integrated validation passes: `npm test` (1,043), `npm run test:canvas` (517), `node scripts/run-native-tests.mjs` (679), `npm run test:e2e` (12), `npm run validate:assets`, and `git diff --check`. Per-setting host/root availability metadata and comprehensive cross-surface parity remain open; this todo is not complete.
+**Current state:** Todo 066 is completed and its dependency is satisfied. The catalog/runtime metadata slice is verified (22 contributed settings, 19 preferences in both board scopes, manifest/provider parity; mementos remain canonical). Availability metadata and host capabilities are integrated, and both board scopes have editable status/card-field order controls with browser persistence/isolation coverage. The todo-page reorder UI is covered for `sectionOrder`. Current test evidence: `npm test` (1,056), `npm run test:canvas` (528), `node scripts/run-native-tests.mjs` (690), `npm run test:e2e` (74), `npm run validate:assets`, and `git diff --check`, all passing. The installed-extension/profile check remains unverified.
 
-**Next step:** Map the remaining acceptance criteria to implementation and tests. Keep the availability-metadata and comprehensive parity criteria open unless independently verified; current E2E tests edit the Todos-scope WIP limit and column sort, then verify persistence and that Code Scanning remains unchanged. They do not yet perform edits in both scopes or cover every setting.
+**Next step:** Complete the human-only installed-extension/profile validation of contributed Settings UI persistence and real workspace/global scope behavior. The Playwright tests use production canvas code with an injected bridge and do not establish installed-extension behavior.
 
 ### 2026-12-29 - Board settings integration and review
 
@@ -170,9 +170,9 @@ claim to validate an installed extension profile.
 - `npm test`: 1,056 passing, exit 0.
 - `npm run test:canvas`: 528 passing, exit 0.
 - `npm run test:e2e`: 74 passing across 2 suites, exit 0.
+- `node scripts/run-native-tests.mjs`: 690 passing, exit 0.
 - `npm run validate:assets`: passed.
 - `git diff --check`: passed.
-- `node scripts/run-native-tests.mjs`: pending final result at this update.
 
 **Still open:** Installed-extension/profile validation is human-only and was not performed. Keep the
 end-to-end cross-surface criterion open until the actual VS Code Settings UI and scope behavior are

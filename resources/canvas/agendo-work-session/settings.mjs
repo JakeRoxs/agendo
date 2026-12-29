@@ -157,10 +157,11 @@ function textSetting(label, action, value, hint = '', scope = null) {
  * `reason` to explain why it cannot be edited in this context; the value is
  * still shown so the user sees what is in effect.
  */
-function readOnlySetting(label, value, scope = null, ctx = null, reason = '', badge) {
+function readOnlySetting(label, value, scope, badge, reason = '') {
   const detail = reason ? `${escapeHtml(value)} — ${escapeHtml(reason)}` : escapeHtml(value);
   const scopeText = badge ?? (scope ? SCOPE_LABELS[scope] : '');
-  return `<label class="settings-control"><span>${escapeHtml(label)}${scopeText ? ` <small>${escapeHtml(scopeText)}</small>` : ''}</span>
+  const scopeMarkup = scopeText ? ` <small>${escapeHtml(scopeText)}</small>` : '';
+  return `<label class="settings-control"><span>${escapeHtml(label)}${scopeMarkup}</span>
     <output class="settings-readonly">${detail}</output></label>`;
 }
 
@@ -173,7 +174,7 @@ function readOnlySetting(label, value, scope = null, ctx = null, reason = '', ba
 function settingRow(spec, ctx, build) {
   const missing = missingRequirements(spec.scope, ctx);
   if (!missing.length) return build();
-  return readOnlySetting(spec.label, spec.value, spec.scope, ctx, unavailableReason(spec.scope, ctx), spec.badge);
+  return readOnlySetting(spec.label, spec.value, spec.scope, spec.badge, unavailableReason(spec.scope, ctx));
 }
 
 /**
