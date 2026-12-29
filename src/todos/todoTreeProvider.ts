@@ -570,6 +570,11 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     item.contextValue = "dependencyNode";
     item.id = nodeKey ?? undefined;
     item.resourceUri = node.todo.uri;
+    item.command = {
+      command: Command.OpenPreview,
+      title: "Open Blocker Todo",
+      arguments: [node],
+    };
     return item;
   }
 

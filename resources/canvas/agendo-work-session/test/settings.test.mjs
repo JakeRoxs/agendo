@@ -173,7 +173,7 @@ describe('renderSettingsPage', () => {
         { scope: 'code-scanning', hiddenStatuses: ['backlogged'] },
       ],
     });
-    assert.ok(html.includes('Board Column Visibility'));
+    assert.ok(html.includes('Board Preferences'));
     assert.ok(html.includes('Todos board'));
     assert.ok(html.includes('Code-scanning board'));
     assert.ok(html.includes('Backlog'));
@@ -199,11 +199,223 @@ describe('renderSettingsPage', () => {
       viewOptions: {},
       defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
     });
-    assert.ok(!empty.includes('Board Column Visibility'));
+    assert.ok(!empty.includes('Board Preferences'));
     assert.ok(!empty.includes('settings-board-columns'));
     const absent = renderSettingsPage({ extensionVersion: '0.3.0' });
-    assert.ok(!absent.includes('Board Column Visibility'));
+    assert.ok(!absent.includes('Board Preferences'));
     assert.ok(!absent.includes('settings-board-columns'));
+  });
+
+  // Mirrors src/todos/settingsCatalog.ts BOARD_PREFERENCES: 19 preferences,
+  // each exposed separately for the Todos and Code-scanning scopes. `null`
+  // entries are read-only in the canvas; the board itself edits them.
+  const CATALOGED_BOARD_PREFS = [
+    ['hiddenStatuses', 'set-board-status-visibility', 'Status columns'],
+    ['statusOrder', 'set-board-status-order', 'Column order'],
+    ['cardFieldOrder', null, 'Field order'],
+    ['hiddenCardFields', 'set-board-card-field-visibility', 'Card fields'],
+    ['cardDensity', 'set-board-card-density', 'Card density'],
+    ['sort', 'set-board-sort', 'Card sort order'],
+    ['descriptionPreview', 'set-board-description-preview', 'Description preview'],
+    ['hideEmptyColumns', 'set-board-hide-empty-columns', 'Hide empty status columns'],
+    ['showMetadataLabels', 'set-board-metadata-labels', 'Show metadata labels on cards'],
+    ['dateFormat', 'set-board-date-format', 'Date format'],
+    ['tagLimit', 'set-board-tag-limit', 'Tags per card'],
+    ['titleWrapping', 'set-board-title-wrapping', 'Title wrapping'],
+    ['missingValueBehavior', 'set-board-missing-value-behavior', 'Missing fields'],
+    ['cardAccent', 'set-board-card-accent', 'Card accent color'],
+    ['columnWidth', 'set-board-column-width', 'Column width'],
+    ['terminalCardLimit', 'set-board-terminal-card-limit', 'Cards in completed columns'],
+    ['columnSorts', 'set-board-column-sort', 'column sort'],
+    ['grouping', 'set-board-grouping', 'Card grouping'],
+    ['wipLimits', 'set-board-wip-limit', 'WIP limit'],
+  ];
+
+  const BOARD_VALUES = {
+    hiddenStatuses: ['completed'],
+    statusOrder: ['pending', 'ready', 'in-progress', 'backlogged', 'completed', 'cancelled'],
+    cardFieldOrder: ['id', 'key', 'priority', 'group', 'blocked', 'tags', 'createdAt', 'updatedAt'],
+    hiddenCardFields: ['createdAt', 'updatedAt'],
+    cardDensity: 'compact',
+    sort: 'priority',
+    descriptionPreview: 'oneLine',
+    hideEmptyColumns: true,
+    showMetadataLabels: true,
+    dateFormat: 'relative',
+    tagLimit: '2',
+    titleWrapping: 'oneLine',
+    missingValueBehavior: 'placeholder',
+    cardAccent: 'status',
+    columnWidth: 'narrow',
+    terminalCardLimit: '25',
+    columnSorts: { pending: 'id' },
+    grouping: 'priority',
+    wipLimits: { pending: 3 },
+  };
+
+  it('renders every cataloged board preference for each board scope', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: {},
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', ...BOARD_VALUES },
+        { scope: 'code-scanning', ...BOARD_VALUES },
+      ],
+    });
+    for (const scope of ['todos', 'code-scanning']) {
+      for (const [key, action, label] of CATALOGED_BOARD_PREFS) {
+        assert.ok(
+          html.includes(label),
+          `${key} (${label}) missing for scope ${scope}`,
+        );
+        if (action === null) {
+          // Read-only: the board edits the order itself.
+          continue;
+        }
+        assert.ok(
+          html.includes(`data-setting="${action}"`),
+          `${action} missing for scope ${scope}`,
+        );
+      }
+    }
+    assert.strictEqual(CATALOGED_BOARD_PREFS.length, 19);
+  });
+
+  it('renders each board preference value selected from its own scope', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: {},
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', cardDensity: 'compact', sort: 'priority', grouping: 'epic' },
+        { scope: 'code-scanning', cardDensity: 'spacious', sort: 'id', grouping: 'none' },
+      ],
+    });
+    const selected = (action, scope) => {
+      const block = html.match(new RegExp(`data-setting="${action}"[^>]*data-scope="${scope}"[^>]*>([\\s\\S]*?)</select>`))?.[1] ?? '';
+      return (block.match(/<option value="([^"]+)" selected>/)?.[1]) ?? null;
+    };
+    assert.strictEqual(selected('set-board-card-density', 'todos'), 'compact');
+    assert.strictEqual(selected('set-board-card-density', 'code-scanning'), 'spacious');
+    assert.strictEqual(selected('set-board-sort', 'todos'), 'priority');
+    assert.strictEqual(selected('set-board-sort', 'code-scanning'), 'id');
+    assert.strictEqual(selected('set-board-grouping', 'todos'), 'epic');
+    assert.strictEqual(selected('set-board-grouping', 'code-scanning'), 'none');
+  });
+
+  it('surfaces an unset value as its own option rather than silently dropping it', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: {},
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [{ scope: 'todos', cardDensity: 'legacy-value' }],
+    });
+    const block = html.match(/data-setting="set-board-card-density"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? '';
+    assert.ok(block.includes('<option value="legacy-value" selected>'), 'unset value must be visible');
+    assert.ok(block.includes('legacy-value'));
+  });
+
+  it('renders editable order preferences and per-column WIP limits per scope', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: {},
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', statusOrder: ['ready', 'pending', 'in-progress', 'backlogged', 'completed', 'cancelled'], cardFieldOrder: ['id', 'key'], wipLimits: { pending: 2 } },
+        { scope: 'code-scanning', statusOrder: ['pending', 'backlogged', 'ready', 'in-progress', 'completed', 'cancelled'], cardFieldOrder: ['key', 'id'], wipLimits: { pending: 5 } },
+      ],
+    });
+    assert.ok(html.includes('Column order'));
+    assert.ok(html.includes('Field order'));
+    const fieldsFor = scope => html.match(new RegExp(`data-setting="set-board-card-field-order"[^>]*data-scope="${scope}"[^>]*data-order="([^"]+)"`))?.[1];
+    assert.strictEqual(fieldsFor('todos'), 'id,key');
+    assert.strictEqual(fieldsFor('code-scanning'), 'key,id');
+    const orderFor = scope => {
+      const bySettingFirst = html.match(new RegExp(`data-setting="set-board-status-order"[^>]*data-scope="${scope}"[^>]*data-order="([^"]+)"`))?.[1];
+      return bySettingFirst ?? html.match(new RegExp(`data-scope="${scope}"[^>]*data-setting="set-board-status-order"[^>]*data-order="([^"]+)"`))?.[1];
+    };
+    assert.strictEqual(orderFor('todos'), 'ready,pending,in-progress,backlogged,completed,cancelled');
+    assert.strictEqual(orderFor('code-scanning'), 'pending,backlogged,ready,in-progress,completed,cancelled');
+    const wip = scope => html.match(new RegExp(`data-setting="set-board-wip-limit"[^>]*data-scope="${scope}"[^>]*value="(\\d+)"`))?.[1];
+    assert.strictEqual(wip('todos'), '2');
+    assert.strictEqual(wip('code-scanning'), '5');
+  });
+
+  it('falls back to the default order when no order is persisted', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: {},
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [{ scope: 'todos', statusOrder: [] }],
+    });
+    assert.ok(html.includes('set-board-status-order'));
+    assert.ok(html.includes('data-order="backlogged,pending,ready,in-progress,completed,cancelled"'));
+  });
+
+  it('renders editable move controls for each status in each scope', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: {},
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', statusOrder: ['pending', 'ready', 'in-progress', 'backlogged', 'completed', 'cancelled'] },
+        { scope: 'code-scanning', statusOrder: ['ready', 'pending', 'in-progress', 'backlogged', 'completed', 'cancelled'] },
+      ],
+    });
+    for (const scope of ['todos', 'code-scanning']) {
+      const list = html.match(new RegExp(`data-setting="set-board-status-order"[^>]*data-scope="${scope}"[^>]*data-order="([^"]+)"`))?.[1]
+        ?? html.match(new RegExp(`data-scope="${scope}"[^>]*data-setting="set-board-status-order"[^>]*data-order="([^"]+)"`))?.[1];
+      assert.ok(list, `${scope} status order list missing`);
+      assert.strictEqual(list.split(',').length, 6);
+      const statusList = html.match(new RegExp(`<div class="settings-order-list" data-setting="set-board-status-order"[^>]*data-scope="${scope}"[^>]*>[\\s\\S]*?<\\/div>`))?.[0]
+        ?? html.match(new RegExp(`<div class="settings-order-list" data-scope="${scope}"[^>]*data-setting="set-board-status-order"[^>]*>[\\s\\S]*?<\\/div>`))?.[0]
+        ?? '';
+      const up = (statusList.match(/data-move="up"/g) || []).length;
+      const down = (statusList.match(/data-move="down"/g) || []).length;
+      assert.strictEqual(up, 6, `${scope} up controls`);
+      assert.strictEqual(down, 6, `${scope} down controls`);
+      // First and last entries disable their boundary button.
+      assert.strictEqual(
+        (statusList.match(/data-move="up"[^>]*disabled/g) || []).length,
+        1,
+        `${scope} exactly one disabled up control`,
+      );
+      assert.strictEqual(
+        (statusList.match(/data-move="down"[^>]*disabled/g) || []).length,
+        1,
+        `${scope} exactly one disabled down control`,
+      );
+    }
+    // Order is scoped, not shared.
+    const orders = html.match(/data-setting="set-board-status-order"[^>]*data-order="([^"]+)"/g) || [];
+    assert.strictEqual(orders.length, 2);
+    assert.notStrictEqual(orders[0], orders[1]);
+  });
+
+  it('labels each move control for assistive technology', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: {},
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [{ scope: 'todos', statusOrder: ['pending', 'ready', 'in-progress', 'backlogged', 'completed', 'cancelled'] }],
+    });
+    assert.ok(html.includes('aria-label="Move Pending earlier"'));
+    assert.ok(html.includes('aria-label="Move Pending later"'));
+    assert.ok(html.includes('aria-label="Move Cancelled earlier"'));
+  });
+
+  it('explains board preferences are unavailable in the rootless canvas', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      settingsOnly: true,
+      boards: [],
+    });
+    assert.ok(html.includes('Board Preferences'));
+    assert.ok(html.includes('workspace-aware canvas'));
+    // No editable controls leak into the rootless page.
+    assert.ok(!html.includes('set-board-status-order'));
+    assert.ok(!html.includes('set-board-card-density'));
   });
 
   it('renders preserved skill and canvas update action sections', () => {
@@ -358,7 +570,11 @@ describe('renderSettingsPage', () => {
     assert.ok(!html.includes('Workspace Settings'));
     assert.ok(!html.includes('set-root'));
     assert.ok(!html.includes('set-sonarqube-url'));
-    assert.ok(!html.includes('Board Column Visibility'));
+    // The rootless page states board preferences are unavailable rather than
+    // silently omitting them.
+    assert.ok(html.includes('Board Preferences'));
+    assert.ok(html.includes('workspace-aware canvas'));
+    assert.ok(!html.includes('set-board-status-order'));
     assert.ok(!html.includes('set-view-mode'));
     assert.ok(!html.includes('set-group-by'));
     assert.ok(!html.includes('set-skill-update-check'));
@@ -489,22 +705,29 @@ describe('renderSettingsPage', () => {
   it('keeps settings CSS scoped so board panel hints are not restyled', () => {
     const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
     // Board page reuses .settings-hint; it must stay unscoped.
-    assert.ok(css.includes('.settings-hint{'));
-    assert.ok(css.includes('.settings-page{color-scheme:dark;}'));
-    assert.ok(css.includes('.settings-page .settings-status.is-error{'));
+    assert.match(css, /\.settings-hint\s*\{/);
+    assert.match(css, /\.settings-page\s*\{\s*color-scheme:\s*dark/);
+    assert.match(css, /\.settings-page \.settings-status\.is-error\s*\{/);
     // Settings-only layout classes must not leak to other canvas views.
-    const unscoped = (name) => new RegExp(`(?<!\\.settings-page )\\${name}\\{`).test(css);
+    const unscoped = (name) => new RegExp(`(?<!\\.settings-page )\\${name}\\s*\\{`).test(css);
     assert.ok(!unscoped('settings-section'), '.settings-section should be scoped to .settings-page');
     assert.ok(!unscoped('settings-link'), '.settings-link should be scoped to .settings-page');
     assert.ok(!unscoped('settings-jump-links'), '.settings-jump-links should be scoped to .settings-page');
-    assert.match(css, /\.settings-page \.settings-section\{/);
-    assert.match(css, /\.settings-page \.settings-component\{/);
+    assert.match(css, /\.settings-page \.settings-section\s*\{/);
+    assert.match(css, /\.settings-page \.settings-component\s*\{/);
     assert.ok(
-      css.indexOf('.settings-page .settings-component h3{') >
-        css.indexOf('.settings-page .settings-section h3{'),
+      css.indexOf('.settings-page .settings-component h3 {') >
+        css.indexOf('.settings-page .settings-section h3 {'),
       'component heading rule must follow the section heading rule so its compact margin wins',
     );
-    assert.match(css, /\.settings-page \.settings-actions a\{[^}]*border:1px solid #737373/);
+    assert.match(css, /\.settings-page \.settings-actions a\s*\{[^}]*border:\s*1px solid #737373/);
+  });
+
+  it('right-aligns reorder arrows in a consistent fixed-width button group', () => {
+    const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+    assert.match(css, /\.settings-page \.settings-order li\s*\{[^}]*justify-content:\s*space-between/);
+    assert.match(css, /\.settings-page \.settings-order-buttons\s*\{[^}]*display:\s*flex/);
+    assert.match(css, /\.settings-page \.settings-order-buttons button\s*\{[^}]*width:\s*36px/);
   });
 
   it('does not disclose tokens and omits hidden/show toolbar buttons', () => {
@@ -520,6 +743,136 @@ describe('renderSettingsPage', () => {
     assert.ok(!html.includes('data-setting="set-show"'));
     assert.ok(!html.includes('hidden-toggle'));
     assert.ok(!html.includes('show-toggle'));
+  });
+
+  // ─── Effective scope and availability ──────────────────────────────────────
+
+  it('assumes full capabilities when the host reports nothing', () => {
+    // A legacy or empty payload must keep rendering editable controls rather
+    // than degrading every setting on a guess.
+    const html = renderSettingsPage({});
+    assert.ok(html.includes('data-setting="set-group-by"'));
+    assert.ok(html.includes('data-setting="set-root"'));
+    assert.ok(!html.includes('Not available in this canvas'));
+  });
+
+  it('labels each setting with its effective scope, not just the section heading', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      viewOptions: { groupBy: 'priority' },
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', cardDensity: 'compact', hiddenStatuses: ['cancelled'] },
+        { scope: 'code-scanning', cardDensity: 'spacious', hiddenStatuses: ['completed'] },
+      ],
+    });
+    // Workspace-scoped controls are labeled Workspace...
+    assert.ok(html.includes('Tree grouping <small>Workspace</small>'));
+    assert.ok(html.includes('Root folder <small>Workspace</small>'));
+    // ...user defaults are labeled User default...
+    assert.ok(html.includes('Default priority <small>User default</small>'));
+    assert.ok(html.includes('Show Ask Agent panel <small>User default</small>'));
+    // ...and board preferences name the board they belong to.
+    assert.ok(html.includes('Card density <small>Board: Todos</small>'));
+    assert.ok(html.includes('Card density <small>Board: Code-scanning</small>'));
+    assert.ok(html.includes('Cancelled <small>Board: Todos</small>'));
+    assert.ok(html.includes('Completed <small>Board: Code-scanning</small>'));
+  });
+
+  it('renders unavailable settings as read-only rows, never as editable controls', () => {
+    // Rootless: host present, but no workspace root or board context.
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      settingsOnly: true,
+      viewOptions: { groupBy: 'priority' },
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+    });
+    assert.ok(html.includes('Not available in this canvas'));
+    // Workspace-scoped settings lose their editable controls entirely.
+    for (const action of ['set-view-mode', 'set-group-by', 'set-root', 'set-sonarqube-url']) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+    }
+    // The reason names the missing capability.
+    assert.ok(html.includes('Requires an open Agendo todos root'));
+    // Application-scoped defaults remain editable.
+    assert.ok(html.includes('data-setting="set-default-priority"'));
+    assert.ok(html.includes('data-setting="set-show-ask-agent"'));
+  });
+
+  it('honors explicit host capability flags even when the payload contains board snapshots', () => {
+    const html = renderSettingsPage({
+      host: {
+        extensionHost: true,
+        workspaceRoot: false,
+        boardContext: false,
+        secretStorage: false,
+      },
+      workspace: { root: 'docs/todos', gitignored: false },
+      defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default' },
+      boards: [
+        { scope: 'todos', cardDensity: 'compact', statusOrder: ['pending', 'ready'] },
+        { scope: 'code-scanning', cardDensity: 'spacious', statusOrder: ['ready', 'pending'] },
+      ],
+    });
+    assert.ok(!html.includes('data-setting="set-root"'), 'workspace settings are not editable without a root');
+    for (const action of ['set-board-card-density', 'set-board-status-order']) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} is unavailable without board context`);
+    }
+    assert.ok(html.includes('Requires an open Agendo todos root'));
+    assert.ok(html.includes('Requires an open Agendo todos root and a board view provider'));
+  });
+
+  it('lists every workspace-scoped setting the rootless canvas cannot edit', () => {
+    const html = renderSettingsPage({ extensionVersion: '0.3.0', settingsOnly: true });
+    const section = html.match(/<section class="settings-section" id="unavailable-settings">([\s\S]*?)<\/section>/)?.[1] ?? '';
+    assert.ok(section, 'the rootless page lists unavailable settings');
+    for (const label of [
+      'Root folder',
+      'Tree grouping',
+      'Sort Todos by last modified date',
+      'SonarQube URL',
+      'Canvas section order',
+    ]) {
+      assert.ok(section.includes(label), `${label} is listed as unavailable`);
+      assert.ok(section.includes('Requires an open Agendo todos root'), `${label} states why`);
+    }
+    // Application-scoped settings are not listed.
+    assert.ok(!section.includes('Show Ask Agent panel'));
+    assert.ok(!section.includes('MCP result format'));
+  });
+
+  it('marks every setting read-only when the canvas runs without the extension host', () => {
+    // The host explicitly reports no extension host: a standalone canvas.
+    const html = renderSettingsPage({ host: { extensionHost: false } });
+    assert.ok(html.includes('Not available in this canvas'));
+    assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+    for (const action of [
+      'set-view-mode', 'set-group-by', 'set-root', 'set-default-priority',
+      'set-show-ask-agent', 'set-mcp-result-format',
+    ]) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+    }
+  });
+
+  it('documents section order as edited from the todo page, not the settings page', () => {
+    const html = renderSettingsPage({ extensionVersion: '0.3.0' });
+    assert.ok(html.includes("Canvas section order is edited from the todo page's section reorder controls"));
+    // No duplicate editor is rendered for it in the settings page.
+    assert.ok(!html.includes('data-setting="set-section-order"'));
+  });
+
+  it('explains board preferences need the workspace-aware canvas in rootless mode', () => {
+    const html = renderSettingsPage({
+      extensionVersion: '0.3.0',
+      settingsOnly: true,
+      viewOptions: {},
+      defaults: {},
+    });
+    assert.ok(html.includes('Board Preferences'));
+    assert.ok(html.includes('Open the workspace-aware canvas from a folder that contains Agendo todos'));
+    for (const action of ['set-board-card-density', 'set-board-status-order', 'set-board-wip-limit']) {
+      assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+    }
   });
 });
 
@@ -561,6 +914,57 @@ describe('settings HTTP server', () => {
       });
       assert.strictEqual(res.status, 400);
       assert.ok(await res.text());
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('marks the settings page unsupported when no host bridge exists', async () => {
+    // A standalone canvas with no settings bridge cannot infer host
+    // capabilities, so it must state them rather than rely on the renderer's
+    // fail-open default for missing metadata.
+    const entry = await setup({});
+    try {
+      const html = await (await fetch(entry.url + 'settings')).text();
+      assert.ok(html.includes('Not available in this canvas'));
+      assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+      for (const action of ['set-view-mode', 'set-group-by', 'set-root', 'set-default-priority']) {
+        assert.ok(!html.includes(`data-setting="${action}"`), `${action} must not be editable`);
+      }
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('forwards the host capabilities reported by the bridge', async () => {
+    // The server must pass the bridge's host metadata through untouched rather
+    // than substituting its own guess.
+    const entry = await setup({
+      getSettingsInfo: async () => ({
+        extensionVersion: '0.3.0',
+        host: { extensionHost: false, workspaceRoot: false, boardContext: false, secretStorage: false },
+      }),
+      handleSettingsAction: async () => ({ success: true }),
+    });
+    try {
+      const html = await (await fetch(entry.url + 'settings')).text();
+      assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+      assert.ok(!html.includes('data-setting="set-default-priority"'));
+    } finally {
+      await new Promise(resolve => entry.server.close(resolve));
+    }
+  });
+
+  it('fails closed when the settings-info bridge throws', async () => {
+    const entry = await setup({
+      getSettingsInfo: async () => { throw new Error('settings unavailable'); },
+      handleSettingsAction: async () => ({ success: true }),
+    });
+    try {
+      const html = await (await fetch(entry.url + 'settings')).text();
+      assert.ok(html.includes('Requires the Agendo VS Code extension host'));
+      assert.ok(!html.includes('data-setting="set-default-priority"'));
+      assert.ok(!html.includes('data-setting="set-board-card-density"'));
     } finally {
       await new Promise(resolve => entry.server.close(resolve));
     }
@@ -749,19 +1153,34 @@ describe('settings client JS behavior', () => {
       ...fields,
     };
   }
-  function client(fetchResponse = async () => ({ok: true, json: async () => ({success: true})})) {
+  function client(fetchResponse = async () => ({ok: true, json: async () => ({success: true})}), controls) {
     const select = control({setting: 'set-view-mode'}, {type: 'select-one', value: 'canvas'});
     const checkbox = control({setting: 'set-board-status-visibility', scope: 'code-scanning', status: 'completed'}, {type: 'checkbox', checked: false});
     const input = {value: 'planning/todos', disabled: false};
     const button = {disabled: false};
     const form = control({setting: 'set-root'}, {matches: () => true, elements: {value: input}, querySelectorAll: () => [input, button]});
+    const numberInput = control(
+      {setting: 'set-board-wip-limit', scope: 'todos', status: 'pending', limit: '3'},
+      {type: 'number', value: '3'},
+    );
+    const fieldCheckbox = control(
+      {setting: 'set-board-card-field-visibility', scope: 'code-scanning', field: 'tags'},
+      {type: 'checkbox', checked: true},
+    );
     const message = {textContent: ''};
     const requests = [];
     let reloads = 0;
+    const all = controls ?? [select, checkbox, numberInput, fieldCheckbox];
     new Script(readFileSync(new URL('../assets/settings.js', import.meta.url), 'utf8')).runInNewContext({
       document: {
         getElementById: () => message,
-        querySelectorAll: selector => selector === '[data-action]' ? [] : selector === 'form[data-setting]' ? [form] : [select, checkbox],
+        querySelectorAll: selector => {
+          if (selector === '[data-action]') return [];
+          if (selector === 'form[data-setting]') return [form];
+          // The status-order list is exercised by its own focused tests.
+          if (selector === '.settings-order-list[data-setting]') return [];
+          return all;
+        },
       },
       fetch: async (path, options) => {
         assert.strictEqual(path, '/settings/action');
@@ -771,8 +1190,25 @@ describe('settings client JS behavior', () => {
       },
       location: {reload: () => { reloads++; }},
     });
-    return {select, checkbox, form, input, button, message, requests, reloads: () => reloads};
+    return {select, checkbox, numberInput, fieldCheckbox, form, input, button, message, requests, reloads: () => reloads};
   }
+
+  it('forwards board scope, field, limit, and column sort datasets', async () => {
+    const state = client();
+    await state.numberInput.listeners.change();
+    await state.fieldCheckbox.listeners.change();
+    assert.deepStrictEqual(state.requests, [
+      {action: 'set-board-wip-limit', value: '3', scope: 'todos', status: 'pending', limit: 3},
+      {action: 'set-board-card-field-visibility', value: true, scope: 'code-scanning', field: 'tags'},
+    ]);
+  });
+
+  it('omits undefined board dataset keys instead of sending null', async () => {
+    const plain = control({setting: 'set-board-grouping', scope: 'todos'}, {type: 'select-one', value: 'epic'});
+    const state = client(undefined, [plain]);
+    plain.listeners.change();
+    assert.deepStrictEqual(state.requests, [{action: 'set-board-grouping', value: 'epic', scope: 'todos'}]);
+  });
 
   it('executes actual client handlers for typed select, visibility checkbox, and Save form payloads', async () => {
     const state = client();
@@ -818,6 +1254,68 @@ describe('settings client JS behavior', () => {
     assert.strictEqual(state.select.dataset.saving, undefined);
   });
 
+  // Minimal DOM double for the status-order list: the client reads the order
+  // from data-order, swaps two adjacent ids, and posts the full array.
+  function orderClient(order, scope = 'todos') {
+    const buttons = ['pending', 'ready', 'in-progress', 'backlogged', 'completed', 'cancelled'].map(
+      status => control(
+        {move: status === 'pending' ? 'up' : 'down', scope, status},
+        {disabled: status === 'pending' ? 'up' : status === 'cancelled' ? 'down' : false},
+      ),
+    );
+    const list = {
+      dataset: {setting: 'set-board-status-order', scope, order: order.join(',')},
+      querySelectorAll: () => buttons,
+    };
+    const requests = [];
+    let reloads = 0;
+    new Script(readFileSync(new URL('../assets/settings.js', import.meta.url), 'utf8')).runInNewContext({
+      document: {
+        getElementById: () => ({textContent: ''}),
+        querySelectorAll: selector => selector === '.settings-order-list[data-setting]' ? [list] : [],
+      },
+      fetch: async (path, options) => {
+        assert.strictEqual(path, '/settings/action');
+        requests.push(JSON.parse(options.body));
+        return {ok: true, json: async () => ({success: true})};
+      },
+      location: {reload: () => { reloads++; }},
+    });
+    return {list, buttons, requests, reloads: () => reloads};
+  }
+
+  it('swaps two adjacent statuses and posts the complete ordered array', async () => {
+    const state = orderClient(['pending', 'ready', 'in-progress', 'backlogged', 'completed', 'cancelled']);
+    // "Move later" on the second entry swaps it with the third.
+    state.buttons[1].listeners.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(state.requests, [{
+      action: 'set-board-status-order',
+      scope: 'todos',
+      statuses: ['pending', 'in-progress', 'ready', 'backlogged', 'completed', 'cancelled'],
+    }]);
+    assert.strictEqual(state.list.dataset.order, 'pending,in-progress,ready,backlogged,completed,cancelled');
+    assert.strictEqual(state.reloads(), 1);
+  });
+
+  it('ignores a disabled boundary button', async () => {
+    const state = orderClient(['pending', 'ready', 'in-progress', 'backlogged', 'completed', 'cancelled']);
+    state.buttons[0].listeners.click(); // "move up" on the first entry
+    state.buttons[5].listeners.click(); // "move down" on the last entry
+    assert.deepStrictEqual(state.requests, []);
+    assert.strictEqual(state.list.dataset.order, 'pending,ready,in-progress,backlogged,completed,cancelled');
+  });
+
+  it('moves a middle entry down without touching the scope or action', async () => {
+    const state = orderClient(['pending', 'ready', 'in-progress', 'backlogged', 'completed', 'cancelled'], 'code-scanning');
+    state.buttons[2].listeners.click();
+    assert.deepStrictEqual(state.requests, [{
+      action: 'set-board-status-order',
+      scope: 'code-scanning',
+      statuses: ['pending', 'ready', 'backlogged', 'in-progress', 'completed', 'cancelled'],
+    }]);
+  });
+
   it('dispatches the Show Ask Agent checkbox as a boolean global action', async () => {
     const checkbox = control({setting: 'set-show-ask-agent'}, {type: 'checkbox', checked: true});
     const message = {textContent: ''};
@@ -827,7 +1325,9 @@ describe('settings client JS behavior', () => {
       document: {
         getElementById: () => message,
         querySelectorAll: selector =>
-          selector === '[data-action]' ? [] : selector === 'form[data-setting]' ? [] : [checkbox],
+          selector === '[data-action]' || selector === '.settings-order-list[data-setting]'
+            ? []
+            : selector === 'form[data-setting]' ? [] : [checkbox],
       },
       fetch: async (path, options) => {
         assert.strictEqual(path, '/settings/action');

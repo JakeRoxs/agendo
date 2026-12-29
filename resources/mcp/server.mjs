@@ -283,7 +283,7 @@ function criteriaProgress(todo) {
 }
 
 // ---------------------------------------------------------------------------
-// Shared cursor pagination for bounded todo reads (issue 092).
+// Shared cursor pagination for bounded todo reads.
 //
 // A cursor binds the resolved root identity and the canonical filter set, so
 // a cursor issued by one tool call is rejected with a stable
@@ -597,7 +597,7 @@ registerRootTool(server, 'get_work_queue',
 );
 
 // ---------------------------------------------------------------------------
-// update_todos: guarded structured batch writes (issue 092).
+// update_todos: guarded structured batch writes.
 //
 // Conservative payload: explicit desired-state criterion changes (not toggles),
 // optional work-log append with an idempotency key, optional Resume Context
@@ -791,7 +791,6 @@ registerRootTool(server, 'get_todo_file',
 
 // ---------------------------------------------------------------------------
 // create_todo: root-scoped creation of regular (non-scanner) todos
-// (issue 094).
 //
 // The server owns the ID, status, and filename; the caller supplies content
 // fields only. Allocation scans every todo location inside the selected root
@@ -897,7 +896,7 @@ server.registerTool(
 );
 
 // ---------------------------------------------------------------------------
-// import_scanning: source-only headless import (issue 091).
+// import_scanning: source-only headless import.
 //
 // The client names a scanner source; everything else is resolved here. The
 // resolved root and its mode come from workspace registration records, so no
@@ -908,7 +907,7 @@ server.registerTool(
 
 registerRootTool(server, 'import_scanning',
   {
-    description: 'Request a headless code-scanning import in the VS Code extension. The MCP server never calls a scanner; it forwards a fixed, source-only request over the extension IPC bridge and returns the safe aggregate outcome (created, updated, refreshed, auto-completed, reopened counts, plus review-required and todo totals). Only the scanner source may be named — there are no URL, token, project-key, branch, or grouping inputs. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path; the request is routed to the bridge that owns that root, not the MCP process working directory. Manually added roots are refused with `manual_root_not_supported`. When the selected root is registered with a different VS Code window than the one that launched this server, the request fails closed with `editor_unavailable` rather than silently importing into the caller\'s own workspace. Stable codes: invalid_source, invalid_workspace, untrusted_workspace, manual_root_not_supported, root_not_found, config_missing, auth_required, scanner_failed, editor_unavailable.',
+    description: 'Request a headless code-scanning import in the VS Code extension. The MCP server never calls a scanner; it forwards a fixed, source-only request over the extension IPC bridge and returns the safe aggregate outcome (created, updated, refreshed, auto-completed, reopened counts, plus review-required and todo totals). The result includes the actual `branch` used; if the workspace Git branch could not be used, `branchFallback` explains why and identifies the saved-config branch used. Only the scanner source may be named — there are no URL, token, project-key, branch, or grouping inputs. `workspaceFolder` selects a registered todo root (a workspace folder or a manually added root) by name or path; the request is routed to the bridge that owns that root, not the MCP process working directory. Manually added roots are refused with `manual_root_not_supported`. When the selected root is registered with a different VS Code window than the one that launched this server, the request fails closed with `editor_unavailable` rather than silently importing into the caller\'s own workspace. Stable codes: invalid_source, invalid_workspace, untrusted_workspace, manual_root_not_supported, root_not_found, config_missing, auth_required, scanner_failed, editor_unavailable.',
     inputSchema: importScanningInputSchema(),
   },
   async (args, workspaceRoot, rootMode) => {

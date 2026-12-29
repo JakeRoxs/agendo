@@ -75,10 +75,10 @@ Handler calls and markup assertions alone can't catch a button that's obscured, 
 
 **Actions:**
 
-- Ran `env AGENTO_UI_E2E=1 npm run test:coverage`: 639 extension tests passed, the default-mode TreeView UI test was pending in phase A, and the isolated phase B native TreeView pointer-click test passed; command exited 0.
+- Ran `env AGENDO_UI_E2E=1 npm run test:coverage`: 639 extension tests passed, the default-mode TreeView UI test was pending in phase A, and the isolated phase B native TreeView pointer-click test passed; command exited 0.
 - Ran `npm run lint`: Biome checked 79 files with no fixes.
 - Ran `npm run test:e2e`: 1 canvas browser smoke passed, 0 failed, including pointer click and Space-key checkbox interaction with saved Markdown assertions.
-- Ran the integrated CI test command without the unavailable local Xvfb wrapper: `env AGENTO_UI_E2E=1 npm run test:coverage` exited 0 with 639 suite tests passing, 1 expected gated skip in phase A, and 1 native TreeView click passing in isolated phase B.
+- Ran the integrated CI test command without the unavailable local Xvfb wrapper: `env AGENDO_UI_E2E=1 npm run test:coverage` exited 0 with 639 suite tests passing, 1 expected gated skip in phase A, and 1 native TreeView click passing in isolated phase B.
 - Confirmed CI installs Chromium before UI tests under Xvfb and uploads both `reports/e2e/` and `reports/ui-failures/`.
 
 **Learnings:**

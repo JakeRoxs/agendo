@@ -15,13 +15,19 @@ import { IpcBridge } from "./mcp/ipcBridge";
 import { workspaceDiscoveryDirectory } from "./mcp/workspaceDiscovery";
 import { out, outputChannel } from "./output";
 import { BoardViewProvider } from "./todos/boardViewProvider";
+import {
+  BoardSettingsAdapter,
+  type BoardSettingsAdapterPorts,
+} from "./todos/boardSettingsAdapter";
 import { createCanvasHostActions } from "./todos/canvasHostActions";
 import { CanvasManager } from "./todos/canvasManager";
 import { CanvasViewer } from "./todos/canvasViewer";
 import { ConfigService } from "./todos/configService";
+import { BOARD_PREFERENCES } from "./todos/settingsCatalog";
 import { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
 import { SettingsService } from "./todos/settingsService";
+import { createSettingsChangeSync } from "./todos/settingsChangeSync";
 import { SkillManager } from "./todos/skillManager";
 import { StatusService } from "./todos/statusService";
 import { findTodoCollisions } from "./todos/todoCollisions";
@@ -265,6 +271,57 @@ export async function activate(context: vscode.ExtensionContext) {
   for (const ctx of registry.getContexts()) {
     ctx.repository.startWatching();
   }
+  // Board settings adapter: bidirectional projection between the canonical
+  // workspace-state memento and VS Code contributed settings. The memento
+  // remains the source of truth; settings are a derived view.
+  let refreshBoardProviders: () => void = () => {};
+  // `getConfiguration("agendo")` expects section-relative property names
+  // (`board.sort`), while catalog and memento keys are fully qualified
+  // (`agendo.board.sort`).
+  const boardSettingPath = (key: string): string =>
+    key.startsWith("agendo.") ? key.slice("agendo.".length) : key;
+  const boardPorts: BoardSettingsAdapterPorts = {
+    readSetting: (key) =>
+      vscode.workspace.getConfiguration(Settings.Identifier).get(boardSettingPath(key)),
+    writeSetting: async (key, value) => {
+      await vscode.workspace
+        .getConfiguration(Settings.Identifier)
+        .update(boardSettingPath(key), value, vscode.ConfigurationTarget.Workspace);
+    },
+    onDidChangeSetting: (listener) => {
+      // Listeners are synchronous by contract; the adapter fires its own
+      // async work with `void`, so nothing here needs to await.
+      const sub = vscode.workspace.onDidChangeConfiguration((event) => {
+        for (const entry of BOARD_PREFERENCES) {
+          for (const scope of entry.boardScopes ?? []) {
+            const key =
+              scope === "todos"
+                ? entry.key
+                : `agendo.codeScanning.board.${entry.key.replace("agendo.board.", "")}`;
+            if (event.affectsConfiguration(key)) {
+              listener(
+                key,
+                vscode.workspace
+                  .getConfiguration(Settings.Identifier)
+                  .get(boardSettingPath(key)),
+              );
+            }
+          }
+        }
+        refreshBoardProviders();
+      });
+      return { dispose: () => sub.dispose() };
+    },
+  };
+  const todosAdapter = new BoardSettingsAdapter("todos", context.workspaceState, boardPorts);
+  const scanningAdapter = new BoardSettingsAdapter(
+    "code-scanning",
+    context.workspaceState,
+    boardPorts,
+  );
+  await todosAdapter.initialize();
+  await scanningAdapter.initialize();
+
   const boardViewProvider = new BoardViewProvider(
     repository,
     filter,
@@ -272,6 +329,7 @@ export async function activate(context: vscode.ExtensionContext) {
     context.workspaceState,
     "todos",
     taskActions,
+    todosAdapter,
   );
   const scanningBoardViewProvider = new BoardViewProvider(
     repository,
@@ -280,6 +338,15 @@ export async function activate(context: vscode.ExtensionContext) {
     context.workspaceState,
     "code-scanning",
     taskActions,
+    scanningAdapter,
+  );
+  refreshBoardProviders = () => {
+    boardViewProvider.refresh();
+    scanningBoardViewProvider.refresh();
+  };
+  context.subscriptions.push(
+    { dispose: () => todosAdapter.dispose() },
+    { dispose: () => scanningAdapter.dispose() },
   );
 
   const settingsService = new SettingsService({
@@ -367,10 +434,54 @@ export async function activate(context: vscode.ExtensionContext) {
   // Keep the on-disk config projection and gitignore in sync on activation and
   // whenever relevant settings change. Rapid config changes (e.g. quickly
   // toggling a setting) coalesce into a single debounced repository refresh.
+  //
+  // The views read live VS Code settings on every render, so they only need to
+  // be told to re-render; without that notification a setting changed in the
+  // VS Code Settings UI stayed invisible until the manual Refresh command ran.
   const syncRootConfigProjections = () =>
     syncAllRootConfigProjections(registry, config);
   await syncRootConfigProjections();
-  let refreshTimer: NodeJS.Timeout | undefined;
+  // Populated once the MCP bridge exists; the settings listener may fire before
+  // activation finishes, so every use is guarded.
+  let refreshDiscoveryDirectories:
+    | ((directories: ReturnType<typeof computeDiscoveryDirectories>) => void)
+    | undefined;
+  const settingsChangeSync = createSettingsChangeSync({
+    views: [
+      treeProvider,
+      scanningTreeProvider,
+      boardViewProvider,
+      scanningBoardViewProvider,
+    ],
+    rescan: async () => {
+      await repository.refresh();
+    },
+    syncProjections: async () => {
+      repository.startWatching();
+      await syncRootConfigProjections();
+    },
+    // `agendo.root` is read live by ConfigService.getRootUri(), but the registry
+    // derives its root set and active descriptor from that value at construction.
+    // Re-point the active root so the registry, the tree, and the displayed todos
+    // agree instead of silently splitting across three sources of truth.
+    onRootChanged: async () => {
+      const rootUri = config.getRootUri();
+      if (!rootUri) {
+        return;
+      }
+      const descriptor = registry
+        .getRoots()
+        .find((root) => root.uri.toString() === rootUri.toString());
+      if (!descriptor) {
+        return;
+      }
+      registry.setActiveRoot(descriptor.id);
+      refreshDiscoveryDirectories?.(computeDiscoveryDirectories(context, registry.getRoots()));
+    },
+    onError: (phase, error) => {
+      out`Could not apply the settings change (${phase}): ${error}`;
+    },
+  });
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (event.affectsConfiguration(`${Settings.Identifier}.${Settings.McpResultFormat}`)) {
@@ -378,17 +489,9 @@ export async function activate(context: vscode.ExtensionContext) {
           out`Could not update the MCP result format: ${error}`;
         });
       }
-      if (event.affectsConfiguration(Settings.Identifier)) {
-        await syncRootConfigProjections();
-        repository.startWatching();
-        if (refreshTimer) {
-          clearTimeout(refreshTimer);
-        }
-        refreshTimer = setTimeout(() => {
-          void repository.refresh();
-        }, 150);
-      }
+      await settingsChangeSync.listener(event);
     }),
+    { dispose: () => settingsChangeSync.dispose() },
   );
 
   // Expose the local diagnostics IPC endpoint to MCP configuration commands.
@@ -424,6 +527,7 @@ export async function activate(context: vscode.ExtensionContext) {
       problemsBridge.refreshDiscoveryDirectories(computeDiscoveryDirectories(context, registry.getRoots()));
     }),
   );
+  refreshDiscoveryDirectories = (directories) => problemsBridge.refreshDiscoveryDirectories(directories);
 
   const services = {
     config,

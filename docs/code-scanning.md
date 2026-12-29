@@ -28,7 +28,8 @@ confirm the project Agendo finds from your Git remote or enter its locator manua
 
 CodeQL lists repository branches from GitHub. SonarQube lists analyzed project branches where
 the server supports them. Use **Agendo: Refresh Imported Todo** to check one todo against
-its original branch and grouping.
+its original scanner project and grouping. If the todo tracks multiple branches, choose which
+branch to refresh. That refresh does not clear or replace evidence from the other branches.
 
 FOSSA pins findings to an exact project revision. Agendo reads the last analyzed revision from project
 metadata and never guesses it; a revision change alone is not proof of freshness, so a refresh still
@@ -44,8 +45,15 @@ verifies findings against the pinned revision.
 | **By individual issue** | One todo per scanner finding | All sources |
 | **By package** (default) | One todo per affected dependency package | FOSSA only |
 
-Re-importing the same source, branch, and grouping refreshes the existing todos by stable finding ID.
-Other branches and groupings use separate todos.
+File-grouped imports use one todo per file in the CodeQL repository or SonarQube server and
+project. FOSSA imports grouped by package use one todo per package in the project, with affected
+versions recorded in the findings. Each todo keeps separate evidence for each imported branch.
+Other grouping modes remain branch-scoped.
+
+If one existing todo matches, Agendo keeps its ID and adds the new branch's evidence to it.
+If multiple existing todos already represent the same file or package, Agendo stops the import
+and lists their IDs instead of picking a file and discarding the others. Reconcile those records
+before re-importing.
 
 ## Files and IDs
 
@@ -75,7 +83,8 @@ Scanner todos still share dependencies with regular todos and can open in the wo
   import, the todo goes to the backlog rather than being marked complete. Cancelled todos stay cancelled
 - For tracked SonarQube duplications, Agendo queries the file's duplication details on the selected
   branch. A successful response with no blocks clears the finding, including when the duplication list
-  is omitted. Failed or inconclusive requests leave it flagged
+  is omitted. Failed or inconclusive requests leave it flagged, and clearance does not carry over
+  to other branches
 - A refresh that finds nothing to update leaves the todo file unchanged, including its retrieval date
   and work log. The date in Scanner Evidence belongs to the saved evidence, not the most recent check
 - An import can complete a todo once all findings are cleared and the remaining acceptance criteria are

@@ -1,61 +1,85 @@
 <h1><img src="resources/images/agendo-icon.png" alt="A" width="44" height="44" align="absmiddle">gendo</h1>
 
+**Bring structure and continuity to development, whether you're writing the code or delegating it.**
+
+Agendo gives developers and coding agents a shared workspace for planning, tracking, and verifying
+work directly in VS Code. Switch agents, models, or sessions without losing track of what's been
+done, what needs attention, or what comes next.
+
+Ask your agent to capture work, identify the next unblocked task, or resume development using
+acceptance criteria, blockers, and work logs. Manage those same tasks yourself through the Activity
+Bar, Kanban board, or work-session canvas.
+
+Every todo is a Markdown file you can edit directly, keep locally, or share with your team through Git.
+
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
-![Extension Version](https://img.shields.io/badge/extension-0.3.9-blue.svg)
-![Skill Version](https://img.shields.io/badge/skill-1.11.1-orange.svg)
-![Canvas Version](https://img.shields.io/badge/canvas-0.1.26-purple.svg)
+![Extension Version](https://img.shields.io/badge/extension-0.4.0-blue.svg)
+![Skill Version](https://img.shields.io/badge/skill-1.11.3-orange.svg)
+![Canvas Version](https://img.shields.io/badge/canvas-0.1.28-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 [![FOSSA Status](https://app.fossa.io/api/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo.svg?type=shield)](https://app.fossa.io/projects/git%2Bgithub.com%2FJakeRoxs%2Fagendo?ref=badge_shield)
 
-Agendo lets you manage engineering tasks in VS Code without a separate issue tracker.
-Each todo is a Markdown file you can keep locally or share with your team through Git.
+![Agendo Kanban board with todos grouped by lifecycle status](docs/images/agendo-board.png)
 
-## Why Agendo
+## What you can do
 
-- Markdown files remain the source of truth and can be edited with any tool
-- Status and priority stay synchronized across filenames, frontmatter, and lifecycle folders
-- Tree and board views support filtering, grouping, dependencies, and focused work
-- Digests summarize next actions, blockers, and recent changes
-- Optional CodeQL, SonarQube, and FOSSA imports bring findings into the same workflow
-- An MCP server and bundled agent skill let AI agents read and update todos
+- **Delegate the bookkeeping:** Use the [Agendo skill](#work-with-agents) to have your agent capture tasks, triage the backlog, and record progress as it works
+- **Resume or hand off a task:** Give the next agent session the task’s saved context, or use **Ask Agent** from the work-session canvas
+- **Review what’s happening in VS Code:** Search and filter the Activity Bar tree, inspect dependencies, or see what’s moving on the Kanban board
+- **Bring scanner findings into the queue:** Import CodeQL, SonarQube, and FOSSA findings into the dedicated [Code Scanning view](#code-scanning), then use the same workflow to track fixes
+
+![Agendo Activity Bar tree with Todos and Code Scanning views beside the settings canvas](docs/images/agendo-tree.png)
+
+**Agendo is built with Agendo.** Browse [the project's real todos](docs/todos/) in this repository
+to see what we're working on, what's shipped, and how we record decisions and progress.
 
 ## Install and get started
 
-Download a `.vsix` from [GitHub Releases](https://github.com/JakeRoxs/agendo/releases). Releases may
-be pre-release builds. In VS Code, open **Extensions**, select **...**, choose **Install from
-VSIX...**, and select the downloaded file.
+In VS Code, open **Extensions**, search for `@id:jakeroxs.agendo`, and select **Install** when
+Agendo appears.
 
-To start using Agendo:
+If the Marketplace listing isn't available, or you want a specific build, download its `.vsix`
+from [GitHub Releases](https://github.com/JakeRoxs/agendo/releases). In the **Extensions** view,
+open **… → Install from VSIX…** and select the downloaded file.
 
-1. Open a project folder in VS Code and select **Agendo** in the Activity Bar
-2. Keep the default todo root, `docs/todos`, or run **Agendo: Choose Todo Root...**
-3. Select **Create Todo...**, enter a short description, choose a priority, and optionally add an
-   external key
-4. Open the new Markdown file from the tree or board and begin work
+Open a project folder in VS Code and select **Agendo** in the Activity Bar. Keep the default todo
+root, `docs/todos`, or run **Agendo: Choose Todo Root...** to change it. Select **Create Todo...** to
+add a task from VS Code, or ask your agent to create one.
 
-### Try a complete workflow
+## Work with agents
 
-1. Create **Write README** with priority `p2` and add a criterion such as “All setup links work”
-2. Set the status to **In Progress** and record what you've done in the work log
-3. When the draft is ready for review, set the status to **Ready**
-4. Open the rendered README, test the links, check the criterion, and mark the todo **Complete**
+Run **Agendo: Open Settings and About** and choose **Install bundled** under **Components → Skill**.
+Then try these requests in your agent host. If it doesn’t support slash commands, ask in plain
+language, for example, “Use the Agendo skill to tell me what’s next.”
 
-Agendo handles the file moves. For example, `001-pending-p2-write-readme.md` ends up at
-`completed/001-completed-p2-write-readme.md` with the default folder settings.
+| Request | What the agent does |
+| --- | --- |
+| `/agendo make a todo investigating the login bug` | Records the task in the project’s todo root |
+| `/agendo what's next` | Finds active and unblocked work |
+| `/agendo resume 042` | Picks up todo 042 from its saved context and work log |
+| `/agendo triage` | Reviews pending todos for approval |
+| `/agendo review all todos` | Checks todos against the repository and proposes updates |
+
+When you pause a task, ask your agent to log what changed, what it verified, and what to do next.
+Another session can resume from the todo without the original chat. From an open todo or scanner
+finding, use **Ask Agent** in the canvas to prepare a request you can preview and copy.
+
+### Connect your agent with MCP
+
+The optional [Agendo MCP connection](docs/mcp.md) lets a compatible agent work with Agendo in VS Code.
+Ask it to update progress across several todos, save a session recap when session notes are enabled,
+check VS Code Problems for a file, or refresh an existing scanner import. Without MCP, the skill
+can still work with the todo files directly.
 
 ## Views
 
 The tree, board, and canvas all edit the same files. The screenshots use fictional demo data.
-
-![Agendo board with todos grouped by lifecycle status](docs/images/agendo-board.png)
 
 - **Tree** groups todos by status, priority, or custom group, with filtering, search, and dependency
   nodes
 - **Board** lets you drag cards between status columns. Run **Agendo: Open Board** to see it
 - **Work-session canvas** is an interactive dashboard per todo: acceptance criteria you can check
   off, blockers, resume context, work log, and navigation history
-
-![VS Code window with the Agendo tree beside the Settings and About canvas](docs/images/agendo-tree.png)
 
 Open a todo in the canvas by right-clicking it and choosing **Open in Work Session Canvas**, or set
 `agendo.viewMode` to `canvas` so every todo opens there.
@@ -111,33 +135,6 @@ blocked in digests and boards. Groups provide lightweight organization, such as 
 External tracking keys are searchable. Priorities range from `p1` (most urgent) through `p2`
 to `p3` (the default). You can change the priority of a todo or set a different default.
 
-## Work with agents
-
-The bundled **Agendo skill** and **Agendo MCP server** let compatible agent hosts create todos,
-resume interrupted work, keep work logs, and review todos against the current codebase. The skill
-uses MCP operations first and falls back to standalone filesystem workflows when MCP is unavailable.
-
-Run **Agendo: Open Settings and About** and choose **Install bundled** under **Components → Skill**.
-In an agent host that supports slash commands, try:
-
-| Request | What the agent does |
-| --- | --- |
-| `/agendo what's next` | Shows active and unblocked work |
-| `/agendo triage` | Reviews pending todos for approval |
-| `/agendo resume 042` | Picks up todo 042 from its saved context and work log |
-| `/agendo make a todo investigating the login bug` | Creates a todo from your description |
-| `/agendo review all todos` | Checks todos against the repository and proposes updates |
-
-Use **Ask Agent** in the canvas to prepare a request for a regular todo or a scanner finding.
-You can preview and copy it even without an active agent session.
-
-### MCP server
-
-Agendo includes a local stdio MCP server for compatible clients. Run **Agendo: Show MCP
-Configuration** or **Agendo: Show Kilo MCP Configuration** to open the server entry for your host.
-Agents can list and create todos, update several work logs together, save session summaries,
-and request scanner imports. See the [MCP guide](docs/mcp.md) for setup and the tool reference.
-
 ## Code scanning
 
 Code scanning is optional and manual. Run **Agendo: Import Code-Scanning Todos...** from the Command
@@ -188,7 +185,7 @@ workspaces, and component update behavior.
 
 - [Skill guide](docs/skill.md) — using the bundled skill with agent hosts
 - [Configuration](docs/configuration.md) — all settings, roots, and update semantics
-- [MCP server](docs/mcp.md) — tool reference and result formats
+- [MCP setup](docs/mcp.md) — connect your agent to Agendo
 - [Code scanning](docs/code-scanning.md) — import workflow and reconciliation
 - [Development](docs/development.md) — build, test, and packaging setup
 - [Troubleshooting](docs/troubleshooting.md) — common issues and fixes
@@ -219,6 +216,10 @@ release workflow.
 Contributions are welcome. Follow the existing TypeScript and VS Code extension patterns, run the
 relevant tests, and keep documentation in sync with user-visible behavior. See [Issues and Pull
 Requests](https://github.com/JakeRoxs/agendo/issues).
+
+## About the name
+
+Agendo is a play on *Agent Do* and *agenda*.
 
 ## License
 

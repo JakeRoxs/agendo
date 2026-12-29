@@ -62,7 +62,7 @@ req:review-cont-106-20261216
 
 ### 2026-12-16T21:55:18.144Z
 
-Final integrated verification: `npm test` passed 836 with 1 pending (UI E2E gated on AGENTO_UI_E2E); `node --test resources/mcp/test/*.test.mjs resources/canvas/agendo-work-session/test/*.test.mjs` passed 635/635; `npm run validate:assets` passed; `git diff --check` passed. Focused checks additionally covered mismatched/malformed skill source versions, nested source references, update failure atomicity, manifest self-healing/pruning, broken links, duplicate-root ID 005, mixed paginated all-status scanner inventory, update_todos per-item failures, regular/scanner completion+reopen, and ignored/visible standalone roots.
+Final integrated verification: `npm test` passed 836 with 1 pending (UI E2E gated on AGENDO_UI_E2E); `node --test resources/mcp/test/*.test.mjs resources/canvas/agendo-work-session/test/*.test.mjs` passed 635/635; `npm run validate:assets` passed; `git diff --check` passed. Focused checks additionally covered mismatched/malformed skill source versions, nested source references, update failure atomicity, manifest self-healing/pruning, broken links, duplicate-root ID 005, mixed paginated all-status scanner inventory, update_todos per-item failures, regular/scanner completion+reopen, and ignored/visible standalone roots.
 
 req:final-validation-20261216-106
 

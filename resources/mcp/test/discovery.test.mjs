@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { decode } from '@toon-format/toon';
-import { workspaceIdentity } from '../discovery.mjs';
+import { workspaceIdentity, discoverEndpoint, registrationsForRoot, collectRegistrations } from '../discovery.mjs';
 
 test('workspace discovery routes by Kilo parent PID, CWD, and sole-endpoint fallback', async () => {
   const registry = await mkdtemp(join(tmpdir(), 'agendo-discovery-'));
@@ -466,6 +466,62 @@ test('get_problems --endpoint takes precedence over bridgeId and remains backwar
     }
   } finally {
     await Promise.all(clients.map((client) => client.close()));
+    for (const cleanup of cleanups.reverse()) await cleanup();
+    await rm(registry, { recursive: true, force: true });
+  }
+});
+
+test('workspace routing matches the published workspace path, not the registration directory hash', async () => {
+  // Models the production split: the extension keys each discovery directory by
+  // the todo-root hash (`/repo/docs/todos`), while the record's `workspace`
+  // field carries the workspace folder (`/repo`) that clients route by. The
+  // folder-hash scope must still resolve the live bridge.
+  const registry = await mkdtemp(join(tmpdir(), 'agendo-split-identity-'));
+  const cleanups = [];
+  const repo = '/repo';
+  const todoRoot = '/repo/docs/todos';
+  const hostPid = 4242;
+
+  const token = randomUUID();
+  const directory = join(tmpdir(), `agendo-ipc-${token}`);
+  const endpoint = join(directory, 'socket');
+  await mkdir(directory, { mode: 0o700 });
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  const bridge = createServer((socket) => {
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk) => {
+      const { id } = JSON.parse(chunk);
+      socket.end(`${JSON.stringify({ id, ok: true, result: { workspaceFolder: 'split-window' } })}\n`);
+    });
+  });
+  cleanups.push(() => new Promise((resolve) => bridge.close(() => resolve())));
+  await new Promise((resolve, reject) => {
+    bridge.once('error', reject);
+    bridge.listen(endpoint, resolve);
+  });
+
+  // Record filed under the todo-root hash directory, workspace = the folder.
+  const todoIdentity = workspaceIdentity(todoRoot);
+  const registrationDir = join(registry, todoIdentity);
+  await mkdir(registrationDir, { recursive: true });
+  await writeFile(
+    join(registrationDir, `${randomUUID()}.json`),
+    JSON.stringify({ endpoint, hostPid, workspace: repo, rootMode: 'workspace', label: 'todos' }),
+  );
+
+  try {
+    // Automatic endpoint resolution by folder CWD finds the live bridge.
+    const discovered = await discoverEndpoint(registry, { cwd: repo });
+    assert.equal(discovered, endpoint);
+
+    // Import root ownership recognizes the folder for the registered host PID.
+    const records = await collectRegistrations(registry);
+    const owned = registrationsForRoot(records, repo, hostPid);
+    assert.equal(owned.length, 1);
+    assert.equal(owned[0].hostPid, hostPid);
+    // Host-PID isolation still holds for a different window.
+    assert.equal(registrationsForRoot(records, repo, 9999).length, 0);
+  } finally {
     for (const cleanup of cleanups.reverse()) await cleanup();
     await rm(registry, { recursive: true, force: true });
   }

@@ -1,15 +1,24 @@
 import * as vscode from "vscode";
 import { Command } from "../commands";
 import { Settings } from "../configuration";
-import type { BoardViewProvider } from "./boardViewProvider";
+import {
+  BOARD_CARD_FIELDS,
+  normalizeBoardStatusOrder,
+  type BoardMessage,
+  type BoardViewProvider,
+} from "./boardViewProvider";
 import { validateSonarUrl } from "./codeScanningService";
 import { compareVersions, isValidComponentVersion } from "./componentVersions";
 import {
   type ConfigService,
   DEFAULT_TODOS_CONFIG,
-  isViewMode,
   type ViewMode,
 } from "./configService";
+import {
+  BOARD_DEFAULTS,
+  BOARD_ENUM_TUPLES,
+} from "./settingsCatalog";
+import { validateCatalogValue } from "./settingsValueValidator";
 import { TODO_STATUSES, type TodoStatus } from "./todoModel";
 import { normalizeSectionOrder } from "./sectionOrder";
 import type { TodoRepository } from "./todoRepository";
@@ -18,15 +27,282 @@ interface RefreshableTreeProvider {
   refresh(): void;
 }
 
-const GROUP_BY_MODES = new Set<string>(["status", "priority", "group", "none"]);
-const DEFAULT_PRIORITIES = new Set<string>(["p1", "p2", "p3"]);
-
 /** Lifecycle statuses used to validate board visibility actions. */
 const TODO_STATUS_SET = new Set<TodoStatus>(TODO_STATUSES);
 
 /** A todo status is a known lifecycle token. */
 function isTodoStatus(value: unknown): value is TodoStatus {
   return typeof value === "string" && TODO_STATUS_SET.has(value as TodoStatus);
+}
+
+/** Effective board presentation preferences for one board scope. */
+export interface BoardPreferenceSnapshot {
+  scope: "todos" | "code-scanning";
+  hiddenStatuses: TodoStatus[];
+  statusOrder: TodoStatus[];
+  cardFieldOrder: string[];
+  hiddenCardFields: string[];
+  cardDensity: string;
+  sort: string;
+  descriptionPreview: string;
+  hideEmptyColumns: boolean;
+  showMetadataLabels: boolean;
+  dateFormat: string;
+  tagLimit: string;
+  titleWrapping: string;
+  missingValueBehavior: string;
+  cardAccent: string;
+  columnWidth: string;
+  terminalCardLimit: string;
+  grouping: string;
+  columnSorts: Record<string, string>;
+  wipLimits: Record<string, number>;
+}
+
+/**
+ * Canvas action name, board message, the field used to confirm the write, and
+ * an optional custom comparison when the stored value differs from the
+ * submitted one (e.g. the provider normalizes before persisting). The provider
+ * remains the only validator and persistence owner.
+ */
+interface BoardPreferenceSpec {
+  readonly action: string;
+  /** Validates the canvas payload and returns the value to persist. */
+  readonly readValue: (payload: Record<string, unknown>) => any;
+  /** Builds the board message for the provider's validated action surface. */
+  readonly message: (value: any, payload: Record<string, unknown>) => BoardMessage;
+  readonly snapshotField?: keyof BoardPreferenceSnapshot;
+  /** Defaults to strict equality against the snapshot field. */
+  readonly matches?: (stored: unknown, submitted: unknown) => boolean;
+}
+
+function requireBoardEnum(
+  value: unknown,
+  tuple: readonly string[],
+  label: string,
+): string {
+  if (typeof value !== "string" || !tuple.includes(value)) {
+    throw new Error(`Invalid ${label}: ${String(value)}`);
+  }
+  return value;
+}
+
+/** Scalar board preference actions shared by both board scopes. */
+const BOARD_PREFERENCE_SPECS: Readonly<Record<string, BoardPreferenceSpec>> = {
+  "set-board-card-density": {
+    action: "set-board-card-density",
+    snapshotField: "cardDensity",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.cardDensity, "card density"),
+    message: (value) => ({ type: "setCardDensity", density: value }),
+  },
+  "set-board-sort": {
+    action: "set-board-sort",
+    snapshotField: "sort",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.sort, "board sort"),
+    message: (value) => ({ type: "setBoardSort", sort: value }),
+  },
+  "set-board-description-preview": {
+    action: "set-board-description-preview",
+    snapshotField: "descriptionPreview",
+    readValue: (payload) =>
+      requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.descriptionPreview, "description preview"),
+    message: (value) => ({ type: "setDescriptionPreview", descriptionPreview: value }),
+  },
+  "set-board-hide-empty-columns": {
+    action: "set-board-hide-empty-columns",
+    snapshotField: "hideEmptyColumns",
+    readValue: (payload) => {
+      if (typeof payload.value !== "boolean") {
+        throw new TypeError("Missing or invalid boolean setting: value");
+      }
+      return payload.value;
+    },
+    message: (value) => ({ type: "setHideEmptyColumns", enabled: value }),
+  },
+  "set-board-metadata-labels": {
+    action: "set-board-metadata-labels",
+    snapshotField: "showMetadataLabels",
+    readValue: (payload) => {
+      if (typeof payload.value !== "boolean") {
+        throw new TypeError("Missing or invalid boolean setting: value");
+      }
+      return payload.value;
+    },
+    message: (value) => ({ type: "setMetadataLabels", enabled: value }),
+  },
+  "set-board-date-format": {
+    action: "set-board-date-format",
+    snapshotField: "dateFormat",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.dateFormat, "date format"),
+    message: (value) => ({ type: "setDateFormat", dateFormat: value }),
+  },
+  "set-board-tag-limit": {
+    action: "set-board-tag-limit",
+    snapshotField: "tagLimit",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.tagLimit, "tag limit"),
+    message: (value) => ({ type: "setTagLimit", tagLimit: value }),
+  },
+  "set-board-title-wrapping": {
+    action: "set-board-title-wrapping",
+    snapshotField: "titleWrapping",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.titleWrapping, "title wrapping"),
+    message: (value) => ({ type: "setTitleWrapping", titleWrapping: value }),
+  },
+  "set-board-missing-value-behavior": {
+    action: "set-board-missing-value-behavior",
+    snapshotField: "missingValueBehavior",
+    readValue: (payload) =>
+      requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.missingValueBehavior, "missing value behavior"),
+    message: (value) => ({ type: "setMissingValueBehavior", missingValueBehavior: value }),
+  },
+  "set-board-card-accent": {
+    action: "set-board-card-accent",
+    snapshotField: "cardAccent",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.cardAccent, "card accent"),
+    message: (value) => ({ type: "setCardAccent", cardAccent: value }),
+  },
+  "set-board-column-width": {
+    action: "set-board-column-width",
+    snapshotField: "columnWidth",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.columnWidth, "column width"),
+    message: (value) => ({ type: "setColumnWidth", columnWidth: value }),
+  },
+  "set-board-terminal-card-limit": {
+    action: "set-board-terminal-card-limit",
+    snapshotField: "terminalCardLimit",
+    readValue: (payload) =>
+      requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.terminalCardLimit, "terminal card limit"),
+    message: (value) => ({ type: "setTerminalCardLimit", terminalCardLimit: value }),
+  },
+  "set-board-grouping": {
+    action: "set-board-grouping",
+    snapshotField: "grouping",
+    readValue: (payload) => requireBoardEnum(payload.value, BOARD_ENUM_TUPLES.grouping, "board grouping"),
+    message: (value) => ({ type: "setGrouping", grouping: value }),
+  },
+  "set-board-column-sort": {
+    action: "set-board-column-sort",
+    readValue: (payload) => {
+      const status = requireTodoStatusValue(payload.status);
+      const sort = payload.columnSort;
+      const allowed: readonly string[] = BOARD_ENUM_TUPLES.sort;
+      if (sort !== "global" && (typeof sort !== "string" || !allowed.includes(sort))) {
+        throw new Error(`Invalid column sort: ${String(sort)}`);
+      }
+      return { status, sort };
+    },
+    message: (value) => ({ type: "setColumnSort", status: value.status, columnSort: value.sort }),
+  },
+  "set-board-wip-limit": {
+    action: "set-board-wip-limit",
+    readValue: (payload) => {
+      const status = requireTodoStatusValue(payload.status);
+      const limit = payload.limit;
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > 999) {
+        throw new Error(`Invalid WIP limit: ${String(limit)}`);
+      }
+      return { status, limit };
+    },
+    message: (value) => ({ type: "setWipLimit", status: value.status, limit: value.limit }),
+  },
+  "set-board-card-field-visibility": {
+    action: "set-board-card-field-visibility",
+    readValue: (payload) => {
+      if (typeof payload.field !== "string" || !BOARD_CARD_FIELDS.includes(payload.field as never)) {
+        throw new Error(`Invalid card field: ${String(payload.field)}`);
+      }
+      if (typeof payload.value !== "boolean") {
+        throw new TypeError("Missing or invalid boolean setting: value");
+      }
+      return { field: payload.field, visible: payload.value };
+    },
+    message: (value) => ({
+      type: "setCardFieldVisibility",
+      field: value.field,
+      visible: value.visible,
+    }),
+  },
+  "set-board-card-field-order": {
+    action: "set-board-card-field-order",
+    readValue: (payload) => {
+      const fields = payload.fields;
+      if (!Array.isArray(fields) || fields.some((field) => typeof field !== "string")) {
+        throw new TypeError("Missing or invalid card field order: expected an array of field ids");
+      }
+      return fields;
+    },
+    message: (value) => ({ type: "reorderCardFields", fields: value }),
+  },
+  "set-board-status-order": {
+    action: "set-board-status-order",
+    snapshotField: "statusOrder",
+    readValue: (payload) => {
+      const statuses = payload.statuses;
+      if (!Array.isArray(statuses) || statuses.some((status) => typeof status !== "string")) {
+        throw new TypeError("Missing or invalid status order: expected an array of status ids");
+      }
+      return statuses;
+    },
+    message: (value) => ({ type: "reorderStatuses", statuses: value }),
+    // The provider normalizes the submitted order (drops unknown ids, appends
+    // missing statuses in default order) before persisting, so the stored value
+    // will not textually match the submission.
+    matches: (stored, submitted) =>
+      JSON.stringify(stored) === JSON.stringify(normalizeBoardStatusOrder(submitted as TodoStatus[])),
+  },
+};
+
+/**
+ * Project one provider's public API into the settings info shape. The provider
+ * owns persistence and validation; this only reads published values. Most
+ * preferences come from `BoardSnapshot`; the status order is read through the
+ * provider's dedicated wrapper because the snapshot carries only the visible
+ * column order.
+ */
+function projectBoardPreferences(
+  scope: "todos" | "code-scanning",
+  provider: BoardViewProvider,
+): BoardPreferenceSnapshot {
+  const snapshot = provider.getSnapshot();
+  const cardFields = Array.isArray(snapshot.cardFields) ? snapshot.cardFields : [];
+  const statusOrder = provider.getStatusOrderPreference?.();
+  return {
+    scope,
+    // Snapshot values can be temporarily overridden while focusing a collision;
+    // settings must always expose and verify the persisted preference instead.
+    hiddenStatuses: provider.getHiddenStatuses?.() ??
+      (Array.isArray(snapshot.hiddenStatuses) ? [...snapshot.hiddenStatuses] : []),
+    statusOrder: Array.isArray(statusOrder) ? [...statusOrder] : [],
+    cardFieldOrder: cardFields.map((field) => field.field),
+    hiddenCardFields: cardFields.filter((field) => !field.visible).map((field) => field.field),
+    cardDensity: String(snapshot.cardDensity ?? BOARD_DEFAULTS.cardDensity),
+    sort: String(snapshot.sort ?? BOARD_DEFAULTS.sort),
+    descriptionPreview: String(snapshot.descriptionPreview ?? BOARD_DEFAULTS.descriptionPreview),
+    hideEmptyColumns: Boolean(snapshot.hideEmptyColumns),
+    showMetadataLabels: Boolean(snapshot.showMetadataLabels),
+    dateFormat: String(snapshot.dateFormat ?? BOARD_DEFAULTS.dateFormat),
+    tagLimit: String(snapshot.tagLimit ?? BOARD_DEFAULTS.tagLimit),
+    titleWrapping: String(snapshot.titleWrapping ?? BOARD_DEFAULTS.titleWrapping),
+    missingValueBehavior: String(snapshot.missingValueBehavior ?? BOARD_DEFAULTS.missingValueBehavior),
+    cardAccent: String(snapshot.cardAccent ?? BOARD_DEFAULTS.cardAccent),
+    columnWidth: String(snapshot.columnWidth ?? BOARD_DEFAULTS.columnWidth),
+    terminalCardLimit:
+      provider.getTerminalCardLimitPreference?.() ??
+      String(snapshot.terminalCardLimit ?? BOARD_DEFAULTS.terminalCardLimit),
+    grouping: String(snapshot.grouping ?? BOARD_DEFAULTS.grouping),
+    columnSorts: snapshot.columnSorts ? { ...snapshot.columnSorts } : {},
+    wipLimits: snapshot.wipLimits ? { ...snapshot.wipLimits } : {},
+  };
+}
+
+/** Canvas action names this service routes to a board provider. */
+const BOARD_PREFERENCE_ACTIONS = new Set(Object.keys(BOARD_PREFERENCE_SPECS));
+
+function requireTodoStatusValue(value: unknown): TodoStatus {
+  if (typeof value !== "string" || !TODO_STATUS_SET.has(value as TodoStatus)) {
+    throw new Error(`Invalid status: ${String(value)}`);
+  }
+  return value as TodoStatus;
 }
 
 /** A configured update source is an HTTPS base URL without embedded credentials. */
@@ -104,6 +380,26 @@ function normalizeComponentStatus(status: unknown): ComponentSettingsStatus {
 }
 
 /**
+ * Host and root capabilities the settings canvas can rely on when it renders
+ * and edits settings. The canvas mirrors this shape (`hostContext` in
+ * `resources/canvas/agendo-work-session/settings.mjs`) and the catalog's
+ * `CanvasHostContext`, so the three surfaces must agree on the field names.
+ *
+ * A setting is only editable where every requirement it lists is satisfied;
+ * otherwise the canvas renders it read-only with the missing capability named.
+ */
+export interface HostCapabilities {
+  /** The Agendo VS Code extension host is running and serving this canvas. */
+  readonly extensionHost: boolean;
+  /** An Agendo todos root is configured and open for this canvas. */
+  readonly workspaceRoot: boolean;
+  /** A board view provider is wired for the requested board scope. */
+  readonly boardContext: boolean;
+  /** VS Code SecretStorage is reachable for credential-backed settings. */
+  readonly secretStorage: boolean;
+}
+
+/**
  * Validated settings actions for the consolidated settings canvas.
  *
  * Workspace-scoped actions write through the injected setter. Project-data
@@ -163,12 +459,37 @@ export class SettingsService {
     this.getCanvasStatus = context.getCanvasStatus;
   }
 
+  /**
+   * Host and root capabilities for the canvas-facing settings contract.
+   *
+   * The extension host always runs this service, so `extensionHost` and
+   * `secretStorage` are known facts rather than guesses. Root and board
+   * presence come from the active root's resolved URI: `ConfigService.root`
+   * always falls back to the packaged default, so reading the root *string*
+   * would report a root that is not actually open. When the URI cannot be
+   * resolved the service fails closed instead of asserting support.
+   */
+  private hostCapabilities(): HostCapabilities {
+    const rootUri = this.config.getRootUri?.();
+    const workspaceRoot = rootUri !== undefined;
+    return {
+      extensionHost: true,
+      workspaceRoot,
+      boardContext:
+        workspaceRoot &&
+        Boolean(this.boardViewProvider?.handleCanvasMessage) &&
+        Boolean(this.scanningBoardViewProvider?.handleCanvasMessage),
+      secretStorage: true,
+    };
+  }
+
   /** Read-only snapshot of the effective settings for the settings canvas. */
   async getSettingsInfo(): Promise<SettingsInfo> {
     const skillStatus = await this.getSkillStatus();
     const canvasStatus = await this.getCanvasStatus();
     return {
       extensionVersion: this.extensionVersion,
+      host: this.hostCapabilities(),
       skill: normalizeComponentStatus(skillStatus),
       canvas: normalizeComponentStatus(canvasStatus),
       workspace: {
@@ -203,14 +524,8 @@ export class SettingsService {
           this.globalValue<string>(Settings.McpResultFormat) === "json" ? "json" : "toon",
       },
       boards: [
-        {
-          scope: "todos",
-          hiddenStatuses: this.boardViewProvider.getHiddenStatuses(),
-        },
-        {
-          scope: "code-scanning",
-          hiddenStatuses: this.scanningBoardViewProvider.getHiddenStatuses(),
-        },
+        projectBoardPreferences("todos", this.boardViewProvider),
+        projectBoardPreferences("code-scanning", this.scanningBoardViewProvider),
       ],
     };
   }
@@ -270,8 +585,41 @@ export class SettingsService {
       case "set-section-order":
         return this.handleSectionOrder(payload);
       default:
+        if (BOARD_PREFERENCE_ACTIONS.has(action)) {
+          return this.handleBoardPreference(payload, BOARD_PREFERENCE_SPECS[action]);
+        }
         throw new Error(`Unknown settings action: ${action}`);
     }
+  }
+
+  /**
+   * Route a board presentation preference to the provider that owns the
+   * requested scope. The provider validates and persists; this service only
+   * forwards the action and re-reads the resulting public snapshot so the
+   * canvas can confirm the write took effect.
+   */
+  private async handleBoardPreference(
+    payload: unknown,
+    spec: BoardPreferenceSpec,
+  ): Promise<SettingsActionResult> {
+    const obj = this.requireObject(payload);
+    const scope = this.requireBoardScope(payload, "scope");
+    const value = spec.readValue(obj);
+    const provider =
+      scope === "code-scanning" ? this.scanningBoardViewProvider : this.boardViewProvider;
+    await provider.handleCanvasMessage(spec.message(value, obj));
+    provider.refresh();
+    const snapshot = projectBoardPreferences(scope, provider);
+    if (spec.snapshotField) {
+      const stored = snapshot[spec.snapshotField];
+      const applied = spec.matches ? spec.matches(stored, value) : stored === value;
+      if (!applied) {
+        throw new Error(
+          `${spec.action} was not applied to the ${scope} board; the provider rejected the value.`,
+        );
+      }
+    }
+    return { success: true };
   }
 
   private async handleCommandAction(
@@ -281,7 +629,7 @@ export class SettingsService {
   ): Promise<SettingsActionResult> {
     switch (action) {
       case "open-extension-settings":
-        await this.executeCommand("workbench.action.openSettings", "@ext:jakemorgeson.agendo");
+        await this.executeCommand("workbench.action.openSettings", "@ext:jakeroxs.agendo");
         return { success: true, reload: false };
       case "open-board":
         if (scope !== undefined && scope !== "todos" && scope !== "code-scanning") {
@@ -338,9 +686,10 @@ export class SettingsService {
     const obj = this.requireObject(payload);
     const value = obj.value;
     const mode = value !== undefined ? value : obj.scope;
-    if (typeof mode !== "string" || !GROUP_BY_MODES.has(mode)) {
-      throw new Error(`Invalid groupBy mode: ${mode}`);
+    if (typeof mode !== "string") {
+      throw new TypeError(`Invalid groupBy mode: ${mode}`);
     }
+    this.requireCatalogEnum(Settings.GroupBy, mode, `Invalid groupBy mode: ${mode}`);
     await this.set(Settings.GroupBy, mode);
     this.treeProvider.refresh();
     this.scanningTreeProvider.refresh();
@@ -356,7 +705,7 @@ export class SettingsService {
       this.scanningTreeProvider.refresh();
       return { success: true };
     }
-    const enabled = this.requireBoolean(payload, "value");
+    const enabled = this.requireBoolean(payload, "value", Settings.CriteriaChangesEnabled);
     await this.set(Settings.CriteriaChangesEnabled, enabled);
     this.treeProvider.refresh();
     this.scanningTreeProvider.refresh();
@@ -365,16 +714,15 @@ export class SettingsService {
 
   private async handleViewModeAction(payload: unknown): Promise<SettingsActionResult> {
     const mode = this.requireString(payload, "value");
-    if (!isViewMode(mode)) {
-      throw new Error(`Invalid view mode: ${mode}`);
-    }
+    this.requireCatalogEnum(Settings.ViewMode, mode, `Invalid view mode: ${mode}`);
     await this.set(Settings.ViewMode, mode);
     return { success: true };
   }
 
   private async handleTreeBooleanAction(payload: unknown): Promise<SettingsActionResult> {
     const obj = this.requireObject(payload);
-    const enabled = this.requireBoolean(payload, "value");
+    const action = typeof obj.action === "string" ? obj.action : "";
+    const enabled = this.requireBoolean(payload, "value", this.treeBooleanMember(action));
     if (obj.action === "set-sort-by-date") {
       await this.set(Settings.SortByDate, enabled);
       this.treeProvider.refresh();
@@ -400,8 +748,24 @@ export class SettingsService {
     return { success: true };
   }
 
+  /** The catalog setting each tree boolean action writes. */
+  private treeBooleanMember(action: string): Settings {
+    switch (action) {
+      case "set-sort-by-date":
+        return Settings.SortByDate;
+      case "set-show-dependency-nodes":
+        return Settings.ShowDependencyNodes;
+      case "set-sessions-enabled":
+        return Settings.SessionsEnabled;
+      case "set-mcp-problems-enabled":
+        return Settings.McpProblemsEnabled;
+      default:
+        return Settings.CodeScanningSortByDate;
+    }
+  }
+
   private async handleSkillUpdateCheckAction(payload: unknown): Promise<SettingsActionResult> {
-    const enabled = this.requireBoolean(payload, "value");
+    const enabled = this.requireBoolean(payload, "value", Settings.SkillUpdateCheck);
     await this.set(Settings.SkillUpdateCheck, enabled);
     return { success: true };
   }
@@ -418,7 +782,7 @@ export class SettingsService {
       key = Settings.Root;
       folder = this.config.getWorkspaceFolder();
     } else if (action === "set-gitignored") {
-      value = this.requireBoolean(payload, "value");
+      value = this.requireBoolean(payload, "value", Settings.GitignoreTodos);
       key = Settings.GitignoreTodos;
     } else if (action === "set-backlogged-folder") {
       value = this.requireFolderName(payload, "value");
@@ -466,34 +830,36 @@ export class SettingsService {
     }
     if (action === "set-default-priority") {
       const value = this.requireString(payload, "value");
-      if (!DEFAULT_PRIORITIES.has(value)) {
-        throw new Error(`Invalid default priority: ${value}`);
-      }
+      this.requireCatalogEnum(
+        Settings.DefaultPriority,
+        value,
+        `Invalid default priority: ${value}`,
+      );
       await this.setDefault(Settings.DefaultPriority, value);
       return { success: true };
     }
     if (action === "set-default-update-check") {
-      const enabled = this.requireBoolean(payload, "value");
+      const enabled = this.requireBoolean(payload, "value", Settings.SkillUpdateCheck);
       await this.setDefault(Settings.SkillUpdateCheck, enabled);
       return { success: true };
     }
     if (action === "set-show-ask-agent") {
-      const enabled = this.requireBoolean(payload, "value");
+      const enabled = this.requireBoolean(payload, "value", Settings.ShowAskAgent);
       await this.setDefault(Settings.ShowAskAgent, enabled);
       return { success: true };
     }
     if (action === "set-mcp-result-format") {
       const format = this.requireString(payload, "value");
-      if (format !== "toon" && format !== "json") {
-        throw new Error("MCP result format must be TOON or JSON");
-      }
+      this.requireCatalogEnum(
+        Settings.McpResultFormat,
+        format,
+        "MCP result format must be TOON or JSON",
+      );
       await this.setDefault(Settings.McpResultFormat, format);
       return { success: true };
     }
     const mode = this.requireString(payload, "value");
-    if (!isViewMode(mode)) {
-      throw new Error(`Invalid default preview mode: ${mode}`);
-    }
+    this.requireCatalogEnum(Settings.ViewMode, mode, `Invalid default preview mode: ${mode}`);
     await this.setDefault(Settings.ViewMode, mode);
     return { success: true };
   }
@@ -504,19 +870,24 @@ export class SettingsService {
   ): Promise<SettingsActionResult> {
     const value = this.requireString(payload, "value");
     const trimmed = value.trim();
+    const isSkillSource = action === "set-skill-update-source";
     if (trimmed && !isValidSourceUrl(trimmed)) {
+      if (isSkillSource) {
+        throw new Error(
+          "Use an HTTPS skill update source URL without credentials, query, or fragment.",
+        );
+      }
       throw new Error(
-        action === "set-skill-update-source"
-          ? "Use an HTTPS skill update source URL without credentials, query, or fragment."
-          : "Use an HTTPS canvas update source URL without credentials, query, or fragment.",
+        "Use an HTTPS canvas update source URL without credentials, query, or fragment.",
       );
     }
-    await this.set(
-      action === "set-skill-update-source"
-        ? Settings.SkillUpdateSource
-        : Settings.CanvasUpdateSource,
-      trimmed,
-    );
+    let setting: Settings;
+    if (isSkillSource) {
+      setting = Settings.SkillUpdateSource;
+    } else {
+      setting = Settings.CanvasUpdateSource;
+    }
+    await this.set(setting, trimmed);
     return { success: true };
   }
 
@@ -583,9 +954,17 @@ export class SettingsService {
     return value;
   }
 
-  private requireBoolean(payload: unknown, key: string): boolean {
+  private requireBoolean(payload: unknown, key: string, member?: Settings): boolean {
     const obj = this.requireObject(payload);
     const value = obj[key];
+    if (member !== undefined) {
+      // The catalog's declared type is authoritative when the setting is
+      // cataloged; otherwise fall back to the generic check below.
+      const result = validateCatalogValue(member, value);
+      if (result.ok) {
+        return value as boolean;
+      }
+    }
     if (typeof value !== "boolean") {
       throw new TypeError(`Missing or invalid boolean setting: ${key}`);
     }
@@ -634,6 +1013,19 @@ export class SettingsService {
     return value;
   }
 
+  /**
+   * Validates a canvas payload value against the settings catalog's declared
+   * enum domain. Cataloged settings are rejected when the value is not in the
+   * catalog's `enumValues`; uncataloged members fall through to domain-specific
+   * validation in the caller.
+   */
+  private requireCatalogEnum(member: Settings, value: string, message: string): void {
+    const result = validateCatalogValue(member, value);
+    if (!result.ok && result.reason === "enum-value") {
+      throw new Error(message);
+    }
+  }
+
   private requireFolderName(payload: unknown, key: string): string {
     const value = this.requireRelativePath(payload, key);
     // The shared canvas loader reads lifecycle folders as a single subfolder name.
@@ -667,6 +1059,8 @@ export class SettingsService {
 
 export interface SettingsInfo {
   extensionVersion: string;
+  /** Host/root capabilities this snapshot was produced in. */
+  host: HostCapabilities;
   skill: ComponentSettingsStatus;
   canvas: ComponentSettingsStatus;
   workspace: {
@@ -699,10 +1093,7 @@ export interface SettingsInfo {
     showAskAgent: boolean;
     mcpResultFormat: "toon" | "json";
   };
-  boards: Array<{
-    scope: "todos" | "code-scanning";
-    hiddenStatuses: TodoStatus[];
-  }>;
+  boards: BoardPreferenceSnapshot[];
 }
 
 export type SettingsActionResult = { success: true; reload?: boolean };

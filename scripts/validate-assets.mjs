@@ -106,12 +106,8 @@ function validateSkillChangelogMention(topSection, skillMeta) {
 
 function validateCanvasChangelogMention(topSection, canvasMeta) {
   const canvasMention = canvasMentionRegex.exec(topSection);
-  if (!canvasMention) {
-    throw new Error(
-      `CHANGELOG: top section missing "work-session canvas **${canvasMeta.version}**" summary`,
-    );
-  }
-  if (canvasMention[1] !== canvasMeta.version) {
+  // Unchanged components need not be repeated in an extension release summary.
+  if (canvasMention && canvasMention[1] !== canvasMeta.version) {
     throw new Error(
       `CHANGELOG: top section canvas version "${canvasMention[1]}" does not match .canvas-meta.json version "${canvasMeta.version}"`,
     );

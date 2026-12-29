@@ -677,10 +677,10 @@ export function renderNavigation(nav, currentTodo) {
         ${renderHistoryMenu('back', nav.back)}
         <button type="button" data-nav="forward" aria-label="Forward" title="Go forward one step. Right-click for history"${nav.canForward ? '' : ' disabled'}>&rarr;</button>
         ${renderHistoryMenu('forward', nav.forward)}
-        <div class="omnibox" data-omnibox>
-          <input type="text" class="omnibox-input" data-omnibox-input role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="omnibox-listbox" aria-autocomplete="list" aria-label="Search todos or run commands" placeholder="Search todos or type &gt; for commands" autocomplete="off" spellcheck="false">
-          <ul class="omnibox-list" id="omnibox-listbox" role="listbox" aria-label="Suggestions" data-omnibox-list hidden></ul>
-        </div>
+      </div>
+      <div class="omnibox" data-omnibox>
+        <input type="text" class="omnibox-input" data-omnibox-input role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="omnibox-listbox" aria-autocomplete="list" aria-label="Search todos or run commands" placeholder="Search todos or type &gt; for commands" autocomplete="off" spellcheck="false">
+        <ul class="omnibox-list" id="omnibox-listbox" role="listbox" aria-label="Suggestions" data-omnibox-list hidden></ul>
       </div>
     </nav>`;
 }

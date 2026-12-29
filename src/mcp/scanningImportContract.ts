@@ -37,6 +37,28 @@ export interface ScanningTodoImportOutcome {
   };
 }
 
+/** Machine-readable cause of a current-branch fallback. */
+export type ScanningImportBranchFallbackCode =
+  | "branch_detection_unavailable"
+  | "scanner_branch_not_analyzed";
+
+/**
+ * Structured notice returned when the headless importer could not use the
+ * workspace's current Git branch and fell back to the root's saved import
+ * configuration. Additive field on the MCP result; absent when the current
+ * branch was used or no fallback was needed.
+ */
+export interface ScanningImportBranchFallback {
+  /** The branch the importer tried first (the workspace's current Git branch). */
+  requestedBranch?: string;
+  /** The branch actually used after falling back. */
+  usedBranch?: string;
+  /** Human-readable explanation of why the fallback occurred. */
+  reason: string;
+  /** Machine-readable cause for programmatic handling by MCP clients. */
+  code: ScanningImportBranchFallbackCode;
+}
+
 /**
  * Safe response shape across the extension IPC boundary.
  * Never include scanner credentials, raw configuration, URLs, or raw findings.
@@ -44,6 +66,8 @@ export interface ScanningTodoImportOutcome {
 export interface ScanningImportMcpResult {
   source: ScanningImportSource;
   branch?: string;
+  /** Set when a current-branch-first attempt fell back to the saved config. */
+  branchFallback?: ScanningImportBranchFallback;
   created: number;
   updated: number;
   refreshed: number;

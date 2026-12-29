@@ -36,7 +36,7 @@ the intended workspace, manual root, or file path. In single tree mode Agendo sh
 root. In multi tree mode each registered root has its own tree node.
 
 The skill uses `.agendo-config.json` from the selected todo root for local settings. Missing
-values use the defaults. Direct directory listings let the skill find todos in git-ignored roots.
+values use the defaults. The skill can also work with git-ignored todo roots.
 
 ## Work on a todo
 
@@ -70,36 +70,13 @@ The work-session canvas, when available, works with the same Markdown todo. To a
 todos, use `/agendo review all todos`. It covers all non-terminal work, including the backlog,
 and presents proposed updates for approval.
 
-## Use Agendo MCP
+## Connect Agendo MCP (optional)
 
-Use **Agendo: Show MCP Configuration** or **Agendo: Show Kilo MCP Configuration** to get
-the server entry for your agent host. Once connected, the skill uses MCP first for supported
-operations, including todo creation and guarded lifecycle updates. It falls back to the standalone
-filesystem workflow only when MCP is unavailable or lacks the requested operation; rejected writes
-and validation errors are not bypassed. See the [MCP server guide](mcp.md) for the full tool
-reference, root routing, result formats, and guarded-write codes.
+To connect your agent to Agendo in VS Code, follow the [MCP setup instructions](mcp.md#setup).
+You can use the same `/agendo` requests without MCP as long as your agent can read and write
+the todo files directly.
 
-Common operations:
-
-| Tool | Use it for |
-| --- | --- |
-| `get_todo_context` | Read the todo path and root, technical details, criteria progress, dependency relations, resume context, recent work log, and scanner evidence |
-| `list_todos`, `get_work_queue` | Filtered inventories and active-work summaries with next steps |
-| `create_todo` | Create a regular todo; the server allocates the ID |
-| `update_todos` | Guarded batch updates of explicit todo IDs, checked against revisions |
-| `set_status`, `set_priority`, `set_group`, `toggle_criterion` | Single-field updates |
-| `import_scanning` | Request a scanner import or refresh when the user asks for it |
-
-`get_todo_context` returns the five newest work-log entries by default. Check
-`workLogTruncated` to see if there is more history. Set `workLogLimit` to a value from 0 to
-100, or set `includeMarkdown: true` for the complete file, including custom sections.
-Its `dependencies`, `blockedBy`, and `dependents` fields include the relationship details, so
-do not call `get_dependencies` immediately afterward for the same todo unless you need a fresh
-relationship check after state may have changed.
-
-For todo MCP calls, `workspaceFolder` accepts a registered workspace or manual root by name
-or absolute path. Use the absolute path when names collide; ambiguous selectors are rejected.
-Always pass the full scanner todo ID, such as `sq-027` or `cql-001`.
+## Keep supporting files with a todo
 
 Keep supporting artifacts created for a todo (for example, screenshots, repro scripts, and logs)
 in the owning todo root's `assets/<full-todo-id>/` directory. Regular todos use
@@ -113,35 +90,23 @@ text-only. Use the native Markdown preview or open the asset directly for unsupp
 
 ## Sessions
 
-The skill can capture, recap, and archive Markdown session notes in the selected root via
-`capture_session`, `list_sessions`, `get_session`, and `archive_sessions`. This requires the
-`agendo.sessions.enabled` setting; when disabled, the tools report `sessions_disabled` and the
-standalone filesystem fallback is also disabled.
+Enable `agendo.sessions.enabled` to capture, recap, and archive Markdown session notes in the
+selected todo root. For example, ask `/agendo recap session for 042` to review a session linked to
+that todo.
 
 ## Check live VS Code diagnostics
 
-1. Identify the target VS Code window, workspace folder, and file
-2. Open the file in that window and confirm the analyzer has processed its current contents
-3. Call Agendo MCP `get_problems` for the file, or use the host's VS Code Problems tool if
-   Agendo MCP is unavailable
-
-`get_problems` reads diagnostics already published by the editor, including diagnostics for
-unsaved changes when available. An empty result is inconclusive until analysis finishes.
-A confirmed result describes the editor at capture time. The SonarQube server import is a
-separate workflow.
-
-If routing returns `ambiguous_window`, call `list_diagnostic_bridges` and match
-`workspaceName` and `availableWorkspaceFolders` to the intended window. Pass its ID as
-`bridgeId`, then use `workspaceFolder` for the open folder within that window and `path` for
-the file relative to it. Confirm the folder in `resolvedWorkspaceFolder`. If a window restarts
-or its ID is stale, list the bridges again.
+Open the file in VS Code, wait for the analyzer to finish, then ask the skill to check that
+file's VS Code Problems. If several windows or workspace folders are open, specify which one.
+This reads the diagnostics currently shown by the editor, including those for unsaved changes
+when available. To refresh findings from the scanner server, use the import workflow below.
 
 ## Work with scanner imports
 
 Run **Agendo: Import Code-Scanning Todos…** in VS Code to retrieve server results. Choose
 CodeQL, SonarQube, or FOSSA, then reuse that scanner's last successful configuration for the active
-root or choose a new branch and grouping. The skill can work on the resulting todos through MCP.
-Their `cql-`, `sq-`, and `fossa-` IDs and lifecycle folders stay with their scanner source.
+root or choose a new branch and grouping. When asking the skill about an imported todo, use its full
+ID, for example `/agendo resume sq-027`.
 
 Refreshing the same source, branch, and grouping updates existing todos by stable finding ID.
 Use the [scanner-specific clearance rules](code-scanning.md#refresh-and-reconciliation) when
@@ -149,15 +114,13 @@ reviewing missing findings, ignored dependencies, or failed duplication checks.
 
 Scanner findings and test verification have separate criteria. An import can complete the todo
 once all findings clear and the remaining criteria are checked. A completed todo reopens in
-progress when it no longer meets those conditions. Preserve `scan_identity` and the managed
-evidence and resume markers. Keep human verification notes in the Work Log. See the
-[code-scanning guide](code-scanning.md) for authentication, grouping, reconciliation, and URL
-privacy details.
+progress when it no longer meets those conditions. Record your verification notes in the Work Log.
+See the [code-scanning guide](code-scanning.md) for setup and refresh behavior.
 
 ## Further reading
 
 - [Agendo extension overview](../README.md)
-- [MCP server guide](mcp.md)
+- [MCP setup guide](mcp.md)
 - [Code-scanning guide](code-scanning.md)
 - [Bundled skill instructions](../resources/skill/SKILL.md)
 - [Todo reconciliation workflow](../resources/skill/reconcile.md)

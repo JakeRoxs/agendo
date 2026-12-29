@@ -133,7 +133,7 @@ export function buildProblemsParams(params) {
 }
 
 // ---------------------------------------------------------------------------
-// `import_scanning` (issue 091)
+// `import_scanning`
 //
 // Source-only headless import request. The MCP caller supplies only the scanner
 // source; the resolved todo root and its mode come from workspace registration

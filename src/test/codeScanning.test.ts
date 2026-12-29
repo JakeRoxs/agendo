@@ -30,6 +30,13 @@ import {
 } from "../todos/codeScanningService";
 import { ConfigService } from "../todos/configService";
 import { readText } from "../todos/fileSystem";
+import {
+  readScanningProvenance,
+  scanningIdentity,
+  serializeScanningSnapshot,
+  writeScanningProvenance,
+} from "../todos/scanningSnapshot";
+import { readScannerBranches } from "../todos/scanningBranches";
 import { LinkService } from "../todos/linkService";
 import { StatusService } from "../todos/statusService";
 import { buildFileName, isTodoFileName, parseTodo } from "../todos/todoModel";
@@ -301,10 +308,10 @@ suite("native code scanning", () => {
       path.resolve(__dirname, "../../resources/canvas/agendo-work-session/assets/page.css"),
       "utf8",
     );
-    assert.match(css, /h2\{[^}]*font-size:1\.3em/);
-    assert.match(css, /h3\{[^}]*font-size:1\.15em/);
-    assert.match(css, /h4\{[^}]*font-size:1\.05em/);
-    assert.match(css, /h5,h6\{[^}]*font-size:1em/);
+    assert.match(css, /h2\s*\{[^}]*font-size:\s*1\.3em/);
+    assert.match(css, /h3\s*\{[^}]*font-size:\s*1\.15em/);
+    assert.match(css, /h4\s*\{[^}]*font-size:\s*1\.05em/);
+    assert.match(css, /h5\s*,\s*h6\s*\{[^}]*font-size:\s*1em/);
   });
 
   test("SonarQube evidence renders a URL-free reference resolved at click time", () => {
@@ -415,6 +422,191 @@ suite("native code scanning", () => {
       "the configured SonarQube server hostname must not appear in the todo",
     );
     assert.match(content, /sonarqube-issue:\/\/open\?key=42&project=project-key&branch=dev/);
+  });
+
+  test("consolidated SonarQube file import merges branches without dropping evidence", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const mainFindings: ScanningFinding[] = [
+      { ...finding, rule: "sonarqube:duplicated_lines", resolved: false },
+    ];
+    const devFindings: ScanningFinding[] = [
+      { ...finding, rule: "sonarqube:duplicated_lines", resolved: true },
+      { ...finding, id: "43", path: "src/untracked.ts", resolved: true },
+    ];
+
+    // First import: main branch
+    const result1 = await importScanningFindings(
+      config, repository, "sonarqube", scope, mainFindings, "file", { branch: "main" },
+    );
+    assert.strictEqual(result1.created, 1, "first import creates the todo");
+
+    // Second import: dev branch
+    const result2 = await importScanningFindings(
+      config, repository, "sonarqube", scope, devFindings, "file", { branch: "dev" },
+    );
+    assert.strictEqual(result2.updated, 1, "second import updates the existing todo");
+    assert.strictEqual(result2.created, 0, "no new todo is created");
+
+    // Verify the todo has both lanes
+    assert.strictEqual(repository.getTodos().length, 1);
+    const todo = repository.getTodos()[0];
+    assert.strictEqual(todo.status, "pending", "an open duplication on main blocks completion");
+    const content = await readText(todo.uri);
+    const provenance = readScanningProvenance(content);
+    assert.ok(provenance, "provenance is readable");
+    const records = readScannerBranches(content, provenance);
+    assert.ok(records, "sidecar block is present");
+    assert.strictEqual(records.length, 2, "two lanes are retained");
+    assert.deepStrictEqual(
+      records.map((r) => r.snapshot.branch),
+      ["main", "dev"],
+      "lanes are ordered by import sequence",
+    );
+    // Main lane evidence unchanged after the dev import
+    const mainLane = records.find((r) => r.snapshot.branch === "main");
+    assert.ok(mainLane, "main lane is present");
+    assert.strictEqual(
+      mainLane.snapshot.findings[0].resolved,
+      false,
+      "main lane evidence is not altered by the dev import",
+    );
+    // Dev lane has the cleared finding
+    const devLane = records.find((r) => r.snapshot.branch === "dev");
+    assert.ok(devLane, "dev lane is present");
+    assert.strictEqual(
+      devLane.snapshot.findings[0].resolved,
+      true,
+      "dev lane reflects the cleared duplication",
+    );
+  });
+
+  test("consolidated SonarQube import preserves URL-free provenance across branches", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const findings: ScanningFinding[] = [
+      { ...finding, url: "https://sonar.example.com/project/issues?id=project-key&issues=42" },
+    ];
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, findings, "file", { branch: "main" },
+    );
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, findings, "file", { branch: "dev" },
+    );
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    // No server hostname may appear anywhere in the todo
+    assert.doesNotMatch(
+      content,
+      /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im,
+      "the configured server hostname must not appear in the consolidated todo",
+    );
+    for (const branch of ["main", "dev"]) {
+      assert.ok(content.includes(`sonarqube-issue://open?key=42&project=project-key&branch=${branch}`));
+    }
+    const provenance = readScanningProvenance(content);
+    assert.ok(provenance);
+    const records = readScannerBranches(content, provenance);
+    assert.ok(records);
+    for (const lane of records) {
+      assert.ok(
+        lane.snapshot.scope.startsWith("sonarqube:"),
+        "scope must remain canonical URL-free",
+      );
+      assert.doesNotMatch(
+        lane.snapshot.scope,
+        /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im,
+        "no server hostname in any lane's canonical scope",
+      );
+    }
+  });
+
+  test("getTrackedSonarDuplications returns branch-aware duplications for consolidated todos", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const findings: ScanningFinding[] = [
+      { ...finding, rule: "sonarqube:duplicated_lines", resolved: false },
+    ];
+    // Import main branch
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, findings, "file", { branch: "main" },
+    );
+    // Import dev branch with a cleared duplication
+    await importScanningFindings(
+      config, repository, "sonarqube", scope,
+      [{ ...finding, rule: "sonarqube:duplicated_lines", resolved: true }],
+      "file",
+      { branch: "dev" },
+    );
+
+    // Query for the dev branch (the primary lane after the last import)
+    const devDupes = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "dev",
+    );
+    assert.strictEqual(devDupes.length, 1, "dev branch returns its tracked duplication");
+    assert.strictEqual(devDupes[0].resolved, true, "dev duplication is cleared");
+
+    // Query main after dev became the primary lane.
+    const mainDupes = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "main",
+    );
+    assert.strictEqual(mainDupes.length, 1, "main branch returns its tracked duplication");
+    assert.strictEqual(mainDupes[0].resolved, false, "main duplication is not cleared");
+  });
+
+  test("upgrades a legacy SonarQube snapshot without leaking its server URL into a sibling lane", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    const duplication = { ...finding, rule: "sonarqube:duplicated_lines", resolved: false };
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, [duplication], "file", { branch: "main" },
+    );
+    const todo = repository.getTodos()[0];
+    const before = await readText(todo.uri);
+    const provenance = readScanningProvenance(before);
+    assert.ok(provenance);
+    const snapshot = readScannerBranches(before, provenance)?.[0].snapshot;
+    assert.ok(snapshot);
+    const legacy = {
+      ...snapshot,
+      scope,
+      findings: snapshot.findings.map((item) => ({ ...item, url: "https://sonar.example.com/project/issues" })),
+    };
+    await fs.writeFile(todo.uri.fsPath, writeScanningProvenance(
+      before.replace(/<!-- agendo:scan-branches\n[\s\S]*?\n-->/, "")
+        .replace(/<!-- agendo:scan-snapshot\n[\s\S]*?\n-->/, serializeScanningSnapshot(legacy)),
+      legacy,
+      false,
+    ).replace(/^scan_identity: .*$/m, `scan_identity: ${scanningIdentity(legacy)}`));
+    const tracked = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "main",
+    );
+    assert.strictEqual(tracked.length, 1);
+
+    await importScanningFindings(
+      config, repository, "sonarqube", scope, [finding], "file", { branch: "dev" },
+    );
+    const [upgraded] = repository.getTodos();
+    assert.strictEqual(upgraded.id, todo.id);
+    const content = await readText(upgraded.uri);
+    assert.doesNotMatch(content, /(^|[^a-z0-9.-])sonar[.]example[.]com($|[^a-z0-9.-])/im);
+    const nextProvenance = readScanningProvenance(content);
+    assert.ok(nextProvenance);
+    const lanes = readScannerBranches(content, nextProvenance);
+    assert.deepStrictEqual(
+      lanes?.map(({ snapshot: lane }) => [lane.branch, lane.scope]),
+      [["main", nextProvenance.scope], ["dev", nextProvenance.scope]],
+    );
+  });
+
+  test("getTrackedSonarDuplications returns empty for a branch with no consolidated todo", async () => {
+    const scope = "https://sonar.example.com/#project-key";
+    await importScanningFindings(
+      config, repository, "sonarqube", scope,
+      [{ ...finding, rule: "sonarqube:duplicated_lines", resolved: false }],
+      "file",
+      { branch: "main" },
+    );
+    const dupes = await getTrackedSonarDuplications(
+      repository, "https://sonar.example.com", "project-key", "file", "nonexistent",
+    );
+    assert.strictEqual(dupes.length, 0, "no tracked duplications for an unknown branch");
   });
 
   test("canvas markdown recognizes the sonarqube-issue link scheme", async () => {
@@ -1786,35 +1978,392 @@ suite("native code scanning", () => {
     assert.strictEqual(repository.getTodos().length, 2);
   });
 
-  test("branch imports have independent identities and refresh scopes", async () => {
-    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
+  test("consolidated CodeQL file imports merge branches into one todo", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "main",
+    });
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, ignored: true },
+    ], "file", { branch: "dev" });
+    const todos = repository.getTodos();
+    assert.strictEqual(todos.length, 1, "consolidated import merges branches into one todo");
+    const content = await readText(todos[0].uri);
+    // v1 projection reflects the latest imported lane only
+    assert.match(content, /scan_branch: "dev"/);
+    // Additive branch block carries every lane
+    assert.match(content, /"branch":"main"/);
+    assert.match(content, /"branch":"dev"/);
+    // User-facing branch evidence: the visible checklist row must carry each
+    // lane's disposition. The sidecar HTML comment is not rendered.
+    assert.ok(content.includes("main: open"), "main lane disposition is visible");
+    assert.ok(content.includes("dev: ignored"), "dev lane disposition is visible");
+    assert.strictEqual(
+      content.match(/- \[[ xX]\] \[42\]/g)?.length,
+      1,
+      "exactly one checklist row per stable finding id",
+    );
+    // Refreshing either lane updates the same consolidated todo
+    const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      finding,
+    ], "file", { branch: "main" });
+    assert.strictEqual(result.refreshed, 1);
+    assert.strictEqual(repository.getTodos().length, 1);
+  });
+
+  test("consolidated FOSSA package imports normalize target across versions", async () => {
+    const v21 = { ...fossaFinding, path: "npm:lodash@4.17.21" };
+    const v22 = { ...fossaFinding, path: "npm:lodash@4.17.22" };
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [v21], "package", {
+      revision: "abc123def456",
+    });
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [v22], "package", {
+      revision: "def456abc123",
+    });
+    const todos = repository.getTodos();
+    assert.strictEqual(todos.length, 1, "one todo per normalized package across versions");
+    assert.strictEqual(todos[0].frontmatter.scan_target, "npm:lodash");
+    const content = await readText(todos[0].uri);
+    // FOSSA imports do not persist a scanner branch
+    assert.ok(!/scan_branch:/.test(content), "FOSSA imports do not persist a scanner branch");
+    // Latest revision's findings are the v1 projection
+    assert.match(content, /npm:lodash@4\.17\.22/);
+  });
+
+  test("FOSSA named main/dev lanes keep distinct revisions and version-specific observations", async () => {
+    // The same stable advisory ID observed at different package versions on
+    // each named branch. Consolidation must retain both named lanes, not fold
+    // them into the default lane or drop one version's observation.
+    const mainFinding = { ...fossaFinding, path: "npm:lodash@4.17.21" };
+    const devFinding = { ...fossaFinding, path: "npm:lodash@4.17.22" };
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [mainFinding], "package", {
+      branch: "main",
+      revision: "rev-main",
+    });
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [devFinding], "package", {
+      branch: "dev",
+      revision: "rev-dev",
+    });
+
+    const todos = repository.getTodos();
+    assert.strictEqual(todos.length, 1, "named lanes consolidate into one todo");
+    const content = await readText(todos[0].uri);
+    const provenance = readScanningProvenance(content);
+    assert.ok(provenance, "provenance must remain readable");
+    assert.strictEqual(provenance.scope, FOSSA_SCOPE, "exact scope preserved");
+    const records = readScannerBranches(content, provenance);
+    assert.ok(records, "branch block survives consolidation");
+    assert.strictEqual(records.length, 2, "both named lanes survive");
+
+    const byBranch = new Map(records.map((r) => [r.snapshot.branch, r]));
+    const mainLane = byBranch.get("main");
+    const devLane = byBranch.get("dev");
+    assert.ok(mainLane, "main named lane present");
+    assert.ok(devLane, "dev named lane present");
+    assert.strictEqual(mainLane.snapshot.revision, "rev-main");
+    assert.strictEqual(devLane.snapshot.revision, "rev-dev");
+    assert.strictEqual(
+      mainLane.snapshot.findings[0].id,
+      devLane.snapshot.findings[0].id,
+      "same stable advisory ID across lanes",
+    );
+    assert.strictEqual(mainLane.snapshot.findings[0].path, "npm:lodash@4.17.21");
+    assert.strictEqual(devLane.snapshot.findings[0].path, "npm:lodash@4.17.22");
+    assert.strictEqual(mainLane.snapshot.scope, FOSSA_SCOPE);
+    assert.strictEqual(devLane.snapshot.scope, FOSSA_SCOPE);
+
+    // Refresh the main lane only; the dev lane's stored snapshot must be
+    // byte-equivalent and its exact scope must remain.
+    const devBefore = JSON.stringify(devLane.snapshot);
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [], "package", {
+      branch: "main",
+      revision: "rev-main",
+    });
+    await repository.refresh();
+    const after = repository.getTodos();
+    assert.strictEqual(after.length, 1);
+    const afterContent = await readText(after[0].uri);
+    const afterProvenance = readScanningProvenance(afterContent);
+    assert.ok(afterProvenance);
+    assert.strictEqual(afterProvenance.scope, FOSSA_SCOPE, "exact scope preserved after refresh");
+    const afterRecords = readScannerBranches(afterContent, afterProvenance);
+    assert.ok(afterRecords);
+    assert.strictEqual(afterRecords.length, 2, "both named lanes survive the refresh");
+    const afterDev = afterRecords.find((r) => r.snapshot.branch === "dev");
+    assert.ok(afterDev, "dev lane still tracked after main-only refresh");
+    assert.strictEqual(
+      JSON.stringify(afterDev.snapshot),
+      devBefore,
+      "sibling lane snapshot must be byte-equivalent after a targeted refresh",
+    );
+    assert.strictEqual(afterDev.snapshot.revision, "rev-dev");
+    assert.strictEqual(afterDev.snapshot.scope, FOSSA_SCOPE);
+  });
+
+  test("repeat identical FOSSA scan produces no writes and byte-stable content", async () => {
+    // The scanner reports the same pinned scan for an unchanged revision. A
+    // repeat import must be a pure no-op: no file write and byte-identical
+    // content. Retrieval timestamps and lifecycle labels must not churn.
+    const scan = { ...FOSSA_SCAN, scanId: "333", scannedAt: "2026-12-14T09:00:00.000Z" };
+    const options = { revision: "abc123def456", scan };
+    const finding = { ...TWO_FINDINGS[0] };
+    const first = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [finding], "package", options,
+    );
+    assert.strictEqual(first.outcomes[0].lifecycle.action, "created");
+    const todo = repository.getTodos()[0];
+    const before = await readText(todo.uri);
+
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [finding], "package", options,
+    );
+    assert.strictEqual(
+      second.outcomes[0].lifecycle.action,
+      "refreshed",
+      "an unchanged pinned scan must not report a material update",
+    );
+    assert.strictEqual(second.created, 0);
+    assert.strictEqual(second.updated, 0);
+    assert.strictEqual(second.refreshed, 1);
+    await repository.refresh();
+    const after = await readText(repository.getTodos()[0].uri);
+    assert.strictEqual(after, before, "repeat import of an identical scan must be byte-stable");
+  });
+
+  test("legacy clearedIds:[] snapshot does not churn on an unchanged scan", async () => {
+    // Older imports persisted an empty `clearedIds` array. The current
+    // reconciler omits the key entirely when no finding was cleared, so a
+    // naive deep-equal would report a change forever. Change detection must
+    // compare cleared IDs semantically, not by key presence.
+    await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "package",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    const todo = repository.getTodos()[0];
+    let content = await readText(todo.uri);
+    assert.ok(!/"clearedIds"/.test(content), "current reconciler omits empty clearedIds");
+    // Simulate a legacy persisted snapshot in both the v1 evidence block and
+    // every consolidated lane record.
+    content = content.replace(/"rules":\[\]/g, '"rules":[],"clearedIds":[]');
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(content, "utf8"));
+    await repository.refresh();
+
+    const result = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "package",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    assert.strictEqual(
+      result.outcomes[0].lifecycle.action,
+      "refreshed",
+      "a semantically empty clearedIds set must not look like a change",
+    );
+    assert.strictEqual(result.updated, 0);
+    assert.strictEqual(result.refreshed, 1);
+    await repository.refresh();
+    const normalized = await readText(repository.getTodos()[0].uri);
+    // The legacy empty set is normalized away on the first refresh; a second
+    // identical refresh must then be byte-stable.
+    const third = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [TWO_FINDINGS[0]], "package",
+      { revision: "abc123def456", scan: FOSSA_SCAN },
+    );
+    assert.strictEqual(third.outcomes[0].lifecycle.action, "refreshed");
+    assert.strictEqual(third.updated, 0);
+    assert.strictEqual(third.refreshed, 1);
+    await repository.refresh();
+    assert.strictEqual(await readText(repository.getTodos()[0].uri), normalized);
+  });
+
+  test("consolidated empty refresh isolates lanes", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "main",
+    });
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
       branch: "dev",
     });
-    assert.strictEqual(repository.getTodos().length, 2);
-    assert.strictEqual(
-      repository.getTodos().find((todo) => todo.frontmatter.scan_branch)?.frontmatter.scan_branch,
-      "dev",
-    );
-    assert.strictEqual(
-      repository.getTodos().filter((todo) => todo.frontmatter.scan_branch === undefined).length,
-      1,
-    );
+    // Empty refresh on the main lane only
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [], "file", {
+      branch: "main",
+    });
+    const todos = repository.getTodos();
+    assert.strictEqual(todos.length, 1);
+    const content = await readText(todos[0].uri);
+    // Both lanes survive; the dev lane is untouched by the empty main refresh
+    assert.match(content, /"branch":"main"/);
+    assert.match(content, /"branch":"dev"/);
+  });
 
-    const branchResult = await importScanningFindings(
-      config,
-      repository,
-      "codeql",
-      "owner/repo",
-      [finding],
-      "file",
-      { branch: "dev" },
+  test("consolidated aggregate lifecycle blocks completion with mixed dispositions", async () => {
+    // Lane A: every finding explicitly ignored. Lane B: open finding.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, ignored: true },
+    ], "file", { branch: "main" });
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "dev",
+    });
+    let todos = repository.getTodos();
+    assert.strictEqual(todos.length, 1);
+    // Open finding on dev blocks auto-backlog even though main is all-ignored
+    assert.strictEqual(todos[0].status, "pending");
+    // Refresh dev so every finding across lanes is explicitly ignored
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, ignored: true },
+    ], "file", { branch: "dev" });
+    await repository.refresh();
+    todos = repository.getTodos();
+    assert.strictEqual(todos[0].status, "backlogged");
+  });
+
+  test("incomplete sibling lane blocks auto-completion when the refreshed lane clears", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "main",
+    });
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "dev",
+      incomplete: true,
+    });
+    let todos = repository.getTodos();
+    assert.strictEqual(todos.length, 1);
+    assert.strictEqual(todos[0].status, "pending");
+    // Refresh the main lane to a resolved state. The dev lane is still an
+    // incomplete (HTTP 202) scan; its unknown disposition must keep the todo
+    // from auto-completing even though the refreshed lane cleared.
+    await importScanningFindings(
+      config, repository, "codeql", "owner/repo", [resolvedFinding], "file", { branch: "main" },
     );
-    assert.strictEqual(branchResult.refreshed, 1);
+    await repository.refresh();
+    todos = repository.getTodos();
+    assert.strictEqual(todos[0].status, "pending");
+  });
+
+  test("explicit ignored sibling keeps a backlogged todo backlogged when a sibling lane resolves", async () => {
+    const resolvedFinding = { ...finding, resolved: true };
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, ignored: true },
+    ], "file", { branch: "main" });
+    let todos = repository.getTodos();
+    assert.strictEqual(todos[0].status, "backlogged");
+    // Refresh the dev lane to resolved. The main lane stays explicitly
+    // ignored; raw ignored presence must survive the resolved sibling and
+    // keep the backlog intact rather than auto-completing.
+    await importScanningFindings(
+      config, repository, "codeql", "owner/repo", [resolvedFinding], "file", { branch: "dev" },
+    );
+    await repository.refresh();
+    todos = repository.getTodos();
+    assert.strictEqual(todos[0].status, "backlogged");
+  });
+
+  test("consolidated import upgrades a legacy v1 todo with a branch block", async () => {
+    // Create a todo, then strip the branch block to simulate a pre-consolidation
+    // legacy v1 todo. The next consolidated import must seed one record from the
+    // validated v1 evidence and re-emit the branch block.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "main",
+    });
+    const todo = repository.getTodos()[0];
+    let content = await readText(todo.uri);
+    content = content.replace(/<!-- agendo:scan-branches\n[\s\S]*?\n-->/g, "");
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(content, "utf8"));
+    await repository.refresh();
     const result = await importScanningFindings(config, repository, "codeql", "owner/repo", [
       finding,
-    ]);
+    ], "file", { branch: "main" });
     assert.strictEqual(result.refreshed, 1);
+    await repository.refresh();
+    const updatedContent = await readText(repository.getTodos()[0].uri);
+    assert.match(updatedContent, /agendo:scan-branches/, "branch block re-emitted");
+    assert.match(updatedContent, /scan_branch: "main"/, "v1 projection preserved");
+  });
+
+  test("targeted empty refresh only processes the selected target", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "main",
+    });
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, id: "43", path: "src/b.ts" },
+    ], "file", { branch: "main" });
+    const todos = repository.getTodos();
+    assert.strictEqual(todos.length, 2);
+    const untouched = todos.find((todo) => todo.frontmatter.scan_target === "src/b.ts");
+    assert.ok(untouched);
+    const before = await readText(untouched.uri);
+
+    // Empty refresh naming one target must leave every sibling todo alone.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [], "file", {
+      branch: "main",
+      target: "src/example.ts",
+    });
+    const after = repository.getTodos();
+    assert.strictEqual(after.length, 2, "a targeted empty refresh must not create or drop todos");
+    const sibling = after.find((todo) => todo.frontmatter.scan_target === "src/b.ts");
+    assert.ok(sibling);
+    assert.strictEqual(
+      await readText(sibling.uri),
+      before,
+      "the non-targeted todo was rewritten by a targeted empty refresh",
+    );
+  });
+
+  test("FOSSA targeted empty refresh leaves the sibling package lane untouched", async () => {
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [fossaFinding], "package", {
+      revision: "rev-a",
+    });
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [
+      { ...fossaFinding, id: "vulnerability:102", path: "npm:hono@4.13.21" },
+    ], "package", { revision: "rev-b" });
+    const todos = repository.getTodos();
+    assert.strictEqual(todos.length, 2);
+    const hono = todos.find((todo) => todo.frontmatter.scan_target === "npm:hono");
+    assert.ok(hono);
+    const before = await readText(hono.uri);
+
+    // Divergent revisions: the empty refresh at rev-a targets the lodash lane
+    // only; the hono lane must keep its rev-b provenance and content.
+    await importScanningFindings(config, repository, "fossa", FOSSA_SCOPE, [], "package", {
+      revision: "rev-a",
+      target: "npm:lodash",
+    });
+    const after = repository.getTodos();
+    assert.strictEqual(after.length, 2, "a targeted empty refresh must not create or drop todos");
+    const honoAfter = after.find((todo) => todo.frontmatter.scan_target === "npm:hono");
+    assert.ok(honoAfter);
+    assert.strictEqual(
+      honoAfter.frontmatter.scan_revision,
+      "rev-b",
+      "sibling lane revision was overwritten by a targeted refresh at another revision",
+    );
+    assert.strictEqual(await readText(honoAfter.uri), before, "sibling lane content was rewritten");
+  });
+
+  test("custom heading and human notes survive a branch-change re-import", async () => {
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "main",
+    });
+    const todo = repository.getTodos()[0];
+    const content = await readText(todo.uri);
+    const customized = content
+      .replace(/^# .+$/m, "# Custom triage heading")
+      .replace(
+        /<!-- agendo:scan-evidence:end -->/,
+        "<!-- agendo:scan-evidence:end -->\n\n## Notes\n\nKeep this note.\n",
+      );
+    await vscode.workspace.fs.writeFile(todo.uri, Buffer.from(customized, "utf8"));
+    await repository.refresh();
+
+    // Re-import on the dev lane with a materially changed finding.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, message: "Updated evidence on dev" },
+    ], "file", { branch: "dev" });
+    await repository.refresh();
+    const updated = repository.getTodos();
+    assert.strictEqual(updated.length, 1, "a branch change must not duplicate the todo");
+    const text = await readText(updated[0].uri);
+    assert.match(text, /^# Custom triage heading$/m, "custom heading was overwritten");
+    assert.match(text, /Keep this note\./, "human notes were overwritten");
+    assert.match(text, /scan_branch: "dev"/);
+    assert.match(text, /"branch":"main"/);
+    assert.match(text, /"branch":"dev"/);
   });
 
   test("missing evidence markers are protected instead of overwriting user content", () => {
@@ -3372,7 +3921,7 @@ suite("native code scanning", () => {
     assert.ok(todos.every((todo) => todo.id.startsWith("fossa-")));
     assert.deepStrictEqual(
       todos.map((todo) => todo.frontmatter.scan_target).sort(),
-      ["npm:hono@4.13.21", "npm:lodash@4.17.21"],
+      ["npm:hono", "npm:lodash"],
     );
     for (const todo of todos) {
       assert.strictEqual(todo.frontmatter.scan_source, "fossa");

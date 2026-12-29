@@ -153,4 +153,96 @@ describe('MCP session storage roots', () => {
       { message: 'Invalid session ID.' },
     );
   });
+
+  it('keeps concurrent captures as distinct notes without overwriting', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-concurrent-'));
+    await mkdir(join(workspace, 'todos'));
+    const request = { title: 'Concurrent capture', topic: 'review', summary: 'Same content, multiple agents.' };
+
+    const captured = await Promise.all(
+      Array.from({ length: 8 }, () => captureSession(request, workspace, 'workspace')),
+    );
+
+    const ids = new Set(captured.map(metadata => metadata.id));
+    assert.strictEqual(ids.size, captured.length, 'each capture must receive a unique ID');
+
+    const directory = join(workspace, 'todos', 'sessions');
+    const listed = await listSessions({ limit: 100 }, workspace, 'workspace');
+    assert.strictEqual(listed.total, captured.length);
+    for (const metadata of captured) {
+      const note = join(directory, `${metadata.id}.md`);
+      assert.match(await readFile(note, 'utf8'), /Concurrent capture/);
+    }
+    for (const metadata of captured) {
+      const note = await getSession({ id: metadata.id }, workspace, 'workspace');
+      assert.strictEqual(note.id, metadata.id);
+      assert.strictEqual(note.archived, false);
+    }
+  });
+
+  it('isolates captured sessions to the root selected by the call', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-isolation-'));
+    await mkdir(join(workspace, 'root-a', 'todos'), { recursive: true });
+    await mkdir(join(workspace, 'root-b', 'todos'), { recursive: true });
+
+    const captured = await captureSession({
+      title: 'Isolated capture',
+      topic: 'review',
+      summary: 'Captured under root A.',
+    }, join(workspace, 'root-a'), 'workspace');
+
+    assert.strictEqual((await listSessions({}, join(workspace, 'root-a'), 'workspace')).total, 1);
+    assert.strictEqual((await listSessions({}, join(workspace, 'root-b'), 'workspace')).total, 0);
+    assert.strictEqual(
+      await getSession({ id: captured.id }, join(workspace, 'root-b'), 'workspace').then(() => 'found', () => 'missing'),
+      'missing',
+    );
+  });
+
+  it('lists older captured notes newest first', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-order-'));
+    await mkdir(join(workspace, 'todos', 'sessions'), { recursive: true });
+
+    const captured = await captureSession({ title: 'Current note', topic: 'review', summary: 'Newer capture.' }, workspace, 'workspace');
+    // Write an older note directly with an earlier capturedAt header.
+    const oldId = '2020-01-01-review-oldnote';
+    await writeFile(
+      join(workspace, 'todos', 'sessions', `${oldId}.md`),
+      `<!-- agendo-session {"id":"${oldId}","title":"Older note","topic":"review","todoIds":[],"capturedAt":"2020-01-01T00:00:00.000Z"} -->\n# Older note\n\nOlder capture.\n`,
+    );
+
+    const listed = await listSessions({}, workspace, 'workspace');
+    assert.deepStrictEqual(listed.sessions.map(session => session.id), [captured.id, oldId]);
+    assert.ok(listed.sessions[0].capturedAt > listed.sessions[1].capturedAt);
+  });
+
+  it('filters listed sessions by topic and todo ID', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-filter-'));
+    await mkdir(join(workspace, 'todos'));
+    await captureSession({ title: 'Review capture', topic: 'review', summary: 'A review note.' }, workspace, 'workspace');
+    const tagged = await captureSession({ title: 'Planning capture', topic: 'planning', summary: 'A planning note.', todoIds: ['101'] }, workspace, 'workspace');
+
+    assert.strictEqual((await listSessions({ topic: 'review' }, workspace, 'workspace')).total, 1);
+    assert.strictEqual((await listSessions({ topic: 'planning' }, workspace, 'workspace')).total, 1);
+    assert.strictEqual((await listSessions({ todoId: '101' }, workspace, 'workspace')).total, 1);
+    assert.strictEqual((await listSessions({ todoId: '999' }, workspace, 'workspace')).total, 0);
+    assert.deepStrictEqual((await listSessions({ topic: 'review', todoId: '101' }, workspace, 'workspace')).sessions, []);
+    assert.strictEqual((await listSessions({ limit: 1 }, workspace, 'workspace')).total, 2);
+    assert.strictEqual(tagged.todoIds[0], '101');
+  });
+
+  it('honors the sessionsEnabled opt-out for listing and retrieval', async () => {
+    workspace = await mkdtemp(join(tmpdir(), 'agendo-session-optout-'));
+    await mkdir(join(workspace, 'todos'));
+    const captured = await captureSession({ title: 'Before opt-out', topic: 'review', summary: 'Captured while enabled.' }, workspace, 'workspace');
+
+    await writeFile(join(workspace, 'todos', '.agendo-config.json'), JSON.stringify({ sessionsEnabled: false }));
+
+    await assert.rejects(listSessions({}, workspace, 'workspace'), /sessions_disabled/);
+    await assert.rejects(getSession({ id: captured.id }, workspace, 'workspace'), /sessions_disabled/);
+    await assert.rejects(archiveSessions({ ids: [captured.id] }, workspace, 'workspace'), /sessions_disabled/);
+
+    await writeFile(join(workspace, 'todos', '.agendo-config.json'), JSON.stringify({ sessionsEnabled: true }));
+    assert.strictEqual((await listSessions({}, workspace, 'workspace')).total, 1);
+  });
 });

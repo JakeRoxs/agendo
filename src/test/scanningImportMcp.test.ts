@@ -352,4 +352,483 @@ suite("MCP scanner import headless path", () => {
         error.code === "untrusted_workspace",
     );
   });
+
+  // ─── Current-branch-first fallback tests ───────────────────────────────────
+
+  function cannedImportResult(todoId: string) {
+    return {
+      created: 1,
+      updated: 0,
+      refreshed: 0,
+      autoCompleted: 0,
+      autoBacklogged: 0,
+      reopened: 0,
+      changes: { added: 1, changed: 0, unchanged: 0, notReturned: 0, uncompared: 0 },
+      reviewRequired: [todoId],
+      outcomes: [
+        {
+          todoId,
+          findingCounts: { resolved: 0, ignored: 0, open: 1, unknown: 0, clearedByAbsence: 0 },
+          retrievedAt: "2026-12-25T12:00:00.000Z",
+          completionEligible: false,
+          lifecycle: { after: "pending" as const, action: "created" as const },
+        },
+      ],
+    };
+  }
+
+  test("FOSSA uses the current branch when FOSSA confirms an analyzed revision", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const project = "custom+https://app.fossa.com/org/project";
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.fossa`;
+    await memento.update(key, {
+      source: "fossa",
+      branch: "main",
+      grouping: "package",
+      fossa: { project },
+    });
+    mock(context.secrets, "get", async (k: string) =>
+      k === `agendo.fossa:${project}` ? "fossa-token" : undefined, restore,
+    );
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const fossaApi = require("../todos/fossaApi");
+    mock(fossaApi, "fetchFossaProjectMetadata", async () => ({
+      locator: project,
+      defaultBranch: "main",
+      trackingBranches: [],
+      lastAnalyzedRevision: "abc123",
+    }), restore);
+    mock(fossaApi, "fetchFossaScanEvidence", async () => ({
+      scanId: "scan-1",
+      scannedAt: "2026-12-25T12:00:00.000Z",
+    }), restore);
+    mock(fossaApi, "fetchFossaFindings", async () => ({
+      scope: "https://app.fossa.com#" + project,
+      revision: "abc123",
+      categories: ["licensing", "vulnerability", "quality"],
+      findings: [],
+      ignored: 0,
+    }), restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "importScanningFindings", async () => cannedImportResult("fossa-001"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "fossa",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(result.branch, "dev", "current branch was used");
+    assert.equal(result.branchFallback, undefined, "no fallback notice");
+    assert.equal(result.created, 1);
+  });
+
+  test("FOSSA falls back to saved config when FOSSA reports no reference for the current branch", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const project = "custom+https://app.fossa.com/org/project";
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.fossa`;
+    await memento.update(key, {
+      source: "fossa",
+      branch: "main",
+      grouping: "package",
+      fossa: { project },
+    });
+    mock(context.secrets, "get", async (k: string) =>
+      k === `agendo.fossa:${project}` ? "fossa-token" : undefined, restore,
+    );
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const fossaApi = require("../todos/fossaApi");
+    mock(fossaApi, "fetchFossaProjectMetadata", async (_s: string, _l: string, _t: string, _r: unknown, ref?: string) => {
+      if (ref === "dev") {
+        throw new fossaApi.FossaBranchUnavailableError(
+          'FOSSA has no analyzed revision for branch "dev" of test.',
+        );
+      }
+      return { locator: project, defaultBranch: "main", trackingBranches: [], lastAnalyzedRevision: "abc123" };
+    }, restore);
+    mock(fossaApi, "fetchFossaScanEvidence", async () => ({
+      scanId: "scan-1",
+      scannedAt: "2026-12-25T12:00:00.000Z",
+    }), restore);
+    mock(fossaApi, "fetchFossaFindings", async () => ({
+      scope: "https://app.fossa.com#" + project,
+      revision: "abc123",
+      categories: ["licensing", "vulnerability", "quality"],
+      findings: [],
+      ignored: 0,
+    }), restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "importScanningFindings", async () => cannedImportResult("fossa-002"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "fossa",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(result.branch, "main", "saved config branch was used");
+    assert.ok(result.branchFallback, "fallback notice present");
+    assert.equal(result.branchFallback!.requestedBranch, "dev");
+    assert.equal(result.branchFallback!.usedBranch, "main");
+    assert.equal(result.branchFallback!.code, "scanner_branch_not_analyzed");
+    assert.ok(result.branchFallback!.reason.includes("dev"));
+  });
+
+  test("FOSSA propagates scanner_failed on a non-branch metadata error (no fallback)", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const project = "custom+https://app.fossa.com/org/project";
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.fossa`;
+    await memento.update(key, {
+      source: "fossa",
+      branch: "main",
+      grouping: "package",
+      fossa: { project },
+    });
+    mock(context.secrets, "get", async (k: string) =>
+      k === `agendo.fossa:${project}` ? "fossa-token" : undefined, restore,
+    );
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const fossaApi = require("../todos/fossaApi");
+    mock(fossaApi, "fetchFossaProjectMetadata", async () => {
+      throw new Error("FOSSA returned an unexpected payload.");
+    }, restore);
+
+    await assert.rejects(
+      runScanningImportForMcp(context, registry, {
+        source: "fossa",
+        workspaceRoot: folder.uri.fsPath,
+        rootMode: "workspace",
+      }),
+      (error: unknown) =>
+        error instanceof ScanningImportError && error.code === "scanner_failed",
+    );
+  });
+
+  test("CodeQL falls back to saved config when the analyses endpoint returns zero analyses", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "release",
+      grouping: "file",
+    });
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchCodeQLBranchAnalysisStatus", async () => "not_analyzed", restore);
+    mock(service, "fetchCodeQL", async () => ({
+      scope: "owner/repo",
+      branch: "release",
+      findings: [codeqlFinding],
+    }), restore);
+    mock(service, "importScanningFindings", async () => cannedImportResult("cql-fb"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "codeql",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(result.branch, "release", "saved config branch was used");
+    assert.ok(result.branchFallback);
+    assert.equal(result.branchFallback!.requestedBranch, "dev");
+    assert.equal(result.branchFallback!.usedBranch, "release");
+    assert.equal(result.branchFallback!.code, "scanner_branch_not_analyzed");
+  });
+
+  test("CodeQL uses the current branch when the analyses endpoint confirms it", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "main",
+      grouping: "file",
+    });
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchCodeQLBranchAnalysisStatus", async () => "analyzed", restore);
+    let importedBranch: string | undefined;
+    mock(service, "fetchCodeQL", async (_cwd: string, _config: unknown, branch?: string) => {
+      importedBranch = branch;
+      return { scope: "owner/repo", branch, findings: [codeqlFinding] };
+    }, restore);
+    mock(service, "importScanningFindings", async () => cannedImportResult("cql-current"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "codeql",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(importedBranch, "dev");
+    assert.equal(result.branch, "dev");
+    assert.equal(result.branchFallback, undefined);
+  });
+
+  test("CodeQL propagates scanner_failed when branch evidence is unknown (no fallback)", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "release",
+      grouping: "file",
+    });
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchCodeQLBranchAnalysisStatus", async () => "unknown", restore);
+
+    await assert.rejects(
+      runScanningImportForMcp(context, registry, {
+        source: "codeql",
+        workspaceRoot: folder.uri.fsPath,
+        rootMode: "workspace",
+      }),
+      (error: unknown) =>
+        error instanceof ScanningImportError && error.code === "scanner_failed",
+    );
+  });
+
+  test("CodeQL maps branch-evidence transport errors to scanner_failed", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "release",
+      grouping: "file",
+    });
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchCodeQLBranchAnalysisStatus", async () => {
+      throw new Error("GitHub API unavailable");
+    }, restore);
+
+    await assert.rejects(
+      runScanningImportForMcp(context, registry, {
+        source: "codeql",
+        workspaceRoot: folder.uri.fsPath,
+        rootMode: "workspace",
+      }),
+      (error: unknown) =>
+        error instanceof ScanningImportError && error.code === "scanner_failed",
+    );
+  });
+
+  test("CodeQL skips the evidence check when the current branch matches the saved config", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "dev",
+      grouping: "file",
+    });
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    let evidenceCalls = 0;
+    mock(service, "fetchCodeQLBranchAnalysisStatus", async () => {
+      evidenceCalls++;
+      return "not_analyzed";
+    }, restore);
+    mock(service, "fetchCodeQL", async () => ({
+      scope: "owner/repo",
+      branch: "dev",
+      findings: [codeqlFinding],
+    }), restore);
+    mock(service, "importScanningFindings", async () => cannedImportResult("cql-match"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "codeql",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(evidenceCalls, 0, "no evidence check when branches match");
+    assert.equal(result.branch, "dev");
+    assert.equal(result.branchFallback, undefined);
+  });
+
+  test("SonarQube falls back when the current branch is not in the project branches list", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const server = "https://sonar.example.com";
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.sonarqube`;
+    await memento.update(key, {
+      source: "sonarqube",
+      branch: "main",
+      grouping: "file",
+      sonar: { server, project: "proj", cli: false },
+    });
+    mock(context.secrets, "get", async (k: string) =>
+      k === `agendo.sonarqube:${server}` ? "sonar-token" : undefined, restore,
+    );
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchSonarQubeBranches", async () => ({
+      defaultBranch: "main",
+      branches: ["main"],
+    }), restore);
+    mock(service, "getTrackedSonarDuplications", async () => [], restore);
+    mock(service, "fetchSonarQube", async () => ({
+      scope: `${server}#proj`,
+      branch: "main",
+      findings: [],
+    }), restore);
+    mock(service, "importScanningFindings", async () => cannedImportResult("sq-fb"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "sonarqube",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(result.branch, "main", "saved config branch was used");
+    assert.ok(result.branchFallback);
+    assert.equal(result.branchFallback!.requestedBranch, "dev");
+    assert.equal(result.branchFallback!.usedBranch, "main");
+    assert.equal(result.branchFallback!.code, "scanner_branch_not_analyzed");
+  });
+
+  test("SonarQube uses the current branch when it is in the project branches list", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const server = "https://sonar.example.com";
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.sonarqube`;
+    await memento.update(key, {
+      source: "sonarqube",
+      branch: "main",
+      grouping: "file",
+      sonar: { server, project: "proj", cli: false },
+    });
+    mock(context.secrets, "get", async (k: string) =>
+      k === `agendo.sonarqube:${server}` ? "sonar-token" : undefined, restore,
+    );
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchSonarQubeBranches", async () => ({
+      defaultBranch: "main",
+      branches: ["main", "dev"],
+    }), restore);
+    mock(service, "getTrackedSonarDuplications", async () => [], restore);
+    let importedBranch: string | undefined;
+    mock(
+      service,
+      "fetchSonarQube",
+      async (
+        _server: string,
+        _project: string,
+        _token: string,
+        _request: unknown,
+        options?: { branch?: string },
+      ) => {
+        importedBranch = options?.branch;
+        return { scope: `${server}#proj`, branch: options?.branch, findings: [] };
+      },
+      restore,
+    );
+    mock(service, "importScanningFindings", async () => cannedImportResult("sq-current"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "sonarqube",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(importedBranch, "dev");
+    assert.equal(result.branch, "dev");
+    assert.equal(result.branchFallback, undefined);
+  });
+
+  test("detection unavailable falls back with branch_detection_unavailable notice", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "release",
+      grouping: "file",
+    });
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => undefined, restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchCodeQL", async () => ({
+      scope: "owner/repo",
+      branch: "release",
+      findings: [codeqlFinding],
+    }), restore);
+    mock(service, "importScanningFindings", async () => cannedImportResult("cql-nodet"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "codeql",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    assert.equal(result.branch, "release");
+    assert.ok(result.branchFallback);
+    assert.equal(result.branchFallback!.code, "branch_detection_unavailable");
+    assert.equal(result.branchFallback!.requestedBranch, undefined);
+    assert.equal(result.branchFallback!.usedBranch, "release");
+  });
+
+  test("branchFallback survives JSON serialization for the MCP wire format", async () => {
+    const descriptor = registry.getRoots()[0];
+    const folder = descriptor.folder;
+    assert.ok(folder);
+    const key = `agendo.codeScanningImportBySource.${encodeURIComponent(descriptor.id)}.codeql`;
+    await memento.update(key, {
+      source: "codeql",
+      branch: "release",
+      grouping: "file",
+    });
+    const gitBranch = require("../todos/gitBranch");
+    mock(gitBranch, "detectCurrentGitBranch", async () => "dev", restore);
+    const service = require("../todos/codeScanningService");
+    mock(service, "fetchCodeQLBranchAnalysisStatus", async () => "not_analyzed", restore);
+    mock(service, "fetchCodeQL", async () => ({
+      scope: "owner/repo",
+      branch: "release",
+      findings: [codeqlFinding],
+    }), restore);
+    mock(service, "importScanningFindings", async () => cannedImportResult("cql-ser"), restore);
+
+    const result = await runScanningImportForMcp(context, registry, {
+      source: "codeql",
+      workspaceRoot: folder.uri.fsPath,
+      rootMode: "workspace",
+    });
+
+    const wire = JSON.parse(JSON.stringify(result));
+    assert.ok(wire.branchFallback, "branchFallback present on wire");
+    assert.equal(wire.branchFallback.code, "scanner_branch_not_analyzed");
+    assert.equal(wire.branchFallback.requestedBranch, "dev");
+    assert.equal(wire.branchFallback.usedBranch, "release");
+    assert.equal(wire.branch, "release");
+  });
 });

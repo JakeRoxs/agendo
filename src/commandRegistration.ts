@@ -8,6 +8,7 @@ import { get, Settings, set, setDefault } from "./configuration";
 import { installMcpServer } from "./mcp/installServer";
 import { ScanningImportError } from "./mcp/scanningImportContract";
 import type {
+  ScanningImportBranchFallback,
   ScanningImportMcpRequest,
   ScanningImportMcpResult,
 } from "./mcp/scanningImportContract";
@@ -21,6 +22,7 @@ import type { CanvasViewer } from "./todos/canvasViewer";
 import {
   fetchCodeQL,
   fetchCodeQLBranches,
+  fetchCodeQLBranchAnalysisStatus,
   fetchSonarQube,
   fetchSonarQubeBranches,
   fetchSonarQubeCli,
@@ -41,7 +43,9 @@ import {
   fetchFossaFindings,
   fetchFossaProjectMetadata,
   fetchFossaScanEvidence,
+  FossaBranchUnavailableError,
 } from "./todos/fossaApi";
+import { detectCurrentGitBranch } from "./todos/gitBranch";
 import {
   compareVersions,
   isValidComponentVersion,
@@ -56,6 +60,7 @@ import {
 import { TodoRootRegistry, type RootContext, type TodoRootDescriptor } from "./todos/rootRegistry";
 import type { FilterService } from "./todos/filterService";
 import { LinkService } from "./todos/linkService";
+import { readScannerBranches } from "./todos/scanningBranches";
 import {
   canonicalSonarScope,
   sonarProjectFromScope,
@@ -84,11 +89,7 @@ import {
   type TodoViewScope,
 } from "./todos/todoModel";
 import type { TodoRepository } from "./todos/todoRepository";
-import {
-  getTreeNodeKey,
-  type TodoNode,
-  type TreeNode,
-} from "./todos/todoTreeProvider";
+import { getTreeNodeKey, type TreeNode } from "./todos/todoTreeProvider";
 import type { TreeStateService } from "./todos/treeStateService";
 
 /** Hardcoded FOSSA API server. Tokens are stored per project locator in
@@ -1088,11 +1089,117 @@ function selectionFromSavedConfig(
   })();
 }
 
+/** Per-source authoritative evidence for whether the scanner has an applicable
+ * analysis for a branch. Only `not_analyzed` triggers the saved-config
+ * fallback; `unknown` (auth, network, 5xx, malformed response) propagates as
+ * `scanner_failed` so an infrastructure error never silently falls back. */
+async function checkBranchEvidence(
+  source: ScanningSource,
+  workspacePath: string,
+  branch: string,
+  selection: ScanningSelection,
+): Promise<"analyzed" | "not_analyzed" | "unknown"> {
+  if (source === "fossa") {
+    if (!selection.fossa) return "unknown";
+    try {
+      await fetchFossaProjectMetadata(
+        FOSSA_SERVER,
+        selection.fossa.project,
+        selection.fossa.token,
+        undefined,
+        branch,
+      );
+      return "analyzed";
+    } catch (error) {
+      if (error instanceof FossaBranchUnavailableError) return "not_analyzed";
+      return "unknown";
+    }
+  }
+  if (source === "codeql") {
+    try {
+      return await fetchCodeQLBranchAnalysisStatus(workspacePath, branch);
+    } catch {
+      // Repository discovery, gh auth, and transport failures are not evidence
+      // that the branch has no analysis. Let the caller fail closed as a
+      // scanner error instead of falling back to the saved branch.
+      return "unknown";
+    }
+  }
+  // sonarqube: the project-branches list is the only authoritative per-branch
+  // signal available (CE exposes the main branch; EE exposes configured
+  // long-term branches). CLI configs route through the sonar CLI.
+  if (!selection.sonar) return "unknown";
+  try {
+    const branches = selection.sonar.cli
+      ? await fetchSonarQubeCliBranches(workspacePath, selection.sonar.server, selection.sonar.project)
+      : await fetchSonarQubeBranches(
+          selection.sonar.server,
+          selection.sonar.project,
+          selection.sonar.token,
+        );
+    return branches.branches.includes(branch) ? "analyzed" : "not_analyzed";
+  } catch {
+    return "unknown";
+  }
+}
+
+async function selectMcpImportBranch(
+  source: ScanningSource,
+  workspacePath: string,
+  savedBranch: string | undefined,
+  savedSelection: ScanningSelection,
+): Promise<{
+  selection: ScanningSelection;
+  branchFallback?: ScanningImportBranchFallback;
+}> {
+  const currentBranch = await detectCurrentGitBranch(workspacePath);
+  if (currentBranch === undefined) {
+    return {
+      selection: savedSelection,
+      branchFallback: {
+        usedBranch: savedBranch,
+        reason:
+          "Could not determine the workspace's current Git branch; the saved import configuration was used.",
+        code: "branch_detection_unavailable",
+      },
+    };
+  }
+  if (currentBranch === savedBranch) return { selection: savedSelection };
+
+  const evidence = await checkBranchEvidence(source, workspacePath, currentBranch, savedSelection);
+  if (evidence === "analyzed") {
+    return {
+      selection: { ...savedSelection, branch: { label: currentBranch, branch: currentBranch } },
+    };
+  }
+  if (evidence === "not_analyzed") {
+    return {
+      selection: savedSelection,
+      branchFallback: {
+        requestedBranch: currentBranch,
+        usedBranch: savedBranch,
+        reason: `The scanner has no analysis for branch "${currentBranch}"; the saved import configuration was used.`,
+        code: "scanner_branch_not_analyzed",
+      },
+    };
+  }
+  throw new ScanningImportError(
+    "scanner_failed",
+    "Scanner import failed; verify saved configuration and authentication, then retry.",
+  );
+}
+
 /**
  * Headless MCP entrypoint. The caller supplies only a source and the resolved
  * registered workspace root; configuration and credentials are read from the
  * extension's root-scoped workspaceState and SecretStorage. No UI prompts or
  * dialogs are used.
+ *
+ * Current-branch-first: the workspace's current Git branch is tried when the
+ * scanner confirms an applicable analysis exists. Branch-unavailability
+ * evidence (FOSSA typed error, CodeQL empty analyses, SonarQube branch not
+ * listed) falls back to the root's saved configuration with a structured
+ * notice. Non-branch failures propagate unchanged.
  */
 export async function runScanningImportForMcp(
   context: vscode.ExtensionContext,
@@ -1148,7 +1255,14 @@ export async function runScanningImportForMcp(
     );
   }
 
-  const selection = await selectionFromSavedConfig(savedConfig.value, context);
+  const savedSelection = await selectionFromSavedConfig(savedConfig.value, context);
+  const { selection, branchFallback } = await selectMcpImportBranch(
+    request.source,
+    descriptor.folder.uri.fsPath,
+    savedConfig.value.branch,
+    savedSelection,
+  );
+
   let execution: Awaited<ReturnType<typeof executeScanningImport>>;
   try {
     execution = await executeScanningImport(
@@ -1167,14 +1281,16 @@ export async function runScanningImportForMcp(
     );
   }
 
+  // Persist the unchanged saved configuration; the current-branch selection is
+  // never written back.
   await context.workspaceState.update(savedConfig.key, savedConfig.value);
-  const { result, scan } = execution;
+  const { result } = execution;
   const outcomes = result.outcomes.slice(0, MAX_MCP_SCANNING_OUTCOMES);
+  const usedBranch = selection.branch.branch;
   return {
     source: request.source,
-    ...(scan.branch ?? savedConfig.value.branch
-      ? { branch: scan.branch ?? savedConfig.value.branch }
-      : {}),
+    ...(usedBranch !== undefined ? { branch: usedBranch } : {}),
+    ...(branchFallback ? { branchFallback } : {}),
     created: result.created,
     updated: result.updated,
     refreshed: result.refreshed,
@@ -1527,14 +1643,26 @@ async function readTodoScanningProvenance(todo: Todo): Promise<ScanningProvenanc
     return undefined;
   }
   try {
-    const content = await vscode.workspace.fs.readFile(todo.uri);
-    const provenance = readScanningProvenance(Buffer.from(content).toString("utf8"));
+    const bytes = await vscode.workspace.fs.readFile(todo.uri);
+    const content = Buffer.from(bytes).toString("utf8");
+    const provenance = readScanningProvenance(content);
     if (!provenance) {
       vscode.window.showErrorMessage(
         `Todo ${todo.id} has no scanner provenance. Re-import the original scope and grouping to update it.`,
       );
+      return undefined;
     }
-    return provenance;
+    const branches = readScannerBranches(content, provenance);
+    if (!branches || branches.length < 2) return provenance;
+    const selected = await vscode.window.showQuickPick(
+      branches.map(({ snapshot }) => ({
+        label: snapshot.branch ?? "Default branch (implicit)",
+        description: snapshot.revision,
+        provenance: { ...provenance, branch: snapshot.branch, revision: snapshot.revision },
+      })),
+      { placeHolder: `Select the branch to refresh for ${todo.id}` },
+    );
+    return selected?.provenance;
   } catch (error) {
     vscode.window.showErrorMessage(
       `Cannot refresh ${todo.id}: ${error instanceof Error ? error.message : "invalid provenance"}. Re-import the original scope and grouping instead.`,
@@ -2015,10 +2143,10 @@ function resolveFromTreeNode(
     return undefined;
   }
   const node = arg as TreeNode;
-  if (node.kind !== "todo") {
+  if (node.kind !== "todo" && node.kind !== "dependency") {
     return undefined;
   }
-  const selectedTodo = (node as TodoNode).todo;
+  const selectedTodo = node.todo;
   const activeMember = services.repository.getTodos().some(
     (t) => t.uri.toString() === selectedTodo.uri.toString(),
   );
@@ -3035,8 +3163,8 @@ function resolveBoardTodo(arg: unknown, todos: readonly Todo[]): Todo | undefine
 export function resolveTodo(arg: unknown): Todo | undefined {
   if (arg && typeof arg === "object" && "kind" in arg) {
     const node = arg as TreeNode;
-    if (node.kind === "todo") {
-      return (node as TodoNode).todo;
+    if (node.kind === "todo" || node.kind === "dependency") {
+      return node.todo;
     }
   }
   return undefined;

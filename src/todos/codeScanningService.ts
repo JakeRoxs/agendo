@@ -33,6 +33,16 @@ import {
   writeScanningProvenance,
 } from "./scanningSnapshot";
 import {
+  branchFindingDispositions,
+  consolidatedScanningTarget,
+  isBranchConsolidated,
+  readScannerBranches,
+  scannerBranchKey,
+  serializeScannerBranches,
+  type BranchFindingDispositionKind,
+  type ScannerBranchRecord,
+} from "./scanningBranches";
+import {
   buildFileName,
   codeScanningBase,
   getTodoSource,
@@ -253,7 +263,10 @@ function todoSections(lines: string[]) {
       closeSection(index);
     }
     if (evidence) {
-      if (trimmed === END) evidence = false;
+      // The consolidated splice can concatenate the branch block's closing
+      // "-->" with the evidence-end marker, so the marker is not always on a
+      // line of its own. Match it as a suffix rather than an exact line.
+      if (trimmed.endsWith(END)) evidence = false;
       continue;
     }
     const inFence = Boolean(fence);
@@ -529,6 +542,10 @@ function reconcileCriteria(
     return line;
   }).join(eol).trim();
 
+  // Compare criteria BEFORE restoring missing gates so the importer's own
+  // gate restoration doesn't count as a user criteria edit.
+  const criteriaChanged = otherCriteria.trim() !== humanCriteria;
+
   // Restore generated gates if a user or older template removed either one.
   const missingGates: string[] = [];
   if (!scanGateSeen) {
@@ -546,11 +563,20 @@ function reconcileCriteria(
     legacyUnknown: legacyMissing.filter((finding) => !finding.cleared).length,
     scanPending,
     otherCriteriaPending,
-    criteriaChanged: otherCriteria.trim() !== humanCriteria,
-    findingsChanged: !block || !isDeepStrictEqual(
-      block[0].split(/\r?\n/).filter((line) => FINDING_ENTRY_RE.test(line)),
-      findingRows,
-    ),
+    criteriaChanged,
+    findingsChanged: (() => {
+      if (!block) return true;
+      const storedRows = block[0].split(/\r?\n/).filter((line) => FINDING_ENTRY_RE.test(line));
+      const equal = isDeepStrictEqual(storedRows, findingRows);
+      if (!equal && storedRows.length > 0) {
+        for (let i = 0; i < Math.max(storedRows.length, findingRows.length); i++) {
+          if (storedRows[i] !== findingRows[i]) {
+            break;
+          }
+        }
+      }
+      return !equal;
+    })(),
   };
 }
 
@@ -740,7 +766,7 @@ export async function fetchCodeQL(
   );
   const scope = repoOutput.trim();
   if (!/^[\w.-]+\/[\w.-]+$/.test(scope)) {
-    throw new Error("Unable to determine the GitHub repository from gh.");
+    throw new TypeError("Unable to determine the GitHub repository from gh.");
   }
 
   const fetchAlerts = async (state: string): Promise<ScanningFinding[]> => {
@@ -806,6 +832,56 @@ export async function fetchCodeQL(
     ...(branch ? { branch } : {}),
     findings: [...findingsById.values()],
   };
+}
+
+/** Authoritative per-branch evidence for the current-branch-first import path.
+ *
+ * `GET /repos/{owner}/{repo}/code-scanning/analyses?ref=refs/heads/<branch>`
+ * enumerates the scanner's own analysis records for a ref. A 200 response
+ * with zero analyses is definitive: the scanner has never analyzed that ref,
+ * which is the branch-unavailability evidence needed to fall back to the root's
+ * saved configuration. Any other failure (403, 404 on the repository, 5xx,
+ * transport error) is NOT branch evidence and must propagate so the caller can
+ * report `scanner_failed` rather than silently falling back on an infra error.
+ *
+ * Note: the alerts endpoint cannot serve this role — zero alerts do not prove
+ * the absence of a scan.
+ */
+export type CodeQLBranchAnalysisStatus = "analyzed" | "not_analyzed" | "unknown";
+
+export async function fetchCodeQLBranchAnalysisStatus(
+  cwd: string,
+  branch: string,
+  run: GitHubRunner = runGitHub,
+): Promise<CodeQLBranchAnalysisStatus> {
+  const { stdout: repoOutput } = await run(
+    ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+    { cwd, timeout: 30_000 },
+  );
+  const scope = repoOutput.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(scope)) {
+    throw new TypeError("Unable to determine the GitHub repository from gh.");
+  }
+  const query = new URLSearchParams({
+    ref: `refs/heads/${branch}`,
+    tool_name: "CodeQL",
+    per_page: "1",
+  });
+  try {
+    const { stdout } = await run(
+      ["api", `repos/${scope}/code-scanning/analyses?${query}`],
+      { cwd, timeout: 30_000 },
+    );
+    const analyses = JSON.parse(stdout) as unknown;
+    if (!Array.isArray(analyses)) {
+      throw new TypeError("Unexpected GitHub code-scanning analyses response.");
+    }
+    return analyses.length > 0 ? "analyzed" : "not_analyzed";
+  } catch {
+    // gh exits non-zero on 403/404/5xx and transport failures; none of those
+    // is authoritative branch-unavailability evidence.
+    return "unknown";
+  }
 }
 
 type SonarCliRunner = (args: string[], cwd: string) => Promise<string>;
@@ -1229,20 +1305,23 @@ export async function getTrackedSonarDuplications(
     const fields = todo.frontmatter;
     if (getTodoSource(todo) !== "sonarqube" ||
         !scopeMatches(fields.scan_scope, scope, "sonarqube") ||
-        fields.scan_grouping !== grouping || fields.scan_branch !== branch ||
+        fields.scan_grouping !== grouping ||
         (target !== undefined && fields.scan_target !== target)) {
       continue;
     }
     const content = await readText(todo.uri);
     const provenance = readScanningProvenance(content);
     if (!provenance) continue;
-    const start = content.indexOf(START);
-    const end = content.indexOf(END, start);
-    const owned = start >= 0 && end > start ? content.slice(start, end) : "";
-    const snapshot = readScanningSnapshot(owned, provenance);
-    for (const { returned: _returned, ...finding } of snapshot?.findings ?? []) {
+    // Consolidated todos keep every branch lane in the additive sidecar and
+    // the frontmatter branch is only the most recently imported lane.
+    // Duplication state and issue references are branch-scoped, so exactly
+    // one lane may contribute tracked duplications: the lane for the branch
+    // being refreshed. Another lane's evidence never leaks into this refresh.
+    const lane = trackedLaneSnapshot(content, provenance, branch);
+    if (!lane) continue;
+    for (const { returned: _returned, ...finding } of lane.findings) {
       if (finding.rule !== DUPLICATION_RULE || !finding.path) continue;
-      const rule = snapshot?.rules.find((entry) => entry.id === finding.rule);
+      const rule = lane.rules.find((entry) => entry.id === finding.rule);
       tracked.set(finding.path, {
         ...finding,
         ruleTitle: rule?.title,
@@ -1251,6 +1330,33 @@ export async function getTrackedSonarDuplications(
     }
   }
   return [...tracked.values()];
+}
+
+/**
+ * Selects the snapshot whose evidence governs one refresh of a SonarQube todo.
+ *
+ * Consolidated todos carry every branch lane in the `agendo:scan-branches`
+ * sidecar, so the frontmatter branch only identifies the most recently
+ * imported lane. The requested lane is looked up by its own branch value; a
+ * missing lane means that branch has never been tracked for this file and no
+ * duplication evidence is available for it. Pre-consolidation todos keep their
+ * single lane in the v1 snapshot block and fall back to it.
+ */
+function trackedLaneSnapshot(
+  content: string,
+  provenance: ScanningProvenance,
+  branch: string | undefined,
+): ScanningSnapshot | undefined {
+  const lanes = readScannerBranches(content, provenance);
+  if (lanes) {
+    return lanes.find((lane) => lane.snapshot.branch === branch)?.snapshot;
+  }
+  // Legacy v1 todo (no sidecar): its single lane is the frontmatter branch.
+  if (provenance.branch !== branch) return undefined;
+  const start = content.indexOf(START);
+  const end = content.indexOf(END, start);
+  const owned = start >= 0 && end > start ? content.slice(start, end) : "";
+  return readScanningSnapshot(owned, provenance);
 }
 
 async function checkDuplicationMetrics(
@@ -1408,6 +1514,8 @@ interface ImportGroupWrite {
   autoBacklogged?: boolean;
   /** Sanitized per-todo outcome for the shared MCP import contract. */
   outcome?: ScanningTodoImportOutcome;
+  /** True when the v1 render detected a user criteria edit. */
+  criteriaChanged?: boolean;
 }
 
 /** Finding state counts derived from a reconciled snapshot, sanitized for the wire contract. */
@@ -1692,6 +1800,16 @@ function isEvidenceOnlyChange(
   );
 }
 
+/**
+ * Older imports persisted an empty `clearedIds` array; the current reconciler
+ * omits the key entirely when nothing was cleared. Normalizing both sides of
+ * the change comparison keeps a semantically empty clearance set from being
+ * reported as a material change forever.
+ */
+function normalizeSnapshotClearedIds(snapshot: ScanningSnapshot): ScanningSnapshot {
+  return { ...snapshot, clearedIds: snapshot.clearedIds ?? [] };
+}
+
 /** Persists the reconciled snapshot, preserving the previous retrieval
  * timestamp when the change is evidence-only or not material. */
 function persistSnapshot(
@@ -1753,6 +1871,11 @@ interface ExistingImportGroupParams {
   evidenceOnlyHint: boolean;
   /** True when the established clearedIds set differs from the prior import. */
   clearedIdsChanged: boolean;
+  /** Cross-lane dispositions from the consolidated aggregate. Overrides the
+   * lane-only counts for the lifecycle decision on multi-lane imports so
+   * `resolveImportStatus`, `computeCompletionState`, the work log, and the
+   * outcome all agree with the aggregate before `planTransition` runs. */
+  consolidatedCounts?: ConsolidatedCounts;
 }
 
 function processExistingImportGroup({
@@ -1771,17 +1894,30 @@ function processExistingImportGroup({
   allIgnored,
   evidenceOnlyHint,
   clearedIdsChanged,
+  consolidatedCounts,
 }: ExistingImportGroupParams): ImportGroupWrite {
   const { source, grouping } = context.provenance;
-  const { resolved, ignored, open, unknown, clearedByAbsence } = importFindingCounts(snapshot, gate, priorCleared);
+  const {
+    resolved,
+    ignored,
+    open: laneOpen,
+    unknown: laneUnknown,
+    clearedByAbsence,
+  } = importFindingCounts(snapshot, gate, priorCleared);
+  // On multi-lane imports the consolidated aggregate is the authority for the
+  // blocking dispositions; the lane-only counts can miss an open, unknown, or
+  // ignored finding tracked on another branch.
+  const open = consolidatedCounts?.open ?? laneOpen;
+  const effectiveAllIgnored = consolidatedCounts?.allIgnored ?? allIgnored;
   const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot, gate, priorCleared);
   let cleared = clearedByAbsence;
-  let remainingUnknown = unknown;
+  let remainingUnknown = laneUnknown;
   let scanPending = false;
   let otherCriteriaPending = false;
   let criteriaChanged = false;
   let findingsChecklistChanged = false;
-  const resetVerification = newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
+  const resetVerification =
+    newlyUnresolved || (todo.status === "completed" && open + laneUnknown > 0);
   const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
     const reconciled = reconcileCriteria(criteria, snapshot, resetVerification, gate, priorCleared);
     cleared += reconciled.legacyCleared;
@@ -1792,6 +1928,11 @@ function processExistingImportGroup({
     findingsChecklistChanged = reconciled.findingsChanged;
     return reconciled.content;
   });
+  // A sibling lane's unknown or incomplete findings block auto-completion even
+  // when the refreshed lane cleared; honor the cross-lane unknown count.
+  if (consolidatedCounts && consolidatedCounts.unknown > remainingUnknown) {
+    remainingUnknown = consolidatedCounts.unknown;
+  }
   const { allResolved, canComplete } = computeCompletionState(
     resolved,
     cleared,
@@ -1803,10 +1944,10 @@ function processExistingImportGroup({
   // Auto-backlog wins over completion: a group whose only remaining findings
   // are explicitly ignored has no actionable work, even for a completed todo.
   // A cancelled todo stays cancelled regardless of scanner disposition.
-  const status = resolveImportStatus(todo.status, canComplete, open, allIgnored);
+  const status = resolveImportStatus(todo.status, canComplete, open, effectiveAllIgnored);
   const review = !canComplete;
   const summary = importGroupSummary(resolved, ignored, open, remainingUnknown, cleared);
-  const nextStep = importNextStep(status, allResolved, otherCriteriaPending, allIgnored);
+  const nextStep = importNextStep(status, allResolved, otherCriteriaPending, effectiveAllIgnored);
   const nextStepChanged = scannerNextStep(before) !== nextStep;
   const statusChange = status !== todo.status ? ` Status changed to ${status}.` : "";
   const updated = updateImportedGroup(withCriteria, source, grouping, key, alerts, previous);
@@ -1814,7 +1955,7 @@ function processExistingImportGroup({
   const reviewRequiredChanged = todo.frontmatter.scan_review_required !== review;
   // Record the backlog reason once per todo file; later refreshes of an
   // already-backlogged todo must not duplicate it.
-  const backlogReason = computeBacklogReason(allIgnored, status, todo.status, before);
+  const backlogReason = computeBacklogReason(effectiveAllIgnored, status, todo.status, before);
   // Evidence-only suppression is a hint from the caller; confirm nothing beyond
   // scan evidence changed before skipping Work Log and Resume-context rewrites.
   // A gate flip that establishes or changes clearance changes the derived
@@ -1881,6 +2022,7 @@ function processExistingImportGroup({
     autoCompleted,
     reopened,
     autoBacklogged,
+    criteriaChanged,
     outcome: {
       todoId: todo.id,
       findingCounts: { resolved, ignored, open, unknown: remainingUnknown, clearedByAbsence: cleared },
@@ -2021,13 +2163,15 @@ async function processImportGroup(
     !previous ||
     // Compare the persisted JSON shape, ignoring key order and scanner timestamps.
     !isDeepStrictEqual(
-      previous,
-      JSON.parse(
-        JSON.stringify({
-          ...snapshot,
-          retrievedAt: previous.retrievedAt,
-          analyzedAt: previous.analyzedAt,
-        }),
+      normalizeSnapshotClearedIds(previous),
+      normalizeSnapshotClearedIds(
+        JSON.parse(
+          JSON.stringify({
+            ...snapshot,
+            retrievedAt: previous.retrievedAt,
+            analyzedAt: previous.analyzedAt,
+          }),
+        ),
       ),
     );
   // A gate flip (closed -> open) can change established clearance without any
@@ -2351,6 +2495,20 @@ function filterResolvedSonarQubeFindings(
   }
 }
 
+/** Parameters for a single scanner import run. All context is bundled so the
+ * consolidated path stays under the parameter-count limit and callers can pass
+ * one options object. */
+type ImportRequest = {
+  config: ConfigService;
+  repository: TodoRepository;
+  source: ScanningSource;
+  scope: string;
+  findings: ScanningFinding[];
+  grouping: ScanningGrouping;
+  options: ScanningImportOptions;
+  root: vscode.Uri;
+};
+
 type ScanningImportOptions = {
   target?: string;
   branch?: string;
@@ -2430,6 +2588,11 @@ export async function importScanningFindings(
   options: ScanningImportOptions = {},
 ): Promise<ScanningImportResult> {
   const root = validateImportRequest(config, source, scope, grouping, options);
+  if (isBranchConsolidated(source, grouping)) {
+    return importConsolidatedScanningFindings({
+      config, repository, source, scope, findings, grouping, options, root,
+    });
+  }
   await repository.refresh();
   const existing = repository.getTodos();
   // URL-free provenance: canonicalize the SonarQube scope before any matching
@@ -2498,6 +2661,831 @@ export async function importScanningFindings(
       label: key,
     });
   }
+  await preflightWrites(writes);
+  if (options.isCancellationRequested?.()) throw new ScanningImportCancelledError();
+  if (writes.length) options.onWriting?.();
+  await writeImportResults(writes, root, source);
+  if (result.created) {
+    await config.writeConfigFile({ force: true });
+    await config.applyGitignore({ force: true });
+  }
+  await repository.refresh();
+  return result;
+}
+
+// --- Consolidated branch import (CodeQL/SonarQube file, FOSSA package) -----
+
+function stableFindingIdentity(source: ScanningSource, finding: ScanningFinding): string {
+  return source === "fossa" ? `${finding.id}@${finding.path}` : finding.id;
+}
+
+const DISPOSITION_SEVERITY: Record<BranchFindingDispositionKind, number> = {
+  open: 0,
+  unknown: 1,
+  resolved: 2,
+  cleared: 3,
+  ignored: 4,
+};
+
+interface ConsolidatedAggregate {
+  status: Todo["status"];
+  canComplete: boolean;
+  materialChange: boolean;
+  reviewRequired: boolean;
+  autoCompleted: boolean;
+  reopened: boolean;
+  autoBacklogged: boolean;
+  action: ScanningTodoImportOutcome["lifecycle"]["action"];
+  statusChange: string;
+  anyOpen: boolean;
+  anyUnknown: boolean;
+  anyIncomplete: boolean;
+  /** Raw presence of any ignored disposition across lanes, regardless of
+   * siblings. The backlog rule keys on this, not `allIgnored` (every lane). */
+  hasIgnored: boolean;
+  allIgnored: boolean;
+  allClear: boolean;
+}
+
+/** Cross-lane dispositions the v1 lifecycle path must honor so its status,
+ * criteria, work log, and outcome agree with the consolidated aggregate. */
+interface ConsolidatedCounts {
+  open: number;
+  unknown: number;
+  allIgnored: boolean;
+}
+
+/** First Markdown H1 heading text from a rendered todo, or undefined. */
+function firstHeadingTitle(content: string): string | undefined {
+  return content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.startsWith("# "))
+    ?.slice(2)
+    .trim() || undefined;
+}
+
+/** Normalized import groups, existing todos indexed by target, and the set of
+ * targets to process (incoming groups plus existing todos whose tracked lanes
+ * include the incoming branch). */
+interface ConsolidatedImportSetup {
+  canonicalScope: string;
+  groups: Map<string, ScanningFinding[]>;
+  existingByTarget: Map<string, Todo[]>;
+  targetsToProcess: Set<string>;
+}
+
+/** Normalize raw scanner groups into canonical consolidated target keys. */
+function normalizeImportGroups(
+  rawGroups: Map<string, ScanningFinding[]>,
+  source: ScanningSource,
+  grouping: ScanningGrouping,
+): Map<string, ScanningFinding[]> {
+  const groups = new Map<string, ScanningFinding[]>();
+  for (const [rawKey, groupFindings] of rawGroups) {
+    const normalizedKey = consolidatedScanningTarget(source, grouping, rawKey);
+    const group = groups.get(normalizedKey) ?? [];
+    group.push(...groupFindings);
+    groups.set(normalizedKey, group);
+  }
+  return groups;
+}
+
+/** Index existing scanner todos by their normalized consolidated target. */
+function indexExistingTodosByTarget(
+  existing: Todo[],
+  source: ScanningSource,
+  grouping: ScanningGrouping,
+  canonicalScope: string,
+): Map<string, Todo[]> {
+  const existingByTarget = new Map<string, Todo[]>();
+  for (const todo of existing) {
+    if (getTodoSource(todo) !== source) continue;
+    if (!scopeMatches(todo.frontmatter.scan_scope, canonicalScope, source)) continue;
+    if (todo.frontmatter.scan_grouping !== grouping) continue;
+    const target = todo.frontmatter.scan_target;
+    if (typeof target !== "string") continue;
+    const normalizedStored = consolidatedScanningTarget(source, grouping, target);
+    const list = existingByTarget.get(normalizedStored) ?? [];
+    list.push(todo);
+    existingByTarget.set(normalizedStored, list);
+  }
+  return existingByTarget;
+}
+
+/** Throw when more than one scanner todo matches the same normalized target. */
+function assertUniqueTargets(
+  existingByTarget: Map<string, Todo[]>,
+  source: ScanningSource,
+  grouping: ScanningGrouping,
+): void {
+  for (const [target, todos] of existingByTarget) {
+    if (todos.length > 1) {
+      throw new Error(
+        `Multiple scanner todos match ${source} ${grouping} target "${target}": ` +
+        `${todos.map(t => t.id).join(", ")}. Reconcile them manually before importing.`,
+      );
+    }
+  }
+}
+
+/** Expand the target set with existing todos whose tracked lanes include the
+ * incoming branch, so a subsequent verified scan can clear a previously
+ * incomplete lane. The current result's clearance gate decides that. */
+async function collectTrackedTargets(
+  existingByTarget: Map<string, Todo[]>,
+  groups: Map<string, ScanningFinding[]>,
+  incomingLaneKey: string,
+  source: ScanningSource,
+  grouping: ScanningGrouping,
+): Promise<Set<string>> {
+  const targetsToProcess = new Set<string>(groups.keys());
+  for (const [target, todos] of existingByTarget) {
+    if (targetsToProcess.has(target)) continue;
+    const todo = todos[0];
+    const before = await readText(todo.uri);
+    const provenance = readScanningProvenance(before);
+    if (!provenance) continue;
+    let records = readScannerBranches(before, provenance);
+    if (!records) {
+      // Legacy v1 todo (no branch block): its single lane is the default lane.
+      const owned = before.slice(before.indexOf(START), before.indexOf(END) + END.length);
+      const v1Snapshot = readScanningSnapshot(owned, provenance);
+      if (v1Snapshot) {
+        records = [{ snapshot: { ...v1Snapshot, target: consolidatedScanningTarget(source, grouping, v1Snapshot.target) } }];
+      }
+    }
+    if (!records) continue;
+    const trackedLaneKeys = new Set(records.map(r => scannerBranchKey(r.snapshot.branch)));
+    if (!trackedLaneKeys.has(incomingLaneKey)) continue;
+    targetsToProcess.add(target);
+  }
+  return targetsToProcess;
+}
+
+async function prepareConsolidatedImport(
+  source: ScanningSource,
+  grouping: ScanningGrouping,
+  scope: string,
+  findings: ScanningFinding[],
+  existing: Todo[],
+  incomingLaneKey: string,
+): Promise<ConsolidatedImportSetup> {
+  const canonicalScope = source === "sonarqube" ? canonicalSonarScope(scope) ?? scope : scope;
+  const groups = normalizeImportGroups(groupImportFindings(findings, grouping, source), source, grouping);
+  const existingByTarget = indexExistingTodosByTarget(existing, source, grouping, canonicalScope);
+  assertUniqueTargets(existingByTarget, source, grouping);
+  // Retain terminal observations for an existing file todo, even on a new
+  // branch. A resolved-only result for an untracked file isn't new work.
+  if (source === "sonarqube") {
+    filterResolvedSonarQubeFindings(groups, new Set(existingByTarget.keys()));
+  }
+  const targetsToProcess = await collectTrackedTargets(existingByTarget, groups, incomingLaneKey, source, grouping);
+  return { canonicalScope, groups, existingByTarget, targetsToProcess };
+}
+
+/** Baseline read for one existing consolidated todo: file content, provenance,
+ * branch records (with the legacy v1 fallback), and the preserved title. */
+async function readConsolidatedBaseline(
+  todo: Todo,
+  source: ScanningSource,
+  grouping: ScanningGrouping,
+): Promise<{
+  before: string;
+  records: ScannerBranchRecord[] | undefined;
+  originalTitle: string | undefined;
+}> {
+  const before = await readText(todo.uri);
+  const provenance = readScanningProvenance(before);
+  if (!provenance) throw new Error(`Todo ${todo.id} has no scanner provenance.`);
+  let records = readScannerBranches(before, provenance);
+  if (!records) {
+    const owned = before.slice(before.indexOf(START), before.indexOf(END) + END.length);
+    const v1Snapshot = readScanningSnapshot(owned, provenance);
+    if (v1Snapshot) {
+      records = [{ snapshot: { ...v1Snapshot, target: consolidatedScanningTarget(source, grouping, v1Snapshot.target) } }];
+    }
+  }
+  return { before, records, originalTitle: firstHeadingTitle(before) };
+}
+
+/** Gate, clearance, change detection, and persisted snapshot for one lane. */
+interface LaneSnapshotResult {
+  laneProvenance: ScanningProvenance;
+  gate: ClearanceGate;
+  priorCleared: Set<string>;
+  clearedIds: string[];
+  laneSnapshot: ScanningSnapshot;
+  changes: FindingChanges;
+  changed: boolean;
+  clearedIdsChanged: boolean;
+  evidenceOnlyChange: boolean;
+  persistedSnapshot: ScanningSnapshot;
+}
+
+function resolveLaneSnapshot(input: {
+  source: ScanningSource;
+  canonicalScope: string;
+  grouping: ScanningGrouping;
+  target: string;
+  incomingBranch: string | undefined;
+  incomingRecord: ScannerBranchRecord | undefined;
+  groupFindings: ScanningFinding[];
+  todo: Todo | undefined;
+  options: ScanningImportOptions;
+}): LaneSnapshotResult {
+  const laneProvenance: ScanningProvenance = {
+    source: input.source, scope: input.canonicalScope, grouping: input.grouping, target: input.target,
+    ...(input.incomingBranch !== undefined ? { branch: input.incomingBranch } : {}),
+    ...(input.options.revision !== undefined ? { revision: input.options.revision } : {}),
+  };
+  const { snapshot: reconciled, changes } = reconcileScanningSnapshot(
+    laneProvenance,
+    input.incomingRecord?.snapshot,
+    input.groupFindings,
+    input.todo !== undefined,
+    new Date().toISOString(),
+    {
+      analysisBranch: input.options.analysisBranch,
+      analyzedAt: input.options.analyzedAt,
+      ...(input.options.scan ? { scan: input.options.scan } : {}),
+    },
+  );
+  const gate = resolveClearanceGate({
+    source: input.source,
+    incomplete: input.options.incomplete,
+    previous: input.incomingRecord?.snapshot,
+    todo: input.todo,
+    scan: input.options.scan,
+    revision: input.options.revision,
+    priorScan: input.incomingRecord?.snapshot?.scanEvidence
+      ? { scanId: input.incomingRecord.snapshot.scanEvidence.scanId, scannedAt: input.incomingRecord.snapshot.scanEvidence.scannedAt }
+      : undefined,
+  });
+  const priorCleared = new Set(input.incomingRecord?.snapshot?.clearedIds ?? []);
+  const clearedIds = deriveClearedIds(gate, reconciled, priorCleared);
+  const laneSnapshot = clearedIds.length ? { ...reconciled, clearedIds } : reconciled;
+  // Mirror v1 change detection exactly.
+  const previousSnapshot = input.incomingRecord?.snapshot;
+  const changed = !previousSnapshot || !isDeepStrictEqual(
+    normalizeSnapshotClearedIds(previousSnapshot),
+    normalizeSnapshotClearedIds(JSON.parse(JSON.stringify({
+      ...laneSnapshot,
+      retrievedAt: previousSnapshot.retrievedAt,
+      analyzedAt: previousSnapshot.analyzedAt,
+    }))),
+  );
+  const clearedIdsChanged = !isDeepStrictEqual(clearedIds, previousSnapshot?.clearedIds ?? []);
+  const evidenceOnlyChange = isEvidenceOnlyChange(changed, changes, clearedIdsChanged);
+  const persistedSnapshot = persistSnapshot(previousSnapshot, changed, evidenceOnlyChange, laneSnapshot);
+  return { laneProvenance, gate, priorCleared, clearedIds, laneSnapshot, changes, changed, clearedIdsChanged, evidenceOnlyChange, persistedSnapshot };
+}
+
+/** The cross-lane aggregate with the v1 lifecycle correction applied. For a
+ * new todo the aggregate is the created-todo form; for an existing todo the
+ * corrected status replaces the aggregate's own classification. */
+/** Apply the v1 lifecycle correction to the raw cross-lane aggregate. The
+ * sibling module classifies `resolved: undefined` as "open" while v1 counts it
+ * as "unknown"; v1's counts win so the two agree. For multi-lane imports the
+ * aggregate's cross-lane classification is authoritative for `anyOpen`. */
+function resolveCorrectedStatus(
+  aggregateRaw: ConsolidatedAggregate,
+  v1AnyUnknown: boolean,
+  v1CurrentStatus: Todo["status"],
+  effectiveAnyOpen: boolean,
+): Todo["status"] {
+  if (effectiveAnyOpen || v1AnyUnknown || aggregateRaw.anyIncomplete) {
+    if (v1CurrentStatus === "completed") return "in-progress";
+    if (v1CurrentStatus === "backlogged" && effectiveAnyOpen) return "pending";
+    return v1CurrentStatus;
+  }
+  if (aggregateRaw.allIgnored) return "backlogged";
+  if (aggregateRaw.allClear) return "completed";
+  return v1CurrentStatus;
+}
+
+function deriveConsolidatedAggregate(input: {
+  aggregateRaw: ConsolidatedAggregate;
+  counts: { open: number; unknown: number };
+  v1CurrentStatus: Todo["status"];
+  multiLane: boolean;
+  isNew: boolean;
+}): ConsolidatedAggregate {
+  const { aggregateRaw, counts, v1CurrentStatus, multiLane, isNew } = input;
+  const effectiveAnyOpen = multiLane ? aggregateRaw.anyOpen : counts.open > 0;
+  const v1AnyUnknown = counts.unknown > 0;
+  const correctedStatus = resolveCorrectedStatus(
+    aggregateRaw,
+    v1AnyUnknown,
+    v1CurrentStatus,
+    effectiveAnyOpen,
+  );
+  if (isNew) {
+    return {
+      ...aggregateRaw,
+      status: aggregateRaw.allIgnored ? "backlogged" : "pending",
+      canComplete: false,
+      reviewRequired: true,
+      autoCompleted: false,
+      reopened: false,
+      autoBacklogged: aggregateRaw.allIgnored,
+      action: "created",
+      statusChange: "",
+      materialChange: true,
+    };
+  }
+  return {
+    ...aggregateRaw,
+    anyOpen: effectiveAnyOpen,
+    anyUnknown: v1AnyUnknown,
+    status: correctedStatus,
+    canComplete: correctedStatus === "completed",
+    autoCompleted: correctedStatus === "completed" && v1CurrentStatus !== "completed",
+    reopened: (correctedStatus === "in-progress") && (v1CurrentStatus === "completed" || v1CurrentStatus === "backlogged"),
+    autoBacklogged: correctedStatus === "backlogged" && v1CurrentStatus !== "backlogged",
+    materialChange: correctedStatus !== v1CurrentStatus,
+  };
+}
+
+/** Cross-lane blocking dispositions for the v1 lifecycle path. Only defined
+ * for multi-lane imports; otherwise the lane-only counts govern. */
+function consolidatedCountsFor(
+  aggregateRaw: ConsolidatedAggregate,
+  multiLane: boolean,
+): ConsolidatedCounts | undefined {
+  if (!multiLane) return undefined;
+  return {
+    open: aggregateRaw.anyOpen ? 1 : 0,
+    unknown: aggregateRaw.anyUnknown || aggregateRaw.anyIncomplete ? 1 : 0,
+    allIgnored:
+      aggregateRaw.hasIgnored &&
+      !aggregateRaw.anyOpen &&
+      !aggregateRaw.anyUnknown &&
+      !aggregateRaw.anyIncomplete,
+  };
+}
+
+/** Splice the branch block and consolidated checklist into the v1 render, then
+ * apply the consolidated change-detection and no-op refresh overrides. */
+function applyConsolidatedPostProcessing(
+  write: ImportGroupWrite,
+  input: {
+    allRecords: ScannerBranchRecord[];
+    source: ScanningSource;
+    changed: boolean;
+    clearedIdsChanged: boolean;
+    aggregate: ConsolidatedAggregate;
+    wasLegacy: boolean;
+    originalTitle: string | undefined;
+  },
+): ImportGroupWrite {
+  let content = write.after;
+  // Strip any stale branch container from a prior consolidated import before
+  // splicing the fresh one (v1 render preserves the old evidence block).
+  content = content.replace(/<!-- agendo:scan-branches\r?\n[\s\S]*?\r?\n-->/g, "");
+  const branchBlock = serializeScannerBranches(input.allRecords);
+  content = content.replace(END, branchBlock + END);
+  if (input.allRecords.length > 1) {
+    const consolidatedChecklist = consolidatedFindingsChecklist(input.allRecords, input.source);
+    content = content.replace(FINDINGS_BLOCK, consolidatedChecklist.trimEnd());
+  }
+  // When the consolidated splice is a no-op (block identical to what v1
+  // rendered), don't mark the write as changed. This prevents spurious
+  // updates on single-lane imports where nothing actually changed.
+  const spliceChanged = content !== write.after;
+  // Only propagate aggregate lifecycle changes for multi-lane imports; for
+  // single-lane imports v1 is the authority and its change detection is
+  // sufficient.
+  const propagateAggregate = input.allRecords.length > 1;
+  const noOpRefresh =
+    !input.changed && !input.clearedIdsChanged && !input.aggregate.materialChange && !input.wasLegacy && !propagateAggregate;
+  const result: ImportGroupWrite = {
+    ...write,
+    after: content,
+    changed: write.changed
+      || (propagateAggregate && input.aggregate.materialChange)
+      || input.wasLegacy
+      || (spliceChanged && !noOpRefresh && (propagateAggregate || input.aggregate.materialChange || input.wasLegacy)),
+  };
+  if (noOpRefresh && !result.criteriaChanged && result.outcome?.lifecycle?.action === "updated") {
+    result.outcome = {
+      ...result.outcome,
+      lifecycle: { ...result.outcome.lifecycle, action: "refreshed" },
+    };
+  }
+  if (input.originalTitle !== undefined) {
+    result.after = result.after.replace(/^# .+$/m, `# ${text(input.originalTitle)}`);
+  }
+  return result;
+}
+
+/** All lane records flattened into per-finding disposition observations. */
+function allDispositions(
+  records: ScannerBranchRecord[],
+): { finding: ScanningFinding; disposition: BranchFindingDispositionKind }[] {
+  return records.flatMap((record) => branchFindingDispositions(record));
+}
+
+/** True when any lane record carries the given finding disposition. */
+function hasAnyDisposition(
+  records: ScannerBranchRecord[],
+  kind: BranchFindingDispositionKind,
+): boolean {
+  return allDispositions(records).some(({ disposition }) => disposition === kind);
+}
+
+/** Worst-disposition dedup: one entry per stable finding ID across lanes. */
+type ConsolidatedDispositions = Map<string, BranchFindingDispositionKind>;
+
+function collectConsolidatedDispositions(
+  records: ScannerBranchRecord[],
+  source: ScanningSource,
+): ConsolidatedDispositions {
+  const worst: ConsolidatedDispositions = new Map();
+  for (const record of records) {
+    for (const { finding, disposition } of branchFindingDispositions(record)) {
+      const key = stableFindingIdentity(source, finding);
+      const current = worst.get(key);
+      if (current === undefined || DISPOSITION_SEVERITY[disposition] < DISPOSITION_SEVERITY[current]) {
+        worst.set(key, disposition);
+      }
+    }
+  }
+  return worst;
+}
+
+function deriveConsolidatedFlags(
+  dispositions: ConsolidatedDispositions,
+  anyIncomplete: boolean,
+  hasIgnored: boolean,
+): { allIgnored: boolean; allClear: boolean } {
+  const values = [...dispositions.values()];
+  const anyOpen = values.includes("open");
+  const anyUnknown = values.includes("unknown");
+  const blocked = anyOpen || anyUnknown || anyIncomplete;
+  return {
+    allIgnored: !blocked && hasIgnored && values.every((d) => d === "ignored"),
+    allClear: !blocked && !hasIgnored && values.length > 0 &&
+      values.every((d) => d === "resolved" || d === "cleared"),
+  };
+}
+
+/** Next lifecycle status for the cross-lane aggregate, given derived flags. */
+function nextConsolidatedStatus(
+  current: Todo["status"],
+  anyOpen: boolean,
+  anyUnknown: boolean,
+  anyIncomplete: boolean,
+  flags: { allIgnored: boolean; allClear: boolean; humanCriteriaPending?: boolean },
+): Todo["status"] {
+  // Open findings reopen completed/backlogged todos. Unknown or incomplete
+  // alone only blocks completion and auto-backlog; they never un-backlog.
+  if (anyOpen || anyUnknown || anyIncomplete) {
+    if (current === "completed") return "in-progress";
+    if (current === "backlogged" && anyOpen) return "pending";
+    return current;
+  }
+  if (flags.allIgnored) return "backlogged";
+  if (flags.allClear && !flags.humanCriteriaPending) return "completed";
+  return current;
+}
+
+/** Lifecycle fields derived from the chosen next status and the current one. */
+function consolidatedLifecycleFields(
+  current: Todo["status"],
+  next: Todo["status"],
+): Pick<ConsolidatedAggregate, "canComplete" | "autoCompleted" | "reopened" | "autoBacklogged" | "materialChange" | "reviewRequired"> {
+  const canComplete = next === "completed";
+  const autoCompleted = canComplete && current !== "completed";
+  const reopened = next === "in-progress" && (current === "completed" || current === "backlogged");
+  const autoBacklogged = next === "backlogged" && current !== "backlogged";
+  return {
+    canComplete,
+    autoCompleted,
+    reopened,
+    autoBacklogged,
+    materialChange: next !== current || autoCompleted || reopened || autoBacklogged,
+    reviewRequired: !canComplete,
+  };
+}
+
+/** Build a ConsolidatedAggregate from the current status and next status. */
+function buildConsolidatedAggregate(
+  current: Todo["status"],
+  next: Todo["status"],
+  anyOpen: boolean,
+  anyUnknown: boolean,
+  anyIncomplete: boolean,
+  hasIgnored: boolean,
+  flags: { allIgnored: boolean; allClear: boolean },
+): ConsolidatedAggregate {
+  const lifecycle = consolidatedLifecycleFields(current, next);
+  return {
+    status: next,
+    ...lifecycle,
+    action: importLifecycleAction(current, lifecycle.autoCompleted, lifecycle.reopened, lifecycle.autoBacklogged, lifecycle.materialChange),
+    statusChange: next !== current ? ` Status changed to ${next}.` : "",
+    anyOpen, anyUnknown, anyIncomplete, hasIgnored,
+    ...flags,
+  };
+}
+
+function aggregateConsolidatedLifecycle(
+  records: ScannerBranchRecord[],
+  todoStatus: Todo["status"] | undefined,
+  source: ScanningSource,
+  humanCriteriaPending: boolean,
+): ConsolidatedAggregate {
+  const anyIncomplete = records.some((record) => record.incomplete);
+  const anyOpen = hasAnyDisposition(records, "open");
+  const anyUnknown = hasAnyDisposition(records, "unknown");
+  // Raw ignored presence across every lane, before the worst-disposition dedup
+  // can drop it (resolved outranks ignored). The backlog rule keys on this.
+  const hasIgnored = hasAnyDisposition(records, "ignored");
+  const flags = deriveConsolidatedFlags(
+    collectConsolidatedDispositions(records, source),
+    anyIncomplete,
+    hasIgnored,
+  );
+
+  const current = todoStatus ?? "pending";
+  if (current === "cancelled") {
+    return buildConsolidatedAggregate("cancelled", "cancelled", anyOpen, anyUnknown, anyIncomplete, hasIgnored, flags);
+  }
+
+  // Open findings reopen completed/backlogged todos. Unknown or incomplete
+  // alone only blocks completion and auto-backlog; they never un-backlog.
+  const next = nextConsolidatedStatus(current, anyOpen, anyUnknown, anyIncomplete, { ...flags, humanCriteriaPending });
+
+  return buildConsolidatedAggregate(current, next, anyOpen, anyUnknown, anyIncomplete, hasIgnored, flags);
+}
+
+function consolidatedFindingsChecklist(
+  records: ScannerBranchRecord[],
+  source: ScanningSource,
+): string {
+  const aggregate = new Map<string, {
+    finding: ScanningFinding;
+    returned: boolean;
+    laneDispositions: Map<string | undefined, BranchFindingDispositionKind>;
+  }>();
+  for (const record of records) {
+    const laneBranch = record.snapshot.branch;
+    for (const { finding, disposition } of branchFindingDispositions(record)) {
+      const key = stableFindingIdentity(source, finding);
+      let entry = aggregate.get(key);
+      if (!entry) {
+        entry = { finding, returned: true, laneDispositions: new Map() };
+        aggregate.set(key, entry);
+      }
+      // One row per stable scanner ID; the disposition is taken from each lane
+      // record and the first observation wins so the rendered row is stable
+      // across refreshes (no-op safe).
+      if (!entry.laneDispositions.has(laneBranch)) {
+        entry.laneDispositions.set(laneBranch, disposition);
+      }
+      entry.returned = (finding as { returned?: boolean }).returned ?? true;
+    }
+  }
+
+  const multiLane = records.length > 1;
+  const sonarProject = source === "sonarqube" && records[0]
+    ? sonarProjectFromScope(records[0].snapshot.scope)
+    : undefined;
+  const rows = [...aggregate.values()].map(({ finding, returned, laneDispositions }) => {
+    // Met reflects every lane's own record. An ignored or open sibling lane
+    // must not mark the finding checked just because another branch cleared.
+    const met = [...laneDispositions.values()].every(
+      (disposition) => disposition === "resolved" || disposition === "cleared",
+    );
+    let line = findingCriterionLine(finding, met, returned);
+    if (multiLane) {
+      // The sidecar branch block is invisible in the rendered todo, so every
+      // stored observation must surface its branch and disposition here.
+      const labels = [...laneDispositions.entries()].map(([branch, disposition]) => {
+        const label = `${text(branch ?? "default")}: ${disposition}`;
+        if (!sonarProject || finding.rule === DUPLICATION_RULE) return label;
+        return `${label} ([View finding](${sonarIssueReference(finding.id, sonarProject, branch)}))`;
+      });
+      line += ` — ${labels.join(" · ")}`;
+    }
+    return line;
+  });
+
+  return [FINDINGS_SECTION, "", ...rows, "", FINDINGS_END, ""].join("\n");
+}
+
+/** Shared context for processing one consolidated import group. */
+interface ConsolidatedGroupContext {
+  config: ConfigService;
+  source: ScanningSource;
+  grouping: ScanningGrouping;
+  canonicalScope: string;
+  options: ScanningImportOptions;
+  root: vscode.Uri;
+  existing: Todo[];
+  incomingBranch: string | undefined;
+  incomingLaneKey: string;
+}
+
+interface ConsolidatedGroupInput {
+  target: string;
+  groupFindings: ScanningFinding[];
+  existingByTarget: Map<string, Todo[]>;
+  nextId: number;
+}
+
+interface ConsolidatedGroupOutcome {
+  write: ImportGroupWrite;
+  changes: FindingChanges;
+  isNew: boolean;
+  nextId: number;
+}
+
+/** Reconcile, classify, and render one consolidated import group. */
+async function processConsolidatedGroup(
+  ctx: ConsolidatedGroupContext,
+  input: ConsolidatedGroupInput,
+): Promise<ConsolidatedGroupOutcome> {
+  const { config, source, grouping, canonicalScope, options, root, existing, incomingBranch, incomingLaneKey } = ctx;
+  const { target, groupFindings, existingByTarget, nextId } = input;
+
+  const todo = (existingByTarget.get(target) ?? [])[0];
+  const isNew = !todo;
+
+  let before: string | undefined;
+  let records: ScannerBranchRecord[] | undefined;
+  let originalTitle: string | undefined;
+  if (todo) {
+    const baseline = await readConsolidatedBaseline(todo, source, grouping);
+    before = baseline.before;
+    records = baseline.records;
+    originalTitle = baseline.originalTitle;
+  }
+  const wasLegacy = todo !== undefined && records === undefined;
+  const incomingRecord = records?.find(r => scannerBranchKey(r.snapshot.branch) === incomingLaneKey);
+
+  const lane = resolveLaneSnapshot({
+    source, canonicalScope, grouping, target,
+    incomingBranch, incomingRecord, groupFindings, todo, options,
+  });
+
+  const allRecords: ScannerBranchRecord[] = (records ?? []).filter(r =>
+    scannerBranchKey(r.snapshot.branch) !== incomingLaneKey
+  ).map((record) => {
+    // Legacy Sonar snapshots can retain raw server URLs or a project-only
+    // scope. Migrate sibling lanes too, not just the incoming snapshot.
+    if (source !== "sonarqube") return record;
+    const snapshot = record.snapshot;
+    return {
+      ...record,
+      snapshot: {
+        ...snapshot,
+        scope: canonicalScope,
+        findings: snapshot.findings.map(({ url: _url, ...finding }) => finding),
+      },
+    };
+  });
+  allRecords.push({
+    snapshot: lane.persistedSnapshot,
+    ...(options.incomplete ? { incomplete: true } : {}),
+  });
+  const propagateAggregate = allRecords.length > 1;
+
+  const aggregateRaw = aggregateConsolidatedLifecycle(allRecords, todo?.status, source, false);
+  const counts = importFindingCounts(lane.laneSnapshot, lane.gate, lane.priorCleared);
+  const allIgnored = isAllIgnored(options.incomplete, counts.ignored, counts.open, counts.unknown);
+  const rules = new Map(lane.persistedSnapshot.rules.map((rule) => [rule.id, rule]));
+  const observations = lane.persistedSnapshot.findings.map(({ returned: _returned, ...finding }) => ({
+    ...finding,
+    ruleTitle: rules.get(finding.rule)?.title,
+    ruleDescription: rules.get(finding.rule)?.description,
+  }));
+
+  const aggregate = deriveConsolidatedAggregate({
+    aggregateRaw,
+    counts,
+    v1CurrentStatus: todo?.status ?? "pending",
+    multiLane: propagateAggregate,
+    isNew,
+  });
+
+  const context: ImportContext = {
+    provenance: { source, scope: canonicalScope, grouping },
+    target,
+    existing,
+    root,
+    retrievedAt: new Date().toISOString(),
+    analysis: { analysisBranch: options.analysisBranch, analyzedAt: options.analyzedAt },
+    ...(options.scan ? { scan: options.scan } : {}),
+    ...(options.incomplete ? { incomplete: options.incomplete } : {}),
+    completedFolder: config.completedFolder,
+    backloggedFolder: config.backloggedFolder,
+  };
+
+  const id = todo?.id ?? `${SCANNING_ID_PREFIX[source]}-${String(nextId).padStart(3, "0")}`;
+  const incrementedNextId = isNew ? nextId + 1 : nextId;
+
+  // Consolidate the cross-lane blocking dispositions so the v1 lifecycle
+  // path (status, criteria, work log, outcome) agrees with the aggregate
+  // before planTransition runs. Any sibling unknown, incomplete, or ignored
+  // finding blocks auto-completion even when the refreshed lane cleared.
+  const consolidatedCounts = consolidatedCountsFor(aggregateRaw, propagateAggregate);
+
+  const v1Write = todo && before !== undefined
+    ? processExistingImportGroup({
+        context,
+        key: target,
+        alerts: groupFindings,
+        todo,
+        before,
+        previous: incomingRecord?.snapshot,
+        snapshot: lane.persistedSnapshot,
+        observations,
+        changed: lane.changed,
+        outcomeSnapshot: lane.laneSnapshot,
+        gate: lane.gate,
+        priorCleared: lane.priorCleared,
+        allIgnored,
+        consolidatedCounts,
+        evidenceOnlyHint: lane.evidenceOnlyChange,
+        clearedIdsChanged: lane.clearedIdsChanged,
+      })
+    : newImportWrite({
+        context,
+        provenance: lane.laneProvenance,
+        snapshot: lane.persistedSnapshot,
+        observations,
+        alerts: groupFindings,
+        id,
+        gate: lane.gate,
+        allIgnored,
+      });
+
+  // Splice the branch block and consolidated checklist into the v1 render,
+  // then apply the consolidated change-detection and no-op refresh overrides.
+  const write = applyConsolidatedPostProcessing(v1Write, {
+    allRecords,
+    source,
+    changed: lane.changed,
+    clearedIdsChanged: lane.clearedIdsChanged,
+    aggregate,
+    wasLegacy,
+    originalTitle,
+  });
+
+  return { write, changes: lane.changes, isNew, nextId: incrementedNextId };
+}
+
+async function importConsolidatedScanningFindings(
+  request: ImportRequest,
+): Promise<ScanningImportResult> {
+  const { config, repository, source, scope, findings, grouping, options, root } = request;
+  await repository.refresh();
+  const existing = repository.getTodos();
+
+  const incomingBranch = options.branch;
+  const incomingLaneKey = scannerBranchKey(incomingBranch);
+  const { canonicalScope, groups, existingByTarget, targetsToProcess } =
+    await prepareConsolidatedImport(source, grouping, scope, findings, existing, incomingLaneKey);
+
+  const result: ScanningImportResult = {
+    created: 0, updated: 0, refreshed: 0,
+    autoCompleted: 0, reopened: 0, autoBacklogged: 0,
+    changes: { added: 0, changed: 0, unchanged: 0, notReturned: 0, uncompared: 0 },
+    reviewRequired: [], todoCount: 0, outcomes: [],
+  };
+
+  const writes: ImportGroupWrite[] = [];
+  const sortedTargets = [...targetsToProcess].sort((a, b) => a.localeCompare(b));
+  let importGroups = sortedTargets.map(target => [target, groups.get(target) ?? []] as const);
+  // Honor a targeted refresh: when the caller specifies a target, only that
+  // group is processed (mirrors v1 behavior). The target is normalized the
+  // same way as group keys so a raw versioned FOSSA coordinate matches.
+  if (options.target !== undefined) {
+    const normalizedTarget = consolidatedScanningTarget(source, grouping, options.target);
+    importGroups = importGroups.filter(([t]) => t === normalizedTarget);
+    if (importGroups.length === 0) {
+      throw new Error(
+        `No scanner todo group matches target "${options.target}" for ${source} ${grouping}.`,
+      );
+    }
+  }
+  options.onProgress?.({ completed: 0, total: importGroups.length, label: "Preparing findings" });
+
+  let nextId = repository.getMaxId(source) + 1;
+
+  for (const [index, [target, groupFindings]] of importGroups.entries()) {
+    const outcome = await processConsolidatedGroup(
+      { config, source, grouping, canonicalScope, options, root, existing, incomingBranch, incomingLaneKey },
+      { target, groupFindings, existingByTarget, nextId },
+    );
+    nextId = outcome.nextId;
+    if (!outcome.isNew || outcome.write.changed) writes.push(outcome.write);
+    accumulateImportResult(result, outcome.write, outcome.changes);
+    options.onProgress?.({ completed: index + 1, total: importGroups.length, label: target });
+  }
+
   await preflightWrites(writes);
   if (options.isCancellationRequested?.()) throw new ScanningImportCancelledError();
   if (writes.length) options.onWriting?.();
