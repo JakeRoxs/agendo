@@ -29,6 +29,7 @@ import { FilterService } from "../todos/filterService";
 import { LinkService } from "../todos/linkService";
 import { SkillManager } from "../todos/skillManager";
 import { StatusService } from "../todos/statusService";
+import { MultiRootTreeProvider } from "../todos/multiRootTreeProvider";
 import {
   ACTIVE_STATUSES,
   buildFileName,
@@ -4207,6 +4208,178 @@ suite("todoModel", () => {
         Reflect.deleteProperty(vscode.workspace, "isTrusted");
       }
       for (const subscription of subscriptions) subscription.dispose();
+    }
+  });
+
+  test("context-menu Collapse/Expand routes through the tree provider state", async () => {
+    const rootUri = vscode.Uri.file(
+      await fs.mkdtemp(path.join(os.tmpdir(), "agendo-collapse-command-")),
+    );
+    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(rootUri, "docs", "todos"));
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(rootUri, "docs", "todos", "060-ready-p2-do-the-thing.md"),
+      Buffer.from(
+        ["---", "status: ready", "priority: p2", "---", "", "# Do The Thing", "", "Body."].join("\n"),
+        "utf8",
+      ),
+    );
+
+    const workspaceFolder = makeFolder("workspace", rootUri.fsPath);
+    const restoreFolders = mockWorkspaceFolders([workspaceFolder]);
+    const restoreConfig = mockGetConfiguration({
+      get: () => undefined,
+      update: () => Promise.resolve(),
+      inspect: () => ({ workspaceFolderValue: "docs/todos" }),
+    });
+
+    // Record every memento key the collapse path writes so a legacy
+    // `agendo.tree.collapsed` write would be visible.
+    const store: Record<string, unknown> = {};
+    const writtenKeys: string[] = [];
+    const memento = {
+      get: <T>(key: string) => store[key] as T | undefined,
+      update: async (key: string, value: unknown) => {
+        writtenKeys.push(key);
+        store[key] = value;
+      },
+    } as unknown as vscode.Memento;
+
+    const registry = new TodoRootRegistry(new ConfigService(memento), memento);
+    const contexts = registry.getContexts();
+    for (const ctx of contexts) {
+      await ctx.repository.refresh();
+    }
+
+    const provider = new MultiRootTreeProvider(registry, memento);
+    // The active root's status group is the node the context menu would pass.
+    const statusNode = provider
+      .getChildren()
+      .find((node) => (node as { kind?: string }).kind === "status");
+    assert.ok(statusNode, "expected a status group in the active root's tree");
+
+    const registrations = new Map<string, (...args: any[]) => any>();
+    const originalRegisterCommand = vscode.commands.registerCommand;
+    Object.defineProperty(vscode.commands, "registerCommand", {
+      value: (command: string, callback: (...args: any[]) => any) => {
+        registrations.set(command, callback);
+        return { dispose() {} };
+      },
+      configurable: true,
+    });
+
+    try {
+      registerCommands({ subscriptions: [] } as never, {
+        config: new ConfigService(memento),
+        repository: contexts[0].repository,
+        filter: { matches: () => true, current: {} } as never,
+        treeState: new TreeStateService(memento),
+        status: { setStatus: async () => undefined } as never,
+        links: { warnOnBrokenReferences: async () => undefined } as never,
+        skill: { getStatus: async () => ({ installed: false } as never) } as never,
+        canvas: { getStatus: async () => ({ installed: false } as never) } as never,
+        canvasViewer: { open: async () => undefined } as never,
+        busy: {
+          run: async (_label: string, operation: () => Promise<unknown>) => operation(),
+        } as never,
+        treeProvider: provider,
+        boardViewProvider: { refresh: () => undefined } as never,
+        rootRegistry: registry,
+      } as never);
+
+      const collapse = registrations.get(Command.CollapseNode);
+      const expand = registrations.get(Command.ExpandNode);
+      assert.ok(collapse);
+      assert.ok(expand);
+
+      await collapse?.(statusNode);
+      assert.strictEqual(
+        (provider.getTreeItem(statusNode) as vscode.TreeItem).collapsibleState,
+        vscode.TreeItemCollapsibleState.Collapsed,
+        "Collapse must change the rendered state of the owning tree",
+      );
+      assert.ok(
+        writtenKeys.every((key) => key !== "agendo.tree.collapsed"),
+        "Collapse must not write the legacy shared memento key",
+      );
+
+      await expand?.(statusNode);
+      assert.strictEqual(
+        (provider.getTreeItem(statusNode) as vscode.TreeItem).collapsibleState,
+        vscode.TreeItemCollapsibleState.Expanded,
+        "Expand must change the rendered state of the owning tree",
+      );
+    } finally {
+      Object.defineProperty(vscode.commands, "registerCommand", {
+        value: originalRegisterCommand,
+        configurable: true,
+      });
+      restoreFolders();
+      restoreConfig();
+      provider.dispose();
+      registry.dispose();
+    }
+  });
+
+  test("context-menu Collapse routes code-scanning priority nodes to the scanning provider", async () => {
+    const calls: string[] = [];
+    const node = {
+      kind: "priority",
+      status: "ready",
+      priority: "p1",
+      todos: [],
+      viewScope: "code-scanning",
+    };
+    const regularProvider = {
+      refresh: () => undefined,
+      collapse: () => calls.push("todos"),
+      expand: () => calls.push("todos-expand"),
+    };
+    const scanningProvider = {
+      refresh: () => undefined,
+      collapse: () => calls.push("scanning"),
+      expand: () => calls.push("scanning-expand"),
+    };
+    const registrations = new Map<string, (...args: any[]) => any>();
+    const originalRegisterCommand = vscode.commands.registerCommand;
+    Object.defineProperty(vscode.commands, "registerCommand", {
+      value: (command: string, callback: (...args: any[]) => any) => {
+        registrations.set(command, callback);
+        return { dispose() {} };
+      },
+      configurable: true,
+    });
+
+    try {
+      registerCommands({ subscriptions: [] } as never, {
+        config: {} as never,
+        repository: {} as never,
+        filter: {} as never,
+        treeState: {} as never,
+        status: {} as never,
+        links: {} as never,
+        skill: {} as never,
+        canvas: {} as never,
+        canvasViewer: {} as never,
+        busy: {} as never,
+        treeProvider: regularProvider,
+        boardViewProvider: {} as never,
+        scanning: { treeProvider: scanningProvider } as never,
+      } as never);
+
+      await registrations.get(Command.CollapseNode)?.(node);
+      await registrations.get(Command.ExpandNode)?.(node);
+      await registrations.get(Command.CollapseNode)?.({
+        kind: "root-child",
+        rootId: "workspace",
+        scope: "code-scanning",
+        node,
+      });
+      assert.deepStrictEqual(calls, ["scanning", "scanning-expand", "scanning"]);
+    } finally {
+      Object.defineProperty(vscode.commands, "registerCommand", {
+        value: originalRegisterCommand,
+        configurable: true,
+      });
     }
   });
 });

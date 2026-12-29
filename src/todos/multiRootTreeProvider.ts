@@ -1,10 +1,10 @@
 import * as vscode from "vscode";
 import type { BusyIndicator } from "../busyIndicator";
 import { FilterService } from "./filterService";
-import { getTreeNodeKey, TodoTreeProvider, type TreeNode } from "./todoTreeProvider";
 import type { TodoRootDescriptor, TodoRootRegistry } from "./rootRegistry";
-import { TreeStateService } from "./treeStateService";
 import type { TodoViewScope } from "./todoModel";
+import { getTreeNodeKey, TodoTreeProvider, type TreeNode } from "./todoTreeProvider";
+import { TreeStateService } from "./treeStateService";
 
 /** A top-level node representing a single todo root in multi-root mode. */
 export interface RootNode {
@@ -17,18 +17,13 @@ export interface RootNode {
 export interface RootChildNode {
   kind: "root-child";
   rootId: string;
+  scope: TodoViewScope;
   /** The inner node from the root's child provider. */
   node: TreeNode;
 }
 
 /** The node type consumed by {@link MultiRootTreeProvider}. */
 export type MultiRootTreeNode = RootNode | RootChildNode | TreeNode;
-
-/** Persistence key prefix for root-container collapsed state, kept separate from
- * per-root child collapse state so root expansion never collides with child
- * node collapse keys. Each root derives its own key from its root ID so that
- * collapsing one root never overwrites another root's stored ID. */
-const ROOT_COLLAPSE_KEY_PREFIX = "agendo.tree.collapsed.roots";
 
 /** Deterministic, short suffix derived from a root id for namespacing per-root
  * persistence keys. */
@@ -51,13 +46,21 @@ export function rootFilterKey(rootId: string, scope: TodoViewScope): string {
     : `agendo.filter.${suffix}`;
 }
 
-function rootKeys(rootId: string, scope: TodoViewScope): { filter: string; tree: string } {
+/** Per-root persistence keys, namespaced by scope so the Todos and Code Scanning
+ * views never share a key that one view could overwrite. Root-container
+ * collapse state is kept separate from per-root child collapse state so root
+ * expansion never collides with child node keys. */
+function rootKeys(rootId: string, scope: TodoViewScope): {
+  filter: string;
+  tree: string;
+  rootCollapse: string;
+} {
   const suffix = encodeRootId(rootId);
+  const prefix = scope === "code-scanning" ? "agendo.codeScanning" : "agendo";
   return {
     filter: rootFilterKey(rootId, scope),
-    tree: scope === "code-scanning"
-      ? `agendo.codeScanning.tree.collapsed.${suffix}`
-      : `agendo.tree.collapsed.${suffix}`,
+    tree: `${prefix}.tree.collapsed.${suffix}`,
+    rootCollapse: `${prefix}.tree.collapsed.roots.${suffix}`,
   };
 }
 
@@ -114,7 +117,7 @@ export class MultiRootTreeProvider implements vscode.TreeDataProvider<MultiRootT
     const keys = rootKeys(descriptor.id, this.scope);
     const filter = new FilterService(this.workspaceState, keys.filter);
     const treeState = new TreeStateService(this.workspaceState, keys.tree);
-    const rootCollapse = new TreeStateService(this.workspaceState, `${ROOT_COLLAPSE_KEY_PREFIX}.${encodeRootId(descriptor.id)}`);
+    const rootCollapse = new TreeStateService(this.workspaceState, keys.rootCollapse);
     const provider = new TodoTreeProvider(context.repository, filter, treeState, this.busy, this.scope);
 
     this.childProviders.set(descriptor.id, provider);
@@ -207,6 +210,7 @@ export class MultiRootTreeProvider implements vscode.TreeDataProvider<MultiRootT
         return provider.getChildren().map((child) => ({
           kind: "root-child" as const,
           rootId: node.rootId,
+          scope: this.scope,
           node: child,
         }));
       }
@@ -217,6 +221,7 @@ export class MultiRootTreeProvider implements vscode.TreeDataProvider<MultiRootT
         return provider.getChildren(node.node).map((child) => ({
           kind: "root-child" as const,
           rootId: node.rootId,
+          scope: this.scope,
           node: child,
         }));
       }

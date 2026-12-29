@@ -33,7 +33,6 @@ import { StatusService } from "./todos/statusService";
 import { findTodoCollisions } from "./todos/todoCollisions";
 import { todoIdFromFileName } from "./todos/todoModel";
 import { TodoRepository } from "./todos/todoRepository";
-import { TreeStateService } from "./todos/treeStateService";
 import { MultiRootTreeProvider } from "./todos/multiRootTreeProvider";
 import { TodoRootRegistry, type TodoRootDescriptor } from "./todos/rootRegistry";
 import {
@@ -140,12 +139,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const config = new ConfigService(context.workspaceState);
   const repository = new TodoRepository(config);
   const filter = new FilterService(context.workspaceState);
-  const treeState = new TreeStateService(context.workspaceState);
   const scanningFilter = new FilterService(context.workspaceState, "agendo.codeScanning.filter");
-  const scanningTreeState = new TreeStateService(
-    context.workspaceState,
-    "agendo.codeScanning.tree.collapsed",
-  );
   const status = new StatusService(config, repository);
   const links = new LinkService(config);
   const skill = new SkillManager(context.extensionUri);
@@ -533,7 +527,6 @@ export async function activate(context: vscode.ExtensionContext) {
     config,
     repository,
     filter,
-    treeState,
     status,
     links,
     skill,
@@ -544,7 +537,6 @@ export async function activate(context: vscode.ExtensionContext) {
     boardViewProvider,
     scanning: {
       filter: scanningFilter,
-      treeState: scanningTreeState,
       treeProvider: scanningTreeProvider,
       boardViewProvider: scanningBoardViewProvider,
     },

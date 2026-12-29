@@ -459,8 +459,8 @@ suite("native code scanning", () => {
     assert.strictEqual(records.length, 2, "two lanes are retained");
     assert.deepStrictEqual(
       records.map((r) => r.snapshot.branch),
-      ["main", "dev"],
-      "lanes are ordered by import sequence",
+      ["dev", "main"],
+      "lanes are stored in canonical lane-key order, independent of import sequence",
     );
     // Main lane evidence unchanged after the dev import
     const mainLane = records.find((r) => r.snapshot.branch === "main");
@@ -609,7 +609,7 @@ suite("native code scanning", () => {
     const lanes = readScannerBranches(content, nextProvenance);
     assert.deepStrictEqual(
       lanes?.map(({ snapshot: lane }) => [lane.branch, lane.scope]),
-      [["main", nextProvenance.scope], ["dev", nextProvenance.scope]],
+      [["dev", nextProvenance.scope], ["main", nextProvenance.scope]],
     );
   });
 
@@ -2270,6 +2270,86 @@ suite("native code scanning", () => {
     await repository.refresh();
     todos = repository.getTodos();
     assert.strictEqual(todos[0].status, "backlogged");
+  });
+
+  test("consolidated open counts agree with the checklist across sibling lanes", async () => {
+    // Two distinct open findings on two branches. Neither lane observes the
+    // other's finding, so a lane-only count reports zero open while the
+    // consolidated checklist renders two unchecked rows. The work log, the
+    // rendered summary, and the reported outcome must all say two.
+    await importScanningFindings(config, repository, "codeql", "owner/repo", [finding], "file", {
+      branch: "main",
+    });
+    const merged = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      { ...finding, id: "43", rule: "js/other", message: "Second open finding", line: 20 },
+    ], "file", { branch: "dev" });
+    assert.deepStrictEqual(merged.outcomes[0].findingCounts, {
+      resolved: 0,
+      ignored: 0,
+      open: 2,
+      unknown: 0,
+      clearedByAbsence: 0,
+    }, "cross-lane open findings must not collapse to a boolean");
+    assert.strictEqual(merged.outcomes[0].completionEligible, false);
+    await repository.refresh();
+    const content = await readText(repository.getTodos()[0].uri);
+    assert.match(content, /Scanner findings: 0 resolved, 2 open, 0 unknown\./);
+    assert.match(
+      content,
+      /- \[ \] Scan findings are resolved and cleared by the latest scanner results/,
+      "the generated scan gate must remain pending while any sibling lane has an open finding",
+    );
+    const unchecked = content.split(/\r?\n/).filter((line) => /^- \[ \] \[/.test(line));
+    assert.strictEqual(unchecked.length, 2, "both open findings stay unchecked");
+
+    // An identical repeat must be a pure no-op that still reports the same
+    // cross-lane counts.
+    const repeat = await importScanningFindings(config, repository, "codeql", "owner/repo", [
+      finding,
+    ], "file", { branch: "main" });
+    assert.deepStrictEqual(repeat.outcomes[0].findingCounts, {
+      resolved: 0,
+      ignored: 0,
+      open: 2,
+      unknown: 0,
+      clearedByAbsence: 0,
+    });
+    assert.strictEqual(repeat.outcomes[0].lifecycle.action, "refreshed");
+  });
+
+  test("alternating branch refreshes of identical findings never rewrite", async () => {
+    // The same finding is reported on every import; only the selected branch
+    // changes. Lane order must not depend on which branch was refreshed, so an
+    // unchanged import stays a pure no-op instead of churning the file.
+    let writes = 0;
+    const base = { onWriting: () => { writes++; } };
+    await importScanningFindings(config, repository, "codeql", "owner/repo",
+      [finding], "file", { branch: "main", ...base });
+    // Adding the second lane is a real change; everything after that must not be.
+    await importScanningFindings(config, repository, "codeql", "owner/repo",
+      [finding], "file", { branch: "dev", ...base });
+    assert.strictEqual(writes, 2, "only lane additions may write");
+    await repository.refresh();
+    const before = await readText(repository.getTodos()[0].uri);
+
+    for (const branch of ["dev", "main", "dev", "dev", "main", "dev"]) {
+      const result = await importScanningFindings(config, repository, "codeql", "owner/repo",
+        [finding], "file", { branch, ...base });
+      assert.strictEqual(
+        result.updated,
+        0,
+        `an identical ${branch} refresh must not report an update`,
+      );
+      assert.strictEqual(result.outcomes[0].lifecycle.action, "refreshed");
+      assert.strictEqual(result.outcomes[0].findingCounts.open, 1);
+    }
+    assert.strictEqual(writes, 2, "repeated refreshes must not write");
+    await repository.refresh();
+    assert.strictEqual(
+      await readText(repository.getTodos()[0].uri),
+      before,
+      "alternating branch refreshes must be byte-stable",
+    );
   });
 
   test("consolidated import upgrades a legacy v1 todo with a branch block", async () => {
@@ -4294,6 +4374,34 @@ suite("native code scanning", () => {
     );
     assert.strictEqual(result.outcomes[0].lifecycle.after, "pending");
     assert.strictEqual(result.autoBacklogged, 0);
+  });
+
+  test("incomplete single-lane FOSSA import cannot auto-complete", async () => {
+    // The scanner returned only resolved findings, but the scan was incomplete
+    // (HTTP 202 from one category). A partial result cannot prove clearance, so
+    // the todo must stay pending and the incompleteness must survive in the
+    // stored lane record.
+    const resolvedOnly: ScanningFinding = { ...fossaFinding, resolved: true };
+    const first = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [resolvedOnly], "package",
+      { revision: "abc123def456" },
+    );
+    assert.strictEqual(first.outcomes[0].lifecycle.after, "pending");
+    const second = await importScanningFindings(
+      config, repository, "fossa", FOSSA_SCOPE, [resolvedOnly], "package",
+      { revision: "abc123def456", incomplete: true },
+    );
+    assert.strictEqual(
+      second.outcomes[0].completionEligible,
+      false,
+      "an incomplete scan cannot establish completion",
+    );
+    assert.strictEqual(second.outcomes[0].findingCounts.unknown, 1);
+    assert.strictEqual(second.outcomes[0].lifecycle.after, "pending");
+    assert.strictEqual(second.autoCompleted, 0);
+    await repository.refresh();
+    const content = await readText(repository.getTodos()[0].uri);
+    assert.match(content, /"incomplete":true/, "the incomplete flag must persist");
   });
 
   test("FOSSA different-revision scan opens gate as new baseline", async () => {

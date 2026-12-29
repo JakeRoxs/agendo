@@ -613,6 +613,82 @@ suite("MultiRootTreeProvider", () => {
     registry.dispose();
   });
 
+  test("root-container collapsed state is isolated per scope across reconstruction", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-root-scope-"));
+    restore.push(() => fs.rm(dir, { recursive: true, force: true }));
+    const rootDir = path.join(dir, "docs", "todos");
+
+    const folder = makeFolder("folder-a", dir);
+    const { registry, memento, restore: cleanup } = await setupRegistry(
+      [folder],
+      [],
+      [{ dir: rootDir, files: [{ id: "001", status: "pending", priority: "p2", title: "Root Todo" }] }],
+    );
+    restore.push(cleanup);
+
+    registry.setMode("multi");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const regular = new MultiRootTreeProvider(registry, memento);
+    const scanning = new MultiRootTreeProvider(registry, memento, undefined, "code-scanning");
+
+    // Collapse the root container in the Todos scope only.
+    const regularRoots = regular.getChildren() as RootNode[];
+    assert.strictEqual(regularRoots.length, 1);
+    regular.collapse(regularRoots[0]);
+    assert.strictEqual(
+      (regular.getTreeItem(regularRoots[0]) as vscode.TreeItem).collapsibleState,
+      vscode.TreeItemCollapsibleState.Collapsed,
+    );
+
+    // The Code Scanning view must be unaffected: it owns a separate key.
+    const scanningRoots = scanning.getChildren() as RootNode[];
+    assert.strictEqual(
+      (scanning.getTreeItem(scanningRoots[0]) as vscode.TreeItem).collapsibleState,
+      vscode.TreeItemCollapsibleState.Expanded,
+      "Todos-scope collapse must not collapse the Code Scanning root container",
+    );
+
+    // Reconstruct both providers; each must retain only its own state.
+    const regularRestored = new MultiRootTreeProvider(registry, memento);
+    const scanningRestored = new MultiRootTreeProvider(registry, memento, undefined, "code-scanning");
+
+    const regularRestoredRoot = (regularRestored.getChildren() as RootNode[])[0];
+    const scanningRestoredRoot = (scanningRestored.getChildren() as RootNode[])[0];
+
+    assert.strictEqual(
+      (regularRestored.getTreeItem(regularRestoredRoot) as vscode.TreeItem).collapsibleState,
+      vscode.TreeItemCollapsibleState.Collapsed,
+      "Todos-scope root collapse must survive reconstruction",
+    );
+    assert.strictEqual(
+      (scanningRestored.getTreeItem(scanningRestoredRoot) as vscode.TreeItem).collapsibleState,
+      vscode.TreeItemCollapsibleState.Expanded,
+      "Code Scanning root container must not inherit the Todos scope's collapse state",
+    );
+
+    // Collapsing in the scanning scope must not leak back into the Todos scope.
+    scanningRestored.collapse(scanningRestoredRoot);
+    assert.strictEqual(
+      (scanningRestored.getTreeItem(scanningRestoredRoot) as vscode.TreeItem).collapsibleState,
+      vscode.TreeItemCollapsibleState.Collapsed,
+    );
+    const regularAfter = new MultiRootTreeProvider(registry, memento);
+    assert.strictEqual(
+      (regularAfter.getTreeItem((regularAfter.getChildren() as RootNode[])[0]) as vscode.TreeItem)
+        .collapsibleState,
+      vscode.TreeItemCollapsibleState.Collapsed,
+      "Todos scope keeps its own collapse state after a Code Scanning collapse",
+    );
+
+    regular.dispose();
+    scanning.dispose();
+    regularRestored.dispose();
+    scanningRestored.dispose();
+    regularAfter.dispose();
+    registry.dispose();
+  });
+
   test("root-container collapsed state persists per root across reconstruction", async () => {
     const dir1 = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-persist-root1-"));
     const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), "agendo-persist-root2-"));

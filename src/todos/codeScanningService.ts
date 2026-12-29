@@ -567,15 +567,7 @@ function reconcileCriteria(
     findingsChanged: (() => {
       if (!block) return true;
       const storedRows = block[0].split(/\r?\n/).filter((line) => FINDING_ENTRY_RE.test(line));
-      const equal = isDeepStrictEqual(storedRows, findingRows);
-      if (!equal && storedRows.length > 0) {
-        for (let i = 0; i < Math.max(storedRows.length, findingRows.length); i++) {
-          if (storedRows[i] !== findingRows[i]) {
-            break;
-          }
-        }
-      }
-      return !equal;
+      return !isDeepStrictEqual(storedRows, findingRows);
     })(),
   };
 }
@@ -1865,6 +1857,10 @@ interface ExistingImportGroupParams {
   /** True when every tracked finding is explicitly ignored with none open or
    * unknown; the group auto-backlogs. */
   allIgnored: boolean;
+  /** True when a consolidated checklist replaces the v1 render wholesale and
+   * lists every lane's findings. The v1 lane-only view cannot decide whether the
+   * checklist changed, so the caller compares the spliced content instead. */
+  consolidatedChecklist?: boolean;
   /** Hint from the caller: the only snapshot change is scan evidence (no
    * finding-level or clearance changes). Refined inside against the computed
    * lifecycle signals before skipping Work Log and Resume-context rewrites. */
@@ -1895,29 +1891,37 @@ function processExistingImportGroup({
   evidenceOnlyHint,
   clearedIdsChanged,
   consolidatedCounts,
+  consolidatedChecklist,
 }: ExistingImportGroupParams): ImportGroupWrite {
   const { source, grouping } = context.provenance;
   const {
-    resolved,
-    ignored,
+    resolved: laneResolved,
+    ignored: laneIgnored,
     open: laneOpen,
     unknown: laneUnknown,
-    clearedByAbsence,
+    clearedByAbsence: laneCleared,
   } = importFindingCounts(snapshot, gate, priorCleared);
-  // On multi-lane imports the consolidated aggregate is the authority for the
-  // blocking dispositions; the lane-only counts can miss an open, unknown, or
-  // ignored finding tracked on another branch.
-  const open = consolidatedCounts?.open ?? laneOpen;
-  const effectiveAllIgnored = consolidatedCounts?.allIgnored ?? allIgnored;
+  // On multi-lane imports the consolidated aggregate is the authority for every
+  // disposition; the lane-only counts can miss a finding tracked on another
+  // branch.
+  const consolidated = consolidatedCounts;
+  const open = consolidated?.open ?? laneOpen;
+  const effectiveAllIgnored = consolidated?.allIgnored ?? allIgnored;
   const newlyUnresolved = hasNewlyUnresolvedFindings(previous, snapshot, gate, priorCleared);
-  let cleared = clearedByAbsence;
+  const unknown = consolidated?.unknown ?? laneUnknown;
+  let resolved = laneResolved;
+  let ignored = laneIgnored;
+  let cleared = laneCleared;
   let remainingUnknown = laneUnknown;
   let scanPending = false;
   let otherCriteriaPending = false;
   let criteriaChanged = false;
+  // The consolidated checklist replaces the v1 render wholesale and lists every
+  // lane's findings, so v1's lane-only view cannot decide whether the checklist
+  // changed. The caller compares the spliced content instead. A single-lane
+  // consolidated import keeps the v1 signal; its checklist is lane-only too.
   let findingsChecklistChanged = false;
-  const resetVerification =
-    newlyUnresolved || (todo.status === "completed" && open + laneUnknown > 0);
+  const resetVerification = newlyUnresolved || (todo.status === "completed" && open + unknown > 0);
   const withCriteria = updateTodoSection(before, "Acceptance Criteria", (criteria) => {
     const reconciled = reconcileCriteria(criteria, snapshot, resetVerification, gate, priorCleared);
     cleared += reconciled.legacyCleared;
@@ -1925,13 +1929,21 @@ function processExistingImportGroup({
     scanPending = reconciled.scanPending;
     otherCriteriaPending = reconciled.otherCriteriaPending;
     criteriaChanged = reconciled.criteriaChanged;
-    findingsChecklistChanged = reconciled.findingsChanged;
+    if (!consolidatedChecklist) findingsChecklistChanged = reconciled.findingsChanged;
     return reconciled.content;
   });
   // A sibling lane's unknown or incomplete findings block auto-completion even
-  // when the refreshed lane cleared; honor the cross-lane unknown count.
-  if (consolidatedCounts && consolidatedCounts.unknown > remainingUnknown) {
-    remainingUnknown = consolidatedCounts.unknown;
+  // when the refreshed lane cleared. The consolidated counts describe the same
+  // distinct findings the checklist renders, so they replace the lane-only view
+  // wholesale rather than only raising a floor.
+  if (consolidated) {
+    resolved = consolidated.resolved;
+    ignored = consolidated.ignored;
+    cleared = consolidated.clearedByAbsence;
+    remainingUnknown = consolidated.unknown;
+    // The generated scan gate is rendered from this flag below. Keep it in
+    // sync with the consolidated evidence, not only the branch refreshed now.
+    scanPending = consolidated.open > 0 || consolidated.unknown > 0;
   }
   const { allResolved, canComplete } = computeCompletionState(
     resolved,
@@ -2713,6 +2725,11 @@ interface ConsolidatedCounts {
   open: number;
   unknown: number;
   allIgnored: boolean;
+  /** Resolved and cleared counts deduplicated across lanes. The lane-only
+   * counts miss terminal dispositions observed on a sibling branch. */
+  resolved: number;
+  ignored: number;
+  clearedByAbsence: number;
 }
 
 /** First Markdown H1 heading text from a rendered todo, or undefined. */
@@ -3010,15 +3027,30 @@ function deriveConsolidatedAggregate(input: {
 }
 
 /** Cross-lane blocking dispositions for the v1 lifecycle path. Only defined
- * for multi-lane imports; otherwise the lane-only counts govern. */
+ * for multi-lane imports; otherwise the lane-only counts govern. An incomplete
+ * lane is the exception: it must block completion even when it is the only lane.
+ *
+ * Counts are taken from the worst-disposition dedup so they describe distinct
+ * findings, never a per-lane sum. Collapsing them to a boolean would let two
+ * open findings on two branches render as "1 open" while the checklist showed
+ * two unchecked rows. */
 function consolidatedCountsFor(
   aggregateRaw: ConsolidatedAggregate,
-  multiLane: boolean,
+  records: ScannerBranchRecord[],
+  source: ScanningSource,
 ): ConsolidatedCounts | undefined {
-  if (!multiLane) return undefined;
+  const values = [...collectConsolidatedDispositions(records, source).values()];
+  const count = (kind: BranchFindingDispositionKind): number =>
+    values.filter((disposition) => disposition === kind).length;
+  if (!aggregateRaw.anyIncomplete && records.length <= 1) return undefined;
   return {
-    open: aggregateRaw.anyOpen ? 1 : 0,
-    unknown: aggregateRaw.anyUnknown || aggregateRaw.anyIncomplete ? 1 : 0,
+    open: count("open"),
+    // An incomplete scan cannot prove any disposition; fail closed so the todo
+    // cannot auto-complete on a partial result.
+    unknown: aggregateRaw.anyIncomplete ? Math.max(count("unknown"), 1) : count("unknown"),
+    resolved: count("resolved"),
+    ignored: count("ignored"),
+    clearedByAbsence: count("cleared"),
     allIgnored:
       aggregateRaw.hasIgnored &&
       !aggregateRaw.anyOpen &&
@@ -3073,6 +3105,15 @@ function applyConsolidatedPostProcessing(
     result.outcome = {
       ...result.outcome,
       lifecycle: { ...result.outcome.lifecycle, action: "refreshed" },
+    };
+  }
+  // v1 change detection cannot see a consolidated-only change (the spliced
+  // checklist or branch block), so it may have reported no material change even
+  // though the rendered content did change. Correct the reported action.
+  if (result.changed && result.outcome?.lifecycle?.action === "refreshed") {
+    result.outcome = {
+      ...result.outcome,
+      lifecycle: { ...result.outcome.lifecycle, action: "updated" },
     };
   }
   if (input.originalTitle !== undefined) {
@@ -3354,6 +3395,14 @@ async function processConsolidatedGroup(
     snapshot: lane.persistedSnapshot,
     ...(options.incomplete ? { incomplete: true } : {}),
   });
+  // Lane order must not depend on which branch the caller refreshed. Sorting by
+  // lane key keeps the serialized branch block and the consolidated checklist
+  // identical across refreshes, so an unchanged import stays a no-op.
+  allRecords.sort((a, b) => {
+    const left = scannerBranchKey(a.snapshot.branch);
+    const right = scannerBranchKey(b.snapshot.branch);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
   const propagateAggregate = allRecords.length > 1;
 
   const aggregateRaw = aggregateConsolidatedLifecycle(allRecords, todo?.status, source, false);
@@ -3394,7 +3443,7 @@ async function processConsolidatedGroup(
   // path (status, criteria, work log, outcome) agrees with the aggregate
   // before planTransition runs. Any sibling unknown, incomplete, or ignored
   // finding blocks auto-completion even when the refreshed lane cleared.
-  const consolidatedCounts = consolidatedCountsFor(aggregateRaw, propagateAggregate);
+  const consolidatedCounts = consolidatedCountsFor(aggregateRaw, allRecords, source);
 
   const v1Write = todo && before !== undefined
     ? processExistingImportGroup({
@@ -3412,6 +3461,7 @@ async function processConsolidatedGroup(
         priorCleared: lane.priorCleared,
         allIgnored,
         consolidatedCounts,
+        consolidatedChecklist: propagateAggregate,
         evidenceOnlyHint: lane.evidenceOnlyChange,
         clearedIdsChanged: lane.clearedIdsChanged,
       })

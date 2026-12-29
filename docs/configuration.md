@@ -36,6 +36,34 @@ use VS Code Settings for everything else. Search VS Code Settings for `agendo` t
 | `agendo.mcp.problems.enabled` | boolean | `true` | Enable the `get_problems` diagnostic tool |
 | `agendo.mcp.resultFormat` | enum | `toon` | **Application** scope; `toon` or `json` |
 
+### Board preferences
+
+Board preferences are available in VS Code Settings and mirrored independently for each board.
+For every suffix below, the Todos key is `agendo.board.<suffix>` and the Code Scanning key is
+`agendo.codeScanning.board.<suffix>`.
+
+| Suffix | Type | Default | Values / purpose |
+| --- | --- | --- | --- |
+| `hiddenStatuses` | string array | `[]` | Statuses hidden from the board |
+| `statusOrder` | string array | `[]` | Status columns in display order; an empty array uses the default |
+| `cardFieldOrder` | string array | `[]` | Card fields in display order; an empty array uses the default |
+| `hiddenCardFields` | string array | `["createdAt", "updatedAt"]` | Card fields hidden from display |
+| `cardDensity` | enum | `comfortable` | `compact`, `comfortable`, `spacious` |
+| `sort` | enum | `default` | Card sort: `default`, `priority`, `id`, `title`, `createdAt`, or `updatedAt` |
+| `descriptionPreview` | enum | `hidden` | `hidden`, `oneLine`, or `twoLines` |
+| `hideEmptyColumns` | boolean | `false` | Hide columns without todos |
+| `showMetadataLabels` | boolean | `false` | Show labels beside card metadata |
+| `dateFormat` | enum | `full` | `relative`, `short`, or `full` |
+| `tagLimit` | enum | `all` | Maximum tags per card: `all`, `1`, `2`, `3`, or `5` |
+| `titleWrapping` | enum | `twoLines` | `oneLine`, `twoLines`, or `unlimited` |
+| `missingValueBehavior` | enum | `omit` | `omit` or `placeholder` for missing fields |
+| `cardAccent` | enum | `priority` | `priority`, `status`, `blocked`, or `none` |
+| `columnWidth` | enum | `standard` | `narrow`, `standard`, or `wide` |
+| `terminalCardLimit` | enum | `all` | Cards shown in terminal columns: `all`, `10`, `25`, `50`, or `100` |
+| `columnSorts` | object | `{}` | Per-status sort overrides keyed by todo status |
+| `grouping` | enum | `none` | Group cards by `none`, `priority`, `group`, or `epic` |
+| `wipLimits` | object | `{}` | Per-status positive-number work-in-progress limits |
+
 Changing a lifecycle folder does not change the filename status. For example, setting
 `agendo.completedFolder` to `done` puts completed files under `done/` with `completed`
 still in their names. Scanner source directories use the same folder settings.

@@ -90,7 +90,6 @@ import {
 } from "./todos/todoModel";
 import type { TodoRepository } from "./todos/todoRepository";
 import { getTreeNodeKey, type TreeNode } from "./todos/todoTreeProvider";
-import type { TreeStateService } from "./todos/treeStateService";
 
 /** Hardcoded FOSSA API server. Tokens are stored per project locator in
  * VS Code SecretStorage and never in workspace settings. */
@@ -102,11 +101,13 @@ const FOSSA_TITLE_DISCOVERY_COUNT = 25;
 const exec = promisify(execFile);
 
 /** Minimal structural interface for the tree provider used by commands.
- * Only `refresh()` is ever invoked on it, so both `TodoTreeProvider` and
- * `MultiRootTreeProvider` satisfy it without unsafe casts. */
+ * `refresh()` is always required; collapse/expand are optional so providers
+ * that cannot route a node to their own state can be detected and skipped. */
 export interface RefreshableTreeProvider {
   refresh(): void;
   getActiveFilter?(): FilterService | undefined;
+  collapse?(node: unknown): void;
+  expand?(node: unknown): void;
 }
 
 export interface CommandServices {
@@ -114,7 +115,6 @@ export interface CommandServices {
   repository: TodoRepository;
   rootRegistry?: TodoRootRegistry;
   filter: FilterService;
-  treeState: TreeStateService;
   status: StatusService;
   links: LinkService;
   skill: SkillManager;
@@ -123,7 +123,7 @@ export interface CommandServices {
   busy: BusyIndicator;
   treeProvider: RefreshableTreeProvider;
   boardViewProvider: BoardViewProvider;
-  scanning?: Pick<CommandServices, "filter" | "treeState" | "treeProvider" | "boardViewProvider">;
+  scanning?: Pick<CommandServices, "filter" | "treeProvider" | "boardViewProvider">;
 }
 
 type Register = (command: string, callback: (...args: any[]) => any) => void;
@@ -3128,22 +3128,54 @@ function registerSkillCommands(
   });
 }
 
+/** Derive the canonical collapse key from a command argument, unwrapping
+ * multi-root child wrappers so the key belongs to the owning root's scope. */
+function collapseKeyFor(arg: unknown): string | undefined {
+  if (!arg || typeof arg !== "object") {
+    return undefined;
+  }
+  const wrapper = arg as { node?: unknown };
+  if ("node" in wrapper && wrapper.node) {
+    return getTreeNodeKey(wrapper.node as TreeNode);
+  }
+  return getTreeNodeKey(arg as TreeNode | { id?: string } | undefined);
+}
+
+/** Route a context-menu Collapse/Expand action to the provider that actually
+ * owns the node. Each tree provider writes through its own per-root, per-scope
+ * {@link TreeStateService}, so the rendered view reflects the change. Providers
+ * that cannot route a node are a no-op rather than a write to a legacy memento
+ * key that no TreeView provider reads. */
+function runTreeToggle(
+  services: CommandServices,
+  arg: unknown,
+  action: "collapse" | "expand",
+): void {
+  const key = collapseKeyFor(arg);
+  if (!key || !arg || typeof arg !== "object") {
+    return;
+  }
+  const node = arg as { scope?: unknown; viewScope?: unknown };
+  const isScanning =
+    node.scope === "code-scanning" ||
+    node.viewScope === "code-scanning" ||
+    key.startsWith("source:");
+  const target = isScanning ? (services.scanning ?? services) : services;
+  // Invoke on the provider so `this` stays bound to it; a detached reference
+  // would lose the provider's own state.
+  if (action === "collapse") {
+    target.treeProvider.collapse?.(arg);
+    return;
+  }
+  target.treeProvider.expand?.(arg);
+}
+
 function registerTreeCommands(register: Register, services: CommandServices): void {
   register(Command.CollapseNode, async (arg: unknown) => {
-    const key = getTreeNodeKey(arg as TreeNode | undefined);
-    if (key) {
-      const target = key.startsWith("source:") ? (services.scanning ?? services) : services;
-      await target.treeState.collapse(key);
-      target.treeProvider.refresh();
-    }
+    runTreeToggle(services, arg, "collapse");
   });
   register(Command.ExpandNode, async (arg: unknown) => {
-    const key = getTreeNodeKey(arg as TreeNode | undefined);
-    if (key) {
-      const target = key.startsWith("source:") ? (services.scanning ?? services) : services;
-      await target.treeState.expand(key);
-      target.treeProvider.refresh();
-    }
+    runTreeToggle(services, arg, "expand");
   });
 }
 

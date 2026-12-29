@@ -86,6 +86,7 @@ interface StatusNode {
   kind: "status";
   status: TodoStatus;
   count: number;
+  viewScope?: TodoViewScope;
   source?: ScanningSource;
 }
 
@@ -94,6 +95,7 @@ interface PriorityNode {
   status: TodoStatus;
   priority: TodoPriority;
   todos: Todo[];
+  viewScope?: TodoViewScope;
   source?: ScanningSource;
 }
 
@@ -102,6 +104,7 @@ interface GroupNode {
   status: TodoStatus;
   group: string;
   todos: Todo[];
+  viewScope?: TodoViewScope;
   source?: ScanningSource;
 }
 
@@ -109,6 +112,7 @@ interface SourceNode {
   kind: "source";
   source: ScanningSource;
   count: number;
+  viewScope?: TodoViewScope;
 }
 
 interface TodoNode {
@@ -294,6 +298,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         kind: "status",
         status,
         count: todos.filter((t) => t.status === status).length,
+        viewScope: this.scope,
         ...(source ? { source } : {}),
       }),
     );
@@ -316,6 +321,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         grouped.filter((t) => t.group === group),
         this.scope,
       ),
+      viewScope: this.scope,
       ...(source ? { source } : {}),
     }));
     const priorityResults: PriorityNode[] = TODO_PRIORITIES.filter((priority) =>
@@ -328,6 +334,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         ungrouped.filter((t) => t.priority === priority),
         this.scope,
       ),
+      viewScope: this.scope,
       ...(source ? { source } : {}),
     }));
     return [...groupResults, ...priorityResults];
@@ -343,6 +350,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
           todos.filter((t) => t.priority === priority),
           this.scope,
         ),
+        viewScope: this.scope,
         ...(source ? { source } : {}),
       }),
     );
@@ -358,6 +366,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
           todos.filter((t) => t.priority === priority),
           this.scope,
         ),
+        viewScope: this.scope,
       }),
     );
   }
@@ -378,6 +387,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         status: "ready",
         group: name,
         todos: sortTodos(groupTodos, this.scope),
+        viewScope: this.scope,
       }));
   }
 
@@ -466,7 +476,7 @@ export class TodoTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     if (this.scope === "code-scanning" && groupBy === "status") {
       return SCANNING_SOURCES.flatMap((source) => {
         const count = todos.filter((todo) => getTodoSource(todo) === source).length;
-        return count ? [{ kind: "source" as const, source, count }] : [];
+        return count ? [{ kind: "source" as const, source, count, viewScope: this.scope }] : [];
       });
     }
     switch (groupBy) {

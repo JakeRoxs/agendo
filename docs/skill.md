@@ -38,6 +38,14 @@ root. In multi tree mode each registered root has its own tree node.
 The skill uses `.agendo-config.json` from the selected todo root for local settings. Missing
 values use the defaults. The skill can also work with git-ignored todo roots.
 
+## Optional developer-mode feedback
+
+To request feedback about the Agendo tools and instructions used during one task, paste the
+**Agendo developer mode** opt-in prompt from the [bundled skill instructions](../resources/skill/SKILL.md#agendo-developer-mode-opt-in)
+into that conversation. The agent completes the task normally, then reports up to three actionable
+friction points (or says none were found). This is per-conversation: it creates no telemetry,
+issues, or todos and does not persist the opt-in.
+
 ## Work on a todo
 
 | Status | Meaning |
