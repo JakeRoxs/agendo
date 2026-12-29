@@ -136,7 +136,7 @@ You can preview and copy it even without an active agent session.
 Agendo includes a local stdio MCP server for compatible clients. Run **Agendo: Show MCP
 Configuration** or **Agendo: Show Kilo MCP Configuration** to open the server entry for your host.
 Agents can list and create todos, update several work logs together, save session summaries,
-and request scanner imports. See the [MCP guide](docs/mcp.md) for setup and the tool reference.
+and request scanner imports. See the [MCP setup guide](docs/mcp.md) to connect your agent.
 
 ## Code scanning
 
@@ -188,7 +188,7 @@ workspaces, and component update behavior.
 
 - [Skill guide](docs/skill.md) — using the bundled skill with agent hosts
 - [Configuration](docs/configuration.md) — all settings, roots, and update semantics
-- [MCP server](docs/mcp.md) — tool reference and result formats
+- [MCP setup](docs/mcp.md) — connect your agent to Agendo
 - [Code scanning](docs/code-scanning.md) — import workflow and reconciliation
 - [Development](docs/development.md) — build, test, and packaging setup
 - [Troubleshooting](docs/troubleshooting.md) — common issues and fixes
