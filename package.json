@@ -2,7 +2,7 @@
   "name": "agendo",
   "displayName": "Agendo",
   "icon": "resources/images/agendo-icon.png",
-  "description": "Agendo \u2014 view, filter, and manage markdown-file-backed todos from an Activity Bar TreeView.",
+  "description": "Track project work in Markdown with a Kanban board, code-scanning imports, and workflows for AI coding agents.",
   "version": "0.4.0",
   "publisher": "jakeroxs",
   "license": "MIT",
