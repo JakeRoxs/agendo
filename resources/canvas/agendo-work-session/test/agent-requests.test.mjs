@@ -529,15 +529,15 @@ describe('buildAgentPrompt', () => {
       t.description = 'X'.repeat(1000);
       t.scannerEvidence = 'Y'.repeat(2000);
       t.resumeContext = 'Z'.repeat(500);
-      t.criteria = Array.from({ length: 10 }, (_, i) => ({ met: false, text: 'C'.repeat(160) }));
+      t.criteria = Array.from({ length: 10 }, (_, _i) => ({ met: false, text: 'C'.repeat(160) }));
     });
     const prompt = buildAgentPrompt({ intent: 'explain', todos, selection: {} });
     assert.ok(prompt.length <= 18050);
     const includedMatch = prompt.match(/included: (\d+)/);
     const omittedMatch = prompt.match(/omitted: (\d+)/);
-    assert.ok(parseInt(includedMatch[1]) < 50, 'Should omit some todos to stay within limit');
-    assert.ok(parseInt(omittedMatch[1]) > 0, 'Should report omitted todos');
-    assert.equal(parseInt(includedMatch[1]) + parseInt(omittedMatch[1]), 50, 'Included + omitted should equal total');
+    assert.ok(parseInt(includedMatch[1], 10) < 50, 'Should omit some todos to stay within limit');
+    assert.ok(parseInt(omittedMatch[1], 10) > 0, 'Should report omitted todos');
+    assert.equal(parseInt(includedMatch[1], 10) + parseInt(omittedMatch[1], 10), 50, 'Included + omitted should equal total');
   });
 });
 
@@ -545,7 +545,7 @@ describe('createSessionBridge', () => {
   function createMockSession() {
     const listeners = [];
     return {
-      send: mock.fn(async (options) => 'msg-123'),
+      send: mock.fn(async (_options) => 'msg-123'),
       on: mock.fn((listener) => {
         listeners.push(listener);
         return () => {
@@ -841,7 +841,7 @@ describe('createSessionBridge', () => {
 
   it('dispose stops reconnect and clears no-response timer', async () => {
     const session = createMockSession();
-    let current = session;
+    const current = session;
     const bridge = createSessionBridge(() => current, { reconnectInterval: 50, noResponseTimeout: 50 });
     bridge.getState();
     await bridge.send({ prompt: 'Test' });

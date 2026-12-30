@@ -841,7 +841,7 @@ export function setTodoPriority(todoId, newPriority, workspaceRoot, rootMode = "
 
   const content = readFileSync(filePath, 'utf-8');
   const eol = content.includes('\r\n') ? '\r\n' : '\n';
-  let lines = content.split(/\r?\n/);
+  const lines = content.split(/\r?\n/);
   if (lines[0].trim() === '---') {
     setFrontmatterField(lines, 'priority', newPriority);
   } else {

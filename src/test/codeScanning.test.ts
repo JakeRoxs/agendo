@@ -1588,8 +1588,9 @@ suite("native code scanning", () => {
     assert.strictEqual(outcome.revision, undefined);
     // The wire contract must never carry raw scanner details.
     const serialized = JSON.stringify(result.outcomes);
+    assert.ok(finding.url);
     assert.ok(!serialized.includes(finding.message));
-    assert.ok(!serialized.includes(finding.url!));
+    assert.ok(!serialized.includes(finding.url));
     assert.ok(!serialized.includes("owner/repo"));
     assert.ok(!serialized.includes(finding.rule));
   });
@@ -1709,7 +1710,6 @@ suite("native code scanning", () => {
   test("resolved findings auto-complete even when the generated local-test gate is unchecked", async () => {
     const resolvedFinding = { ...finding, resolved: true };
     await importScanningFindings(config, repository, "codeql", "owner/repo", [finding]);
-    const todo = repository.getTodos()[0];
     const completed = await importScanningFindings(
       config,
       repository,
@@ -2555,6 +2555,8 @@ suite("native code scanning", () => {
       },
       "feature/branch-selector",
     );
+    const findingUrl = scan.findings[0].url;
+    assert.ok(findingUrl);
     assert.strictEqual(scan.branch, "feature/branch-selector");
     assert.strictEqual(scan.findings.length, 1);
     assert.strictEqual(
@@ -2562,7 +2564,7 @@ suite("native code scanning", () => {
       "refs/heads/feature/branch-selector",
     );
     assert.strictEqual(
-      new URL(scan.findings[0].url!).searchParams.get("ref"),
+      new URL(findingUrl).searchParams.get("ref"),
       "refs/heads/feature/branch-selector",
     );
   });
@@ -2747,8 +2749,10 @@ suite("native code scanning", () => {
       const ruleRequest = requests.find((r) => r.pathname.endsWith("/api/rules/show"));
       assert.strictEqual(ruleRequest?.searchParams.get("key"), "ts:S1");
       assert.strictEqual(result.findings[0].ruleTitle, "Use a comparison function");
+      const findingUrl = result.findings[0].url;
+      assert.ok(findingUrl);
       assert.strictEqual(
-        new URL(result.findings[0].url!).searchParams.get("branch"),
+        new URL(findingUrl).searchParams.get("branch"),
         "feature/branch-selector",
       );
       assert.match(result.findings[0].ruleDescription || "", /Why this matters/);
@@ -2970,14 +2974,16 @@ suite("native code scanning", () => {
     assert.strictEqual(result.findings.length, 2);
     assert.strictEqual(result.findings[0].path, "src/example.ts");
     assert.strictEqual(result.findings[0].ruleDescription, "Rule explanation");
-    assert.strictEqual(new URL(result.findings[0].url!).pathname, "/context/project/issues");
+    const findingUrl = result.findings[0].url;
+    assert.ok(findingUrl);
+    assert.strictEqual(new URL(findingUrl).pathname, "/context/project/issues");
     assert.strictEqual(new URL(calls[4][2], "https://sonar.example").searchParams.get("p"), "2");
     assert.strictEqual(
       new URL(calls[1][2], "https://sonar.example").searchParams.get("branch"),
       "feature/branch-selector",
     );
     assert.strictEqual(
-      new URL(result.findings[0].url!).searchParams.get("branch"),
+      new URL(findingUrl).searchParams.get("branch"),
       "feature/branch-selector",
     );
   });
@@ -3876,7 +3882,7 @@ suite("native code scanning", () => {
       const todo = repository.getTodos()[0];
       assert.strictEqual(
         todo.frontmatter.scan_review_required,
-        expected === true ? false : true,
+        expected !== true,
       );
       const content = await readText(todo.uri);
       assert.match(content, expected === true

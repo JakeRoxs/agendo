@@ -100,7 +100,7 @@ function defaultsForScope(scope: BoardScope): Record<string, unknown> {
   return map;
 }
 
-function sortEntry(scope: BoardScope): CatalogEntry {
+function sortEntry(): CatalogEntry {
   const entry = BOARD_PREFERENCES.find((e) => e.key === "agendo.board.sort");
   assert.ok(entry);
   return entry;
@@ -129,7 +129,7 @@ suite("board settings adapter", () => {
   });
 
   test("scope key mapping matches provider keyFor scheme", () => {
-    const entry = sortEntry("todos");
+    const entry = sortEntry();
     assert.strictEqual(scopeKeyFor(entry, "todos"), "agendo.board.sort");
     assert.strictEqual(
       scopeKeyFor(entry, "code-scanning"),
@@ -519,21 +519,22 @@ suite("board settings adapter", () => {
   });
 
   test("validateBoardValue rejects enum outside domain", () => {
-    const entry = sortEntry("todos");
+    const entry = sortEntry();
     const result = validateBoardValue(entry, "bogus");
     assert.strictEqual(result.ok, false);
     assert.strictEqual((result as { reason: string }).reason, "enum-value");
   });
 
   test("validateBoardValue accepts valid enum value", () => {
-    const entry = sortEntry("todos");
+    const entry = sortEntry();
     const result = validateBoardValue(entry, "priority");
     assert.strictEqual(result.ok, true);
     assert.strictEqual((result as { value: unknown }).value, "priority");
   });
 
   test("validateBoardValue rejects wrong type", () => {
-    const entry = BOARD_PREFERENCES.find((e) => e.key === "agendo.board.hideEmptyColumns")!;
+    const entry = BOARD_PREFERENCES.find((e) => e.key === "agendo.board.hideEmptyColumns");
+    assert.ok(entry);
     const result = validateBoardValue(entry, "yes");
     assert.strictEqual(result.ok, false);
     assert.strictEqual((result as { reason: string }).reason, "type-mismatch");

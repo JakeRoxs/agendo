@@ -139,7 +139,7 @@ test('board toolbar keeps nav and actions on the top row; omnibox drops only whe
       const toolbarEl = document.querySelector('.board-page #toolbar');
       const navButtons = [...document.querySelectorAll('.history-controls>button[data-nav]')];
       const navRect = navButtons[0]?.getBoundingClientRect();
-      const lastNavRect = navButtons[navButtons.length - 1]?.getBoundingClientRect();
+      const _lastNavRect = navButtons[navButtons.length - 1]?.getBoundingClientRect();
       const toolbarRect = toolbarEl?.getBoundingClientRect();
       const canvasToolbarRect = toolbar?.getBoundingClientRect();
       const omnibox = document.querySelector('[data-omnibox-input]');

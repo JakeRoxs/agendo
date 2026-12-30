@@ -1,7 +1,7 @@
 import { renderNavigation } from './page.mjs';
 import { escapeHtml } from './markdown.mjs';
 
-export function renderDigestCanvas(scope, nav, nonce, csp) {
+export function renderDigestCanvas(scope, nav, nonce, _csp) {
   if (!['todos', 'code-scanning'].includes(scope)) throw new Error('Invalid digest scope');
   const bootstrap = String.raw`
     (() => {

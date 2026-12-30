@@ -304,7 +304,7 @@ describe('adversarial long input', () => {
   });
 
   it('handles deeply repeated list markers', () => {
-    const html = renderMarkdown('- '.repeat(5000) + 'end');
+    const html = renderMarkdown(`${'- '.repeat(5000)}end`);
     assert.ok(html.startsWith('<ul>'));
     assert.ok(html.includes('end</li>'));
   });

@@ -723,6 +723,16 @@ describe('renderSettingsPage', () => {
     assert.match(css, /\.settings-page \.settings-actions a\s*\{[^}]*border:\s*1px solid #737373/);
   });
 
+  it('keeps the narrow settings select width override after its base width', () => {
+    const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
+    const baseRule = css.indexOf('.settings-page .settings-control select {\n  width: 280px;\n}');
+    const narrowRule = css.indexOf(
+      '@media (max-width: 600px) {\n  .settings-page .settings-control select {\n    width: 100%;',
+    );
+    assert.ok(baseRule >= 0, 'base select width rule is present');
+    assert.ok(narrowRule > baseRule, 'narrow-screen override follows the base width');
+  });
+
   it('right-aligns reorder arrows in a consistent fixed-width button group', () => {
     const css = readFileSync(new URL('../assets/page.css', import.meta.url), 'utf8');
     assert.match(css, /\.settings-page \.settings-order li\s*\{[^}]*justify-content:\s*space-between/);
@@ -894,7 +904,7 @@ describe('settings HTTP server', () => {
       }),
     });
     try {
-      const res = await fetch(entry.url + 'settings');
+      const res = await fetch(`${entry.url}settings`);
       assert.strictEqual(res.status, 200);
       assert.ok(res.headers.get('content-security-policy'));
       const html = await res.text();
@@ -925,7 +935,7 @@ describe('settings HTTP server', () => {
     // fail-open default for missing metadata.
     const entry = await setup({});
     try {
-      const html = await (await fetch(entry.url + 'settings')).text();
+      const html = await (await fetch(`${entry.url}settings`)).text();
       assert.ok(html.includes('Not available in this canvas'));
       assert.ok(html.includes('Requires the Agendo VS Code extension host'));
       for (const action of ['set-view-mode', 'set-group-by', 'set-root', 'set-default-priority']) {
@@ -947,7 +957,7 @@ describe('settings HTTP server', () => {
       handleSettingsAction: async () => ({ success: true }),
     });
     try {
-      const html = await (await fetch(entry.url + 'settings')).text();
+      const html = await (await fetch(`${entry.url}settings`)).text();
       assert.ok(html.includes('Requires the Agendo VS Code extension host'));
       assert.ok(!html.includes('data-setting="set-default-priority"'));
     } finally {
@@ -961,7 +971,7 @@ describe('settings HTTP server', () => {
       handleSettingsAction: async () => ({ success: true }),
     });
     try {
-      const html = await (await fetch(entry.url + 'settings')).text();
+      const html = await (await fetch(`${entry.url}settings`)).text();
       assert.ok(html.includes('Requires the Agendo VS Code extension host'));
       assert.ok(!html.includes('data-setting="set-default-priority"'));
       assert.ok(!html.includes('data-setting="set-board-card-density"'));
@@ -1095,7 +1105,7 @@ describe('settings-only server (rootless)', () => {
       handleSettingsAction: async payload => { received = payload; return { success: true }; },
     });
     try {
-      const res = await fetch(entry.url + 'settings');
+      const res = await fetch(`${entry.url}settings`);
       assert.strictEqual(res.status, 200);
       const html = await res.text();
       assert.ok(html.includes('0.3.0'));
@@ -1117,7 +1127,7 @@ describe('settings-only server (rootless)', () => {
       handleSettingsAction: async () => ({ success: true }),
     });
     try {
-      assert.strictEqual((await fetch(entry.url + 'version')).status, 404);
+      assert.strictEqual((await fetch(`${entry.url}version`)).status, 404);
       assert.strictEqual((await fetch(entry.url)).status, 404);
       const post = route => fetch(new URL(route, entry.url), {
         method: 'POST',

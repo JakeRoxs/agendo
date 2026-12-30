@@ -383,12 +383,12 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
 
   // --- GET routes ---
 
-  async function serveVersion(req, res) {
+  async function serveVersion(_req, res) {
     send(res, 200, 'text/plain', `${viewKey(entry.view)}|${JSON.stringify(entry.filters)}|${todoFingerprint(workspaceRoot, entry.rootMode)}|${proposalVersion()}|${showAskAgent()}`);
   }
 
   /** Validate the /asset/<cap>/<todoId>/<name> URL; throws CanvasError on any failure. */
-  function validateAssetRequest(req, path) {
+  function validateAssetRequest(_req, path) {
     const match = /^\/asset\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(path);
     if (!match) throw new CanvasError('invalid_input', 'Unknown asset');
     if (match[1] !== entry.assetCap) throw new CanvasError('invalid_input', 'Unknown asset');
@@ -465,12 +465,12 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     }
   }
 
-  async function serveBoardSnapshot(req, res) {
+  async function serveBoardSnapshot(_req, res) {
     const snapshot = await actions.getBoardSnapshot(boardScope());
     send(res, 200, 'application/json', JSON.stringify(snapshot));
   }
 
-  async function serveDigestSnapshot(req, res) {
+  async function serveDigestSnapshot(_req, res) {
     if (!hasDigest || entry.view?.kind !== 'digest') throw new CanvasError('unsupported', 'Digest view is not available in this host');
     const digest = await actions.getDigest(entry.view.scope);
     const content = rewriteDigestImages(digest.content ?? '', workspaceRoot, entry.rootMode, entry.assetCap);
@@ -488,7 +488,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
   };
   const settingsBridge = typeof actions.getSettingsInfo === 'function';
 
-  async function serveSettings(req, res) {
+  async function serveSettings(_req, res) {
     let info = {};
     let settingsInfoAvailable = !settingsBridge;
     try {
@@ -547,7 +547,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     return renderCanvas(todo, relations, nav, { ...actions, showAskAgent: showAskAgent() }, { groups, proposals: todo ? entry.approval.list(todo.id) : [], policy: entry.approval.getPolicy(), savedOrders: await sectionOrders(), resolveImage });
   }
 
-  async function renderIndex(req, res) {
+  async function renderIndex(_req, res) {
     if (renderSpecialIndex(res)) return;
     send(res, 200, 'text/html; charset=utf-8', await renderDefaultIndex(), { 'Content-Security-Policy': CSP });
   }
@@ -584,7 +584,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     return handleTodoMiscRoutes(req, res, path, payload);
   }
 
-  async function handleProposalRoutes(req, res, path, payload) {
+  async function handleProposalRoutes(_req, res, path, payload) {
     // Revoking automation must remain available even if navigation made the visible page stale.
     if (path === '/proposals/policy' && payload.policy?.mode === 'manual') {
       entry.approval.setPolicy(payload.policy);
@@ -627,7 +627,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     return handleAgentSend(req, res, payload);
   }
 
-  async function handleAgentPreview(req, res, payload) {
+  async function handleAgentPreview(_req, res, payload) {
     if (!showAskAgent()) throw new CanvasError('unsupported', 'Ask Agent is hidden in Settings');
     if (agentPreview?.status === 'sending') throw new CanvasError('busy', 'A request is already being submitted');
     if (viewKey(normalizeView(payload.view)) !== viewKey(entry.view)) {
@@ -643,7 +643,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     }));
   }
 
-  async function handleAgentSend(req, res, payload) {
+  async function handleAgentSend(_req, res, payload) {
     if (!showAskAgent()) throw new CanvasError('unsupported', 'Ask Agent is hidden in Settings');
     const preview = agentPreview;
     if (!preview || payload.requestId !== preview.requestId) throw new CanvasError('invalid_input', 'Preview this request before sending');
@@ -668,7 +668,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     }
   }
 
-  async function handleReportRoutes(req, res, path, payload) {
+  async function handleReportRoutes(_req, res, path, payload) {
     if (path === '/report/generate') {
       if (!payload?.prompt || typeof payload.prompt !== 'string') {
         throw new CanvasError('invalid_input', 'Report preview required before generation');
@@ -713,7 +713,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     }));
   }
 
-  async function handleTodoMutation(req, path, payload) {
+  async function handleTodoMutation(_req, path, payload) {
     switch (path) {
       case '/toggle': {
         const todoId = assertTodoId(entry.todoId);
@@ -746,7 +746,7 @@ export function createInstanceServer(workspaceRoot, actions = {}, options = {}) 
     return send(res, 200, 'application/json', '{"success":true}');
   }
 
-  async function handleBoardMessage(req, res, payload) {
+  async function handleBoardMessage(_req, res, payload) {
     const scope = boardScope();
     if (typeof payload.type !== 'string') throw new CanvasError('invalid_input', 'Expected a typed board message');
     await actions.handleBoardMessage(scope, payload);

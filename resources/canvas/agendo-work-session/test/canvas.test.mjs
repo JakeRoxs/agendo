@@ -122,7 +122,7 @@ describe('Completion and reopening preserve todo identity and assets', () => {
 
 describe('Canvas todo loading with group and scan fields', () => {
   it('loads group field from frontmatter', () => {
-    const path = createTodoFile(
+    const _path = createTodoFile(
       '001-pending-p3-test',
       'status: pending\npriority: p3\ngroup: scanner-workflow\n',
       '# Test'
@@ -295,7 +295,7 @@ describe('Status lifecycle help', () => {
       const todo = { ...baseTodo, status };
       const html = renderCanvas(todo, null, null, {}, { groups: [] });
       assert.ok(html.includes('status-help'), `Should render status help for ${status}`);
-      assert.ok(html.includes('Lifecycle help for ' + status), `Should have accessible label for ${status}`);
+      assert.ok(html.includes(`Lifecycle help for ${status}`), `Should have accessible label for ${status}`);
     }
   });
 
@@ -731,9 +731,9 @@ describe('Navigation and filter actions', () => {
     await listen(entry);
     try {
       navigate(entry, '001');
-      const v1 = await (await fetch(entry.url + 'version')).text();
+      const v1 = await (await fetch(`${entry.url}version`)).text();
       entry.filters = { status: 'ready' };
-      const v2 = await (await fetch(entry.url + 'version')).text();
+      const v2 = await (await fetch(`${entry.url}version`)).text();
       assert.notStrictEqual(v1, v2, 'Version should change when filters change');
       assert.ok(v2.includes('ready'), 'Version should include filter value');
     } finally {

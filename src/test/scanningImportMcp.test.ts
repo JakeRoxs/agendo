@@ -208,7 +208,8 @@ suite("MCP scanner import headless path", () => {
     assert.equal(result.reviewRequiredCount, 1);
     assert.equal(result.todoCount, 1);
     assert.equal(result.outcomes[0].todoId, "cql-001");
-    assert.equal(JSON.stringify(result).includes(codeqlFinding.url!), false);
+    assert.ok(codeqlFinding.url);
+    assert.equal(JSON.stringify(result).includes(codeqlFinding.url), false);
     assert.equal(JSON.stringify(result).includes(codeqlFinding.message), false);
     assert.ok(memento.get(secondKey), "successful legacy/config reads remain root-scoped");
   });
@@ -406,7 +407,7 @@ suite("MCP scanner import headless path", () => {
       scannedAt: "2026-12-25T12:00:00.000Z",
     }), restore);
     mock(fossaApi, "fetchFossaFindings", async () => ({
-      scope: "https://app.fossa.com#" + project,
+      scope: `https://app.fossa.com#${project}`,
       revision: "abc123",
       categories: ["licensing", "vulnerability", "quality"],
       findings: [],
@@ -457,7 +458,7 @@ suite("MCP scanner import headless path", () => {
       scannedAt: "2026-12-25T12:00:00.000Z",
     }), restore);
     mock(fossaApi, "fetchFossaFindings", async () => ({
-      scope: "https://app.fossa.com#" + project,
+      scope: `https://app.fossa.com#${project}`,
       revision: "abc123",
       categories: ["licensing", "vulnerability", "quality"],
       findings: [],
@@ -473,11 +474,12 @@ suite("MCP scanner import headless path", () => {
     });
 
     assert.equal(result.branch, "main", "saved config branch was used");
-    assert.ok(result.branchFallback, "fallback notice present");
-    assert.equal(result.branchFallback!.requestedBranch, "dev");
-    assert.equal(result.branchFallback!.usedBranch, "main");
-    assert.equal(result.branchFallback!.code, "scanner_branch_not_analyzed");
-    assert.ok(result.branchFallback!.reason.includes("dev"));
+    const branchFallback = result.branchFallback;
+    assert.ok(branchFallback, "fallback notice present");
+    assert.equal(branchFallback.requestedBranch, "dev");
+    assert.equal(branchFallback.usedBranch, "main");
+    assert.equal(branchFallback.code, "scanner_branch_not_analyzed");
+    assert.ok(branchFallback.reason.includes("dev"));
   });
 
   test("FOSSA propagates scanner_failed on a non-branch metadata error (no fallback)", async () => {
@@ -541,10 +543,11 @@ suite("MCP scanner import headless path", () => {
     });
 
     assert.equal(result.branch, "release", "saved config branch was used");
-    assert.ok(result.branchFallback);
-    assert.equal(result.branchFallback!.requestedBranch, "dev");
-    assert.equal(result.branchFallback!.usedBranch, "release");
-    assert.equal(result.branchFallback!.code, "scanner_branch_not_analyzed");
+    const branchFallback = result.branchFallback;
+    assert.ok(branchFallback);
+    assert.equal(branchFallback.requestedBranch, "dev");
+    assert.equal(branchFallback.usedBranch, "release");
+    assert.equal(branchFallback.code, "scanner_branch_not_analyzed");
   });
 
   test("CodeQL uses the current branch when the analyses endpoint confirms it", async () => {
@@ -706,10 +709,11 @@ suite("MCP scanner import headless path", () => {
     });
 
     assert.equal(result.branch, "main", "saved config branch was used");
-    assert.ok(result.branchFallback);
-    assert.equal(result.branchFallback!.requestedBranch, "dev");
-    assert.equal(result.branchFallback!.usedBranch, "main");
-    assert.equal(result.branchFallback!.code, "scanner_branch_not_analyzed");
+    const branchFallback = result.branchFallback;
+    assert.ok(branchFallback);
+    assert.equal(branchFallback.requestedBranch, "dev");
+    assert.equal(branchFallback.usedBranch, "main");
+    assert.equal(branchFallback.code, "scanner_branch_not_analyzed");
   });
 
   test("SonarQube uses the current branch when it is in the project branches list", async () => {
@@ -791,10 +795,11 @@ suite("MCP scanner import headless path", () => {
     });
 
     assert.equal(result.branch, "release");
-    assert.ok(result.branchFallback);
-    assert.equal(result.branchFallback!.code, "branch_detection_unavailable");
-    assert.equal(result.branchFallback!.requestedBranch, undefined);
-    assert.equal(result.branchFallback!.usedBranch, "release");
+    const branchFallback = result.branchFallback;
+    assert.ok(branchFallback);
+    assert.equal(branchFallback.code, "branch_detection_unavailable");
+    assert.equal(branchFallback.requestedBranch, undefined);
+    assert.equal(branchFallback.usedBranch, "release");
   });
 
   test("branchFallback survives JSON serialization for the MCP wire format", async () => {

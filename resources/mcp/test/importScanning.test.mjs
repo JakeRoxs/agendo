@@ -198,7 +198,7 @@ describe('importScanningHandler', () => {
       outcomes: [],
       outcomesTruncated: false,
     };
-    socket.emit('data', Buffer.from(JSON.stringify({ id: request.id, ok: true, result }) + '\n'));
+    socket.emit('data', Buffer.from(`${JSON.stringify({ id: request.id, ok: true, result })}\n`));
     assert.deepStrictEqual(await promise, result);
   });
 
@@ -247,11 +247,11 @@ describe('importScanningHandler', () => {
     socket.emit(
       'data',
       Buffer.from(
-        JSON.stringify({
+        `${JSON.stringify({
           id: request.id,
           ok: false,
           error: { code: 'auth_required', message: 'FOSSA token is not stored for this workspace.' },
-        }) + '\n'
+        })}\n`
       )
     );
     await assert.rejects(promise, (err) => {
@@ -275,7 +275,7 @@ describe('importScanningHandler', () => {
     socket.emit(
       'data',
       Buffer.from(
-        JSON.stringify({ id: request.id, ok: false, error: { code: 'INVALID_PARAMS', message: 'bad params' } }) + '\n'
+        `${JSON.stringify({ id: request.id, ok: false, error: { code: 'INVALID_PARAMS', message: 'bad params' } })}\n`
       )
     );
     await assert.rejects(promise, (err) => {

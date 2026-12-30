@@ -93,7 +93,7 @@ async function resolveRootForCall(args) {
   return resolved;
 }
 
-async function diagnosticsEndpoint() {
+async function _diagnosticsEndpoint() {
   if (endpoint !== undefined) return endpoint;
 
   // Kilo supplies the launching window's identity through the inherited
@@ -610,7 +610,7 @@ registerRootTool(server, 'get_work_queue',
 // findings; that is the extension importer's job.
 // ---------------------------------------------------------------------------
 
-const MAX_UPDATE_ITEMS = 50;
+const _MAX_UPDATE_ITEMS = 50;
 
 /** Stable per-item code for an operational write failure (filesystem,
  * permissions, malformed content). Not a scanner or lifecycle code. */

@@ -2,14 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import * as os from 'node:os';
-import * as path from 'node:path';
 import {
   IPC_ENDPOINT,
   getIpcEndpoint,
-  EDITOR_UNAVAILABLE_CODE,
-  MAX_REQUEST_BYTES,
   MAX_RESPONSE_BYTES,
-  REQUEST_TIMEOUT_MS,
   sendGetProblemsRequest,
   sendListWorkspaceFoldersRequest,
   getProblemsInputSchema,
@@ -144,11 +140,11 @@ describe('sendGetProblemsRequest', () => {
     socket.emit(
       'data',
       Buffer.from(
-        JSON.stringify({
+        `${JSON.stringify({
           id: request.id,
           ok: true,
           result: { problems: [{ code: 'E001', message: 'x' }] },
-        }) + '\n'
+        })}\n`
       )
     );
     const result = await promise;
@@ -164,7 +160,7 @@ describe('sendGetProblemsRequest', () => {
     socket.emit(
       'data',
       Buffer.from(
-        JSON.stringify({ id: request.id, ok: false, error: { code: 'editor_error', message: 'workspace not found' } }) + '\n'
+        `${JSON.stringify({ id: request.id, ok: false, error: { code: 'editor_error', message: 'workspace not found' } })}\n`
       )
     );
     await assert.rejects(promise, (err) => {
@@ -222,7 +218,7 @@ describe('sendGetProblemsRequest', () => {
     assert.ok(!('workspaceFolder' in request.params));
     assert.ok(!('severity' in request.params));
     // Respond so the promise resolves.
-    socket.emit('data', Buffer.from(JSON.stringify({ id: request.id, ok: true, result: {} }) + '\n'));
+    socket.emit('data', Buffer.from(`${JSON.stringify({ id: request.id, ok: true, result: {} })}\n`));
     const result = await promise;
     assert.deepStrictEqual(result, {});
   });
@@ -247,8 +243,8 @@ describe('sendGetProblemsRequest', () => {
     mockCreateConnection(socket);
     const promise = sendGetProblemsRequest('endpoint', { path: 'x', workspaceFolder: 'x', severity: [], limit: 1 });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const request = captureRequest(socket);
-    socket.emit('data', Buffer.from(JSON.stringify({ id: 'different-id', ok: true, result: {} }) + '\n'));
+    const _request = captureRequest(socket);
+    socket.emit('data', Buffer.from(`${JSON.stringify({ id: 'different-id', ok: true, result: {} })}\n`));
     await assert.rejects(promise, (err) => {
       assert.ok(err.message.includes('editor_unavailable:'));
       assert.ok(err.message.includes('response id mismatch'));
@@ -263,7 +259,7 @@ describe('sendGetProblemsRequest', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const request = captureRequest(socket);
     const responseObj = { id: request.id, ok: true, result: { message: 'caf\u00e9' } };
-    const responseBytes = Buffer.from(JSON.stringify(responseObj) + '\n', 'utf8');
+    const responseBytes = Buffer.from(`${JSON.stringify(responseObj)}\n`, 'utf8');
     // Split the 2-byte UTF-8 sequence of 'é' (C3 A9) across chunks.
     const splitIndex = Buffer.from('caf', 'utf8').length + 1;
     socket.emit('data', responseBytes.subarray(0, splitIndex));
@@ -301,7 +297,7 @@ describe('sendGetProblemsRequest', () => {
       folders: [{ name: 'llama-catalog-proxy', path: '/home/jake/repos/llama-catalog-proxy' }],
       truncated: false,
     };
-    socket.emit('data', Buffer.from(JSON.stringify({ id: request.id, ok: true, result }) + '\n'));
+    socket.emit('data', Buffer.from(`${JSON.stringify({ id: request.id, ok: true, result })}\n`));
     assert.deepEqual(await promise, result);
   });
 });
@@ -318,7 +314,7 @@ describe('getProblemsHandler', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const request = captureRequest(socket);
-    socket.emit('data', Buffer.from(JSON.stringify({ id: request.id, ok: true, result: { ok: true } }) + '\n'));
+    socket.emit('data', Buffer.from(`${JSON.stringify({ id: request.id, ok: true, result: { ok: true } })}\n`));
     const result = await promise;
     assert.deepStrictEqual(result, { ok: true });
   });
@@ -333,7 +329,7 @@ describe('getProblemsHandler', () => {
     assert.ok(!('path' in request.params));
     assert.ok(!('workspaceFolder' in request.params));
     assert.ok(!('severity' in request.params));
-    socket.emit('data', Buffer.from(JSON.stringify({ id: request.id, ok: true, result: {} }) + '\n'));
+    socket.emit('data', Buffer.from(`${JSON.stringify({ id: request.id, ok: true, result: {} })}\n`));
     const result = await promise;
     assert.deepStrictEqual(result, {});
   });
@@ -345,7 +341,7 @@ describe('getProblemsHandler', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const request = captureRequest(socket);
     assert.strictEqual(request.params.limit, 500);
-    socket.emit('data', Buffer.from(JSON.stringify({ id: request.id, ok: true, result: {} }) + '\n'));
+    socket.emit('data', Buffer.from(`${JSON.stringify({ id: request.id, ok: true, result: {} })}\n`));
     const result = await promise;
     assert.deepStrictEqual(result, {});
   });

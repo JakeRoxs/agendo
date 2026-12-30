@@ -243,7 +243,7 @@ test('a drop from an in-flight drag cannot overlap a keyboard save', async () =>
     { action: 'set-section-order', status: 'pending', order: ['criteria', 'description', 'work-log'] },
   ]);
   // 5. After the lock releases, a fresh drag persists normally.
-  const workLogHandle = h.handleOf('work-log');
+  const _workLogHandle = h.handleOf('work-log');
   workLog.fire('dragstart', { dataTransfer, preventDefault() {} });
   const criteriaSection = criteria.closest('section');
   criteriaSection.fire('drop', { preventDefault() {}, clientY: 8, dataTransfer });
@@ -283,8 +283,8 @@ test('a failed save restores the previous arrangement', async () => {
 
 test('drag and drop reorders sections and persists the result', async () => {
   const h = harness();
-  const [description, criteria, workLog] = ['description', 'criteria', 'work-log'].map(h.handleOf);
-  const [descriptionSection, , workLogSection] = ['description', 'criteria', 'work-log'].map(
+  const [description, _criteria, _workLog] = ['description', 'criteria', 'work-log'].map(h.handleOf);
+  const [_descriptionSection, , workLogSection] = ['description', 'criteria', 'work-log'].map(
     id => h.handleOf(id).closest('section'),
   );
   const dataTransfer = { setData() {}, effectAllowed: '' };

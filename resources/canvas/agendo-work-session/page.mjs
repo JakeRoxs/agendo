@@ -75,7 +75,7 @@ function statusHelp(status) {
 // per status in workspace settings.
 function collapsible(id, title, content, { open = true, hint = '', auto = false, level = 2, reorder = false } = {}) {
   const openAttribute = open ? ' open' : '';
-  const hintHtml = hint ? ' <span class="hint">' + escapeHtml(hint) + '</span>' : '';
+  const hintHtml = hint ? ` <span class="hint">${escapeHtml(hint)}</span>` : '';
   const handle = reorder
     ? `<button type="button" class="section-handle" data-section-handle="${id}" draggable="true" aria-label="Reorder ${escapeHtml(title)} section" title="Drag to reorder, or focus and press arrow up or arrow down.">⠿</button>`
     : '';
@@ -187,7 +187,7 @@ function renderScannerEvidence(markdown, expanded, resolveImage) {
     return { id, title: path, label, html: collapsible(id, escapeHtml(path), content, { open: expanded, level: 3, hint: label }) };
   });
   const jumpLinks = sections => sections.map(section => {
-    const label = section.label ? ' <span class="hint">' + escapeHtml(section.label) + '</span>' : '';
+    const label = section.label ? ` <span class="hint">${escapeHtml(section.label)}</span>` : '';
     const children = section.children?.length ? `<ul>${jumpLinks(section.children)}</ul>` : '';
     return `<li><a href="#${encodeURIComponent(section.id)}" data-section-link="${section.id}">${escapeHtml(section.title)}${label}</a>${children}</li>`;
   }).join('');
@@ -319,7 +319,7 @@ function renderProposalApproval(approval) {
   if (!approval) return '';
   const modeLabel = approval.mode === 'auto' ? 'Auto-approval' : 'Manual review';
   const manualAction = approval.manualAction
-    ? '<br>Later manual decision: ' + escapeHtml(approval.manualAction)
+    ? `<br>Later manual decision: ${escapeHtml(approval.manualAction)}`
     : '';
   return `<p class="approval-result"><strong>${modeLabel}: ${escapeHtml(approval.outcome)}</strong> ${escapeHtml(approval.message)}${manualAction}</p>`;
 }
@@ -580,7 +580,7 @@ function renderGroupSection(title, members, renderTodoRow) {
 function todoItem(item, note) {
   const badges = `${sourceBadge(item.id)}<span class="badge status-${escapeHtml(item.status)}">${escapeHtml(item.status)}</span><span class="badge badge-priority">${escapeHtml(item.priority)}</span>`;
   const stateClass = item.satisfied || item.active === false ? 'settled' : '';
-  const noteHtml = note ? '<span class="note">' + note + '</span>' : '';
+  const noteHtml = note ? `<span class="note">${note}</span>` : '';
   return `<li class="${stateClass}"><button type="button" class="todo-link" data-open="${escapeHtml(item.id)}"><span class="todo-id">#${escapeHtml(displayId(item.id))}</span>${escapeHtml(displayTitle(item))}</button>${badges}${noteHtml}</li>`;
 }
 
@@ -668,7 +668,7 @@ function renderHistoryMenu(direction, entries) {
   return `<div class="history-menu" data-history-menu="${direction}" role="menu" aria-label="${label}" hidden>${items}</div>`;
 }
 
-export function renderNavigation(nav, currentTodo) {
+export function renderNavigation(nav, _currentTodo) {
   if (!nav) return '';
 
   return `<nav class="history" aria-label="Workspace history">

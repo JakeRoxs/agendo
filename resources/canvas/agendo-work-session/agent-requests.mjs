@@ -136,7 +136,7 @@ function boundedText(value, limit) {
     .replace(/\b(authorization\s*:\s*(?:bearer|basic)\s+)\S+/gi, '$1[REDACTED]')
     .replace(/\b((?:password|passwd|secret|api[_-]?key|access[_-]?token|token)["']?\s*[:=]\s*)[^\r\n,;]+/gi, '$1[REDACTED]')
     .replace(/(https?:\/\/)[^:/\s@]+:[^/\s@]*@/gi, '$1[REDACTED]@');
-  return redacted.length > limit ? redacted.slice(0, limit) + '\n[truncated]' : redacted;
+  return redacted.length > limit ? `${redacted.slice(0, limit)}\n[truncated]` : redacted;
 }
 
 export function buildAgentPrompt({ intent, todos, selection }) {

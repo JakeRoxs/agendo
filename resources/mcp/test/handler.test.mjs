@@ -59,7 +59,7 @@ describe('getProblemsHandler', () => {
       received = request;
       // The client verifies the echoed request id (ipc.mjs), so the fixture
       // must answer with the id it was given, not a hardcoded one.
-      socket.end(JSON.stringify({ id: request.id, ok: true, result: { ok: true } }) + '\n');
+      socket.end(`${JSON.stringify({ id: request.id, ok: true, result: { ok: true } })}\n`);
     });
     try {
       const result = await getProblemsHandler(socketPath, {

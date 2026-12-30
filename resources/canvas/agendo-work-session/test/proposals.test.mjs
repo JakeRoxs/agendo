@@ -1,4 +1,4 @@
-import { describe, it, mock } from 'node:test';
+import { describe, it, } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, rmSync, readFileSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 let createProposalStore;
 try {
   ({ createProposalStore } = await import('../proposals.mjs'));
-} catch (err) {
+} catch (_err) {
   createProposalStore = null;
 }
 

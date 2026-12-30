@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInstanceServer, listen, navigate } from '../server.mjs';
 
-function fixture(t, actions = {}, options = {}) {
+function fixture(_t, actions = {}, options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agendo-routing-'));
   const dir = join(root, 'docs', 'todos');
   mkdirSync(dir, { recursive: true });

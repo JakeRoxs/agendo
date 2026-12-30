@@ -1,4 +1,4 @@
-'use strict';
+
 
 /**
  * Shared, runtime-neutral todo lifecycle transition core.

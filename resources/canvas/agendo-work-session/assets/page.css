@@ -42,39 +42,6 @@
   gap: 8px;
   margin: 16px 0 24px;
 }
-.settings-page .settings-jump-links a {
-  display: inline-block;
-  padding: 5px 12px;
-  border: 1px solid #737373;
-  border-radius: 14px;
-  background: #252526;
-  color: #4da3ff;
-  font-size: 0.9em;
-  text-decoration: none;
-}
-.settings-page .settings-jump-links a:hover {
-  border-color: #4da3ff;
-  background: #2a2d2e;
-}
-.settings-page .settings-control select,
-.settings-page .settings-input-row input {
-  box-sizing: border-box;
-  min-width: 0;
-  max-width: 100%;
-  background: #252525;
-  color: inherit;
-  border: 1px solid #737373;
-  border-radius: 6px;
-  padding: 7px 10px;
-  font: inherit;
-}
-.settings-page .settings-control select:hover,
-.settings-page .settings-input-row input:hover {
-  border-color: #8a8a8a;
-}
-.settings-page .settings-control select {
-  width: 280px;
-}
 .settings-page .settings-control input[type="number"] {
   box-sizing: border-box;
   min-width: 0;
@@ -99,28 +66,13 @@
   margin: 12px 0;
   cursor: pointer;
 }
-.settings-page .settings-checkbox input {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  accent-color: #4da3ff;
-}
 .settings-page .settings-input-form {
   margin: 14px 0;
-}
-.settings-page .settings-input-form > label {
-  display: block;
-  margin-bottom: 5px;
-  font-weight: 500;
-  color: #e8e8e8;
 }
 .settings-page .settings-input-row {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-.settings-page .settings-input-row input {
-  flex: 1;
 }
 .settings-page .settings-board-columns {
   display: grid;
@@ -143,25 +95,10 @@
   padding: 0;
   margin: 8px 0;
 }
-.settings-page .settings-order li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0;
-}
 .settings-page .settings-order-buttons {
   display: flex;
   flex: 0 0 auto;
   gap: 6px;
-}
-.settings-page .settings-order-buttons button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 32px;
-  padding: 0;
 }
 /* Shared document defaults */
 body {
@@ -324,29 +261,6 @@ pre code {
   border: 1px solid #444;
   padding: 0;
 }
-.status-help summary:hover {
-  background: #3d3d3d;
-}
-.status-help[open] summary {
-  background: #4da3ff;
-  color: #1e1e1e;
-}
-.status-help .box {
-  position: absolute;
-  z-index: 100;
-  background: #252525;
-  border: 1px solid #444;
-  border-radius: 6px;
-  padding: 12px;
-  width: 320px;
-  max-width: 90vw;
-  margin-top: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-}
-.status-help .box p {
-  margin: 4px 0;
-  font-size: 0.9em;
-}
 .progress-bar {
   height: 8px;
   background: #333;
@@ -379,14 +293,6 @@ pre code {
   gap: 10px;
   cursor: pointer;
 }
-.criteria-list label span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.criteria-list li.met span {
-  text-decoration: line-through;
-  color: #8a8a8a;
-}
 .criteria-list input[type="checkbox"] {
   width: 18px;
   height: 18px;
@@ -398,6 +304,18 @@ pre code {
   padding: 10px 12px;
   background: #252525;
   border-radius: 6px;
+}
+.status-help .box {
+  position: absolute;
+  z-index: 100;
+  background: #252525;
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 12px;
+  width: 320px;
+  max-width: 90vw;
+  margin-top: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
 .box p {
   margin: 6px 0;
@@ -488,11 +406,6 @@ button:hover {
   pointer-events: none;
   transition: opacity 1s;
 }
-@media (prefers-reduced-motion: reduce) {
-  .progress-fill {
-    transition: none;
-  }
-}
 
 /* Todo detail content and related items */
 .box :is(h3, h4, h5, h6):first-child {
@@ -525,9 +438,6 @@ button:hover {
   padding: 5px 0;
   border-bottom: 1px solid #2a2a2a;
 }
-.relations li.settled .todo-link {
-  color: #8a8a8a;
-}
 .relations li.unresolved {
   color: #ff7f7f;
 }
@@ -546,6 +456,9 @@ button:hover {
 .todo-link:hover {
   background: none;
   text-decoration: underline;
+}
+.relations li.settled .todo-link {
+  color: #8a8a8a;
 }
 .todo-link .todo-id {
   color: inherit;
@@ -572,9 +485,10 @@ button:hover {
   max-width: 100%;
   margin-left: auto;
 }
-.toolbar-actions .edit-button {
-  flex: 0 0 auto;
-  margin-left: 0;
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill {
+    transition: none;
+  }
 }
 .history {
   display: flex;
@@ -614,68 +528,24 @@ button:hover {
   grid-column: 1;
   grid-row: 1;
 }
-.canvas-toolbar > .history:has(+ .toolbar-actions) > .omnibox {
-  grid-column: 2;
-  grid-row: 1;
-}
 .canvas-toolbar > .history + .toolbar-actions {
   grid-column: 3;
   grid-row: 1;
   justify-self: end;
   margin-left: 0;
 }
-/* Give the action group room before the full-label row gets cramped: below
-   600px viewport width, keep nav+actions together and move the omnibox to its
-   own full-width row. */
-@media (max-width: 600px) {
-  .canvas-toolbar:has(.toolbar-actions) {
-    grid-template-columns: auto auto;
-  }
-  .canvas-toolbar > .history:has(+ .toolbar-actions) > .omnibox {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-  .canvas-toolbar > .history + .toolbar-actions {
-    grid-column: 2;
-    grid-row: 1;
-  }
-}
-/* Extreme narrow fallback: single-column vertical stack. */
-@media (max-width: 160px) {
-  .canvas-toolbar:has(.toolbar-actions) {
-    grid-template-columns: 1fr;
-  }
-  .canvas-toolbar > .history:has(+ .toolbar-actions) > .history-controls,
-  .canvas-toolbar > .history:has(+ .toolbar-actions) > .omnibox,
-  .canvas-toolbar > .history + .toolbar-actions {
-    grid-column: 1;
-    grid-row: auto;
-  }
-}
 .history button[data-nav] {
   padding: 4px 12px;
   font-size: 1.05em;
-}
-/* Lower the omnibox flex-basis so its wrap threshold sits low, then compact
-   nav/action controls at narrow container widths so the omnibox stays on the
-   primary row before any wrapping becomes necessary. */
-@container (max-width: 560px) {
-  .history,
-  .history-controls {
-    gap: 6px;
-  }
-  .history button[data-nav] {
-    padding: 4px 8px;
-    font-size: 0.95em;
-  }
-  .toolbar-actions .edit-button {
-    padding: 4px 6px;
-  }
 }
 .omnibox {
   position: relative;
   flex: 1 1 120px;
   min-width: 0;
+}
+.canvas-toolbar > .history:has(+ .toolbar-actions) > .omnibox {
+  grid-column: 2;
+  grid-row: 1;
 }
 .omnibox-input {
   width: 100%;
@@ -777,9 +647,61 @@ button:hover {
 .history-menu-item:focus {
   background: #3a3a3a;
 }
+/* Give the action group room before the full-label row gets cramped: below
+   600px viewport width, keep nav+actions together and move the omnibox to its
+   own full-width row. */
+@media (max-width: 600px) {
+  .canvas-toolbar:has(.toolbar-actions) {
+    grid-template-columns: auto auto;
+  }
+  .canvas-toolbar > .history:has(+ .toolbar-actions) > .omnibox {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .canvas-toolbar > .history + .toolbar-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+/* Extreme narrow fallback: single-column vertical stack. */
+@media (max-width: 160px) {
+  .canvas-toolbar:has(.toolbar-actions) {
+    grid-template-columns: 1fr;
+  }
+  .canvas-toolbar > .history:has(+ .toolbar-actions) > .history-controls,
+  .canvas-toolbar > .history:has(+ .toolbar-actions) > .omnibox,
+  .canvas-toolbar > .history + .toolbar-actions {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
 button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+/* Lower the omnibox flex-basis so its wrap threshold sits low, then compact
+   nav/action controls at narrow container widths so the omnibox stays on the
+   primary row before any wrapping becomes necessary. */
+@container (max-width: 560px) {
+  .history,
+  .history-controls {
+    gap: 6px;
+  }
+  .history button[data-nav] {
+    padding: 4px 8px;
+    font-size: 0.95em;
+  }
+  .toolbar-actions .edit-button {
+    padding: 4px 6px;
+  }
+}
+.settings-page .settings-order-buttons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
 }
 /* Todo status borders and collapsible sections */
 .status-border-pending {
@@ -807,11 +729,6 @@ button:disabled {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-
-details.collapsible > summary {
-  cursor: pointer;
-  list-style: none;
-}
 details.collapsible > summary::-webkit-details-marker {
   display: none;
 }
@@ -834,11 +751,6 @@ details.collapsible[open] > summary :is(h2, h3, h4)::before {
   font-size: 0.8em;
   font-weight: 400;
   color: #8a8a8a;
-}
-@media (prefers-reduced-motion: reduce) {
-  details.collapsible > summary :is(h2, h3, h4)::before {
-    transition: none;
-  }
 }
 /* Accessible todo-section reordering */
 .reorderable-section {
@@ -916,20 +828,6 @@ select.badge option {
   color: #e6e6e6;
   text-align: left;
 }
-.edit-button,
-.board-page #toolbar button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 1;
-  min-width: 0;
-  margin-left: auto;
-  min-height: 32px;
-  padding: 5px 10px;
-  font: inherit;
-  font-size: 0.85em;
-  overflow: hidden;
-}
 .edit-button svg {
   flex-shrink: 0;
 }
@@ -939,14 +837,18 @@ select.badge option {
   overflow: hidden;
   white-space: nowrap;
 }
-@container (max-width: 360px) {
-  .toolbar-actions .edit-button > span {
-    display: none;
+.criteria-list label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  details.collapsible > summary :is(h2, h3, h4)::before {
+    transition: none;
   }
-  .toolbar-actions .edit-button {
-    margin-left: 0;
-    padding: 5px 8px;
-  }
+}
+.criteria-list li.met span {
+  text-decoration: line-through;
+  color: #8a8a8a;
 }
 /* Scanner finding and scan-resume content */
 .triage-guide {
@@ -1019,6 +921,25 @@ select.badge option {
 .scanner-toc a {
   overflow-wrap: anywhere;
 }
+@container (max-width: 360px) {
+  .toolbar-actions .edit-button > span {
+    display: none;
+  }
+  .toolbar-actions .edit-button {
+    margin-left: 0;
+    padding: 5px 8px;
+  }
+}
+.settings-page .settings-jump-links a {
+  display: inline-block;
+  padding: 5px 12px;
+  border: 1px solid #737373;
+  border-radius: 14px;
+  background: #252526;
+  color: #4da3ff;
+  font-size: 0.9em;
+  text-decoration: none;
+}
 .scanner-files > section,
 .scanner-context > section {
   margin: 10px 0;
@@ -1026,11 +947,6 @@ select.badge option {
   border-radius: 6px;
   padding: 0 14px 12px;
   scroll-margin-top: 16px;
-}
-.scanner-files summary h3,
-.scanner-context summary :is(h3, h4) {
-  margin: 12px 0 0;
-  flex-wrap: wrap;
 }
 .scanner-context details > section {
   margin: 10px 0 0 12px;
@@ -1092,12 +1008,6 @@ select.badge option {
 .scan-resume-extra p {
   margin: 4px 0;
 }
-@media (max-width: 600px) {
-  .scanner-toc {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-}
 /* Todo groups and settings-page sections */
 .group-id {
   color: #8a8a8a;
@@ -1137,18 +1047,6 @@ select.badge option {
   border: 1px solid #333;
   border-radius: 8px;
 }
-.settings-page .settings-section h2 {
-  font-size: 1.1em;
-  margin: 0 0 10px;
-  border-bottom: 1px solid #3a3a3a;
-  padding-bottom: 8px;
-}
-.settings-page .settings-section h3 {
-  margin-top: 20px;
-}
-.settings-page .settings-component h3 {
-  margin-top: 0;
-}
 .settings-page .settings-section dl {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1183,9 +1081,19 @@ select.badge option {
   font-size: 0.9em;
   text-decoration: none;
 }
+.settings-page .settings-jump-links a:hover {
+  border-color: #4da3ff;
+  background: #2a2d2e;
+}
 .settings-page .settings-actions a:hover {
   border-color: #4da3ff;
   background: #2a2d2e;
+}
+@media (max-width: 600px) {
+  .scanner-toc {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
 }
 .settings-page .settings-link {
   display: inline-block;
@@ -1196,14 +1104,6 @@ select.badge option {
 }
 .settings-page .settings-link.active {
   font-weight: 600;
-}
-@media (max-width: 600px) {
-  .settings-page .settings-control select {
-    width: 100%;
-  }
-  .settings-page .settings-input-row {
-    flex-wrap: wrap;
-  }
 }
 /* Agent controls, activity, and proposal dialogs */
 .agent-controls {
@@ -1288,15 +1188,6 @@ select.badge option {
   background: #ffc107;
   animation: agent-pulse 1.5s ease-in-out infinite;
 }
-@keyframes agent-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
 .agent-dialog {
   background: #252525;
   color: #d4d4d4;
@@ -1306,11 +1197,36 @@ select.badge option {
   max-height: 85vh;
   overflow: auto;
 }
+.approval-policy select {
+  max-width: 100%;
+  background: #252525;
+  color: inherit;
+  border: 1px solid #666;
+  border-radius: 6px;
+  padding: 6px;
+}
+.settings-page .settings-control select {
+  width: 280px;
+}
+@media (max-width: 600px) {
+  .settings-page .settings-control select {
+    width: 100%;
+  }
+  .settings-page .settings-input-row {
+    flex-wrap: wrap;
+  }
+}
 .agent-dialog::backdrop {
   background: rgba(0, 0, 0, 0.65);
 }
 .agent-dialog h2 {
   margin-top: 0;
+}
+.settings-page .settings-section h2 {
+  font-size: 1.1em;
+  margin: 0 0 10px;
+  border-bottom: 1px solid #3a3a3a;
+  padding-bottom: 8px;
 }
 .agent-dialog textarea {
   box-sizing: border-box;
@@ -1341,6 +1257,17 @@ select.badge option {
 .proposal-card h3 {
   margin-top: 0;
 }
+.scanner-files summary h3,
+.scanner-context summary :is(h3, h4) {
+  margin: 12px 0 0;
+  flex-wrap: wrap;
+}
+.settings-page .settings-section h3 {
+  margin-top: 20px;
+}
+.settings-page .settings-component h3 {
+  margin-top: 0;
+}
 .proposal-changes {
   padding: 0;
   list-style: none;
@@ -1349,19 +1276,54 @@ select.badge option {
   border-top: 1px solid #444;
   padding: 12px 0;
 }
+.settings-page .settings-order li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
 .proposal-changes label,
 .proposal-confirm {
   display: flex;
   align-items: flex-start;
   gap: 10px;
 }
+.settings-page .settings-input-form > label {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 500;
+  color: #e8e8e8;
+}
+@keyframes agent-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
 .proposal-changes input,
 .proposal-confirm input {
   flex-shrink: 0;
   margin-top: 5px;
 }
+.settings-page .settings-checkbox input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: #4da3ff;
+}
+.settings-page .settings-input-row input {
+  flex: 1;
+}
 .proposal-changes p {
   margin: 8px 0;
+}
+.status-help .box p {
+  margin: 4px 0;
+  font-size: 0.9em;
 }
 .proposal-buttons {
   display: flex;
@@ -1383,6 +1345,18 @@ select.badge option {
 .proposal-import summary {
   cursor: pointer;
 }
+
+details.collapsible > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.status-help summary:hover {
+  background: #3d3d3d;
+}
+.status-help[open] summary {
+  background: #4da3ff;
+  color: #1e1e1e;
+}
 .approval-policy {
   border: 1px solid #555;
   border-radius: 6px;
@@ -1393,13 +1367,17 @@ select.badge option {
 .approval-policy p:first-child {
   margin-top: 0;
 }
-.approval-policy select {
+.settings-page .settings-control select,
+.settings-page .settings-input-row input {
+  box-sizing: border-box;
+  min-width: 0;
   max-width: 100%;
   background: #252525;
   color: inherit;
-  border: 1px solid #666;
+  border: 1px solid #737373;
   border-radius: 6px;
-  padding: 6px;
+  padding: 7px 10px;
+  font: inherit;
 }
 .approval-result {
   border-left: 3px solid #7eacd1;
@@ -1419,9 +1397,6 @@ body.board-page {
   gap: 6px;
   min-width: 0;
 }
-.board-page #toolbar button {
-  margin-left: 0;
-}
 .board-page #toolbar .board-toolbar-button,
 .board-page #toolbar .settings-toggle {
   gap: 6px;
@@ -1437,8 +1412,40 @@ body.board-page {
   stroke-linejoin: round;
   stroke-width: 1.8;
 }
-.board-page #toolbar button span {
-  white-space: nowrap;
+/* Board settings panel and draggable preferences */
+.board-page .settings-panel {
+  background: var(--vscode-editor-background, #252526);
+  border: 1px solid var(--vscode-panel-border, #444);
+  border-radius: 6px;
+  margin: 0 0 10px 0;
+  padding: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 10px 16px;
+}
+/* Headings, hints, and the reset action span every column; setting controls
+   and metadata rows flow into the auto-fit columns so the panel scales with
+   available width instead of using a fixed column count. */
+.board-page
+  .settings-panel
+  > :is(.settings-title, .settings-hint, .settings-section-title, .reset-settings) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.board-page .settings-panel[hidden] {
+  display: none;
+}
+.board-page .settings-title {
+  font-size: 0.95em;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.board-page .settings-hint {
+  color: var(--vscode-descriptionForeground, #aaa);
+  font-size: 0.8em;
+  margin-bottom: 8px;
 }
 @container (max-width: 360px) {
   .board-page #toolbar button span {
@@ -1575,44 +1582,6 @@ body.board-page {
     padding: 4px;
   }
 }
-/* Board settings panel and draggable preferences */
-.board-page .settings-panel {
-  background: var(--vscode-editor-background, #252526);
-  border: 1px solid var(--vscode-panel-border, #444);
-  border-radius: 6px;
-  margin: 0 0 10px 0;
-  padding: 10px;
-  width: 100%;
-  box-sizing: border-box;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 10px 16px;
-}
-/* Headings, hints, and the reset action span every column; setting controls
-   and metadata rows flow into the auto-fit columns so the panel scales with
-   available width instead of using a fixed column count. */
-.board-page
-  .settings-panel
-  > :is(.settings-title, .settings-hint, .settings-section-title, .reset-settings) {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-.board-page .settings-panel .setting-control {
-  margin: 0;
-}
-.board-page .settings-panel[hidden] {
-  display: none;
-}
-.board-page .settings-title {
-  font-size: 0.95em;
-  font-weight: 600;
-  margin-bottom: 2px;
-}
-.board-page .settings-hint {
-  color: var(--vscode-descriptionForeground, #aaa);
-  font-size: 0.8em;
-  margin-bottom: 8px;
-}
 .board-page .settings-section-title {
   font-size: 0.85em;
   font-weight: 600;
@@ -1624,6 +1593,9 @@ body.board-page {
   gap: 10px;
   grid-template-columns: 1fr minmax(130px, auto);
   margin: 6px 0;
+}
+.board-page .settings-panel .setting-control {
+  margin: 0;
 }
 .board-page .setting-control select {
   background: var(--vscode-dropdown-background, #3c3c3c);
@@ -1702,6 +1674,9 @@ body.board-page {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.board-page #toolbar button span {
+  white-space: nowrap;
+}
 .board-page .column-actions {
   align-items: center;
   display: flex;
@@ -1738,22 +1713,16 @@ body.board-page {
   padding: 8px;
   position: relative;
 }
+.board-page .card:active {
+  cursor: grabbing;
+}
 .board-page .board[data-density="compact"] .card {
   margin: 3px 0;
   padding: 5px;
 }
-.board-page .board[data-density="compact"] .card-meta {
-  margin-top: 2px;
-}
 .board-page .board[data-density="spacious"] .card {
   margin: 9px 0;
   padding: 12px;
-}
-.board-page .board[data-density="spacious"] .card-meta {
-  margin-top: 7px;
-}
-.board-page .card:active {
-  cursor: grabbing;
 }
 .board-page .card-busy {
   align-items: center;
@@ -1864,6 +1833,12 @@ body.board-page {
   font-size: 0.85em;
   margin-top: 5px;
 }
+.board-page .board[data-density="compact"] .card-meta {
+  margin-top: 2px;
+}
+.board-page .board[data-density="spacious"] .card-meta {
+  margin-top: 7px;
+}
 .board-page .card-actions {
   display: none;
   flex-wrap: wrap;
@@ -1879,6 +1854,31 @@ body.board-page {
   font-size: 0.78em;
   min-width: 0;
   padding: 2px 4px;
+}
+.settings-page .settings-control select:hover,
+.settings-page .settings-input-row input:hover {
+  border-color: #8a8a8a;
+}
+.edit-button,
+.board-page #toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 1;
+  min-width: 0;
+  margin-left: auto;
+  min-height: 32px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 0.85em;
+  overflow: hidden;
+}
+.toolbar-actions .edit-button {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+.board-page #toolbar button {
+  margin-left: 0;
 }
 .board-page .empty {
   color: var(--vscode-descriptionForeground, #aaa);

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import { setStatusInputSchema, setStatusHandler } from '../server.mjs';
 import { loadTodo, setTodoPriority, setTodoGroup } from '../../canvas/agendo-work-session/todos.mjs';
-import { isReadyBlocked, TERMINAL_STATUSES } from '../../canvas/agendo-work-session/statusLifecycle.js';
+import { isReadyBlocked, } from '../../canvas/agendo-work-session/statusLifecycle.js';
 
 const setStatusSchema = z.object(setStatusInputSchema);
 

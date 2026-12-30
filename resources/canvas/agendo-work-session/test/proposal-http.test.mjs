@@ -96,7 +96,7 @@ test('native permission or dirty-document refusal prevents every file write', as
 
 test('external edits while the native guard is pending are preserved and make the proposal stale', async t => {
   let file;
-  const context = await fixture(t, { assertWritable: async () => { writeFileSync(file, readFileSync(file, 'utf8') + '\nA concurrent note.\n'); } });
+  const context = await fixture(t, { assertWritable: async () => { writeFileSync(file, `${readFileSync(file, 'utf8')}\nA concurrent note.\n`); } });
   file = context.file;
   const proposal = await context.create();
   assert.equal((await context.post('/proposals/apply', { proposalId: proposal.id, changeIds: [proposal.changes[0].id] })).status, 400);

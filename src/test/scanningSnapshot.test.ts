@@ -137,9 +137,11 @@ suite("scanningSnapshot", () => {
       grouping: "rule",
       target: "src/example.ts",
     };
+    const canonicalScope = canonicalSonarScope(legacy.scope);
+    assert.ok(canonicalScope);
     const canonical: ScanningProvenance = {
       ...legacy,
-      scope: canonicalSonarScope(legacy.scope)!,
+      scope: canonicalScope,
     };
     assert.strictEqual(canonicalScanningIdentity(legacy), canonicalScanningIdentity(canonical));
     // Non-Sonar sources keep their plain identity hash.

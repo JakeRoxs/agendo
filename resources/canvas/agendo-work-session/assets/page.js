@@ -60,7 +60,7 @@
       } catch (err) {
         box.checked = !box.checked;
         box.disabled = false;
-        message.textContent = 'Could not update: ' + err.message;
+        message.textContent = `Could not update: ${err.message}`;
       }
     });
   }
@@ -73,7 +73,7 @@
         if (!res.ok) throw new Error(await res.text());
         location.reload();
       } catch (err) {
-        message.textContent = 'Could not open todo: ' + err.message;
+        message.textContent = `Could not open todo: ${err.message}`;
       }
     });
   }
@@ -91,7 +91,7 @@
       if (!res.ok) throw new Error(await res.text());
       location.reload();
     } catch (err) {
-      message.textContent = 'Could not open todo: ' + err.message;
+      message.textContent = `Could not open todo: ${err.message}`;
     }
   });
 
@@ -103,7 +103,7 @@
         if (!res.ok) throw new Error(await res.text());
         location.reload();
       } catch (err) {
-        message.textContent = 'Could not open group: ' + err.message;
+        message.textContent = `Could not open group: ${err.message}`;
       }
     });
   }
@@ -116,7 +116,7 @@
         if (!res.ok) throw new Error(await res.text());
         location.reload();
       } catch (err) {
-        message.textContent = 'Could not open board: ' + err.message;
+        message.textContent = `Could not open board: ${err.message}`;
       }
     });
   }
@@ -129,7 +129,7 @@
         if (!res.ok) throw new Error(await res.text());
         location.reload();
       } catch (err) {
-        message.textContent = 'Could not open digest: ' + err.message;
+        message.textContent = `Could not open digest: ${err.message}`;
       }
     });
   }
@@ -141,7 +141,7 @@
         if (!res.ok) throw new Error(await res.text());
         location.reload();
       } catch (err) {
-        message.textContent = 'Could not navigate: ' + err.message;
+        message.textContent = `Could not navigate: ${err.message}`;
       }
     });
   }
@@ -155,7 +155,7 @@
       location.reload();
     } catch (err) {
       select.disabled = false;
-      message.textContent = 'Could not change status: ' + err.message;
+      message.textContent = `Could not change status: ${err.message}`;
     }
   });
 
@@ -168,7 +168,7 @@
       location.reload();
     } catch (err) {
       select.disabled = false;
-      message.textContent = 'Could not change priority: ' + err.message;
+      message.textContent = `Could not change priority: ${err.message}`;
     }
   });
 
@@ -181,7 +181,7 @@
       location.reload();
     } catch (err) {
       select.disabled = false;
-      message.textContent = 'Could not change group: ' + err.message;
+      message.textContent = `Could not change group: ${err.message}`;
     }
   });
 
@@ -193,7 +193,7 @@
       const res = await post('/edit', {});
       if (!res.ok) throw new Error(await res.text());
     } catch (err) {
-      message.textContent = 'Could not open editor: ' + err.message;
+      message.textContent = `Could not open editor: ${err.message}`;
     } finally {
       button.disabled = false;
     }
@@ -273,7 +273,7 @@
         data.description ? `## Description\n${data.description}` : '',
         '',
         data.criteria?.length ? `## Acceptance Criteria (${data.criteria.filter(c => c.met).length}/${data.criteria.length} met)` : '',
-        ...(data.criteria || []).map((c, i) => `- [${c.met ? 'x' : ' '}] ${c.text}`),
+        ...(data.criteria || []).map((c, _i) => `- [${c.met ? 'x' : ' '}] ${c.text}`),
         '',
         formatDependencies(data.dependencies),
         '',
@@ -288,7 +288,7 @@
         showManualCopy(text);
       }
     } catch (err) {
-      message.textContent = 'Could not copy context: ' + err.message;
+      message.textContent = `Could not copy context: ${err.message}`;
     } finally {
       button.disabled = false;
     }
@@ -341,7 +341,7 @@
       showAgentState(preview.state);
       agentDialog.showModal();
     } catch (err) {
-      message.textContent = 'Could not preview request: ' + err.message;
+      message.textContent = `Could not preview request: ${err.message}`;
     } finally {
       button.disabled = false;
     }
@@ -356,7 +356,7 @@
       agentSubmitted = result.success === true;
       agentMessage.textContent = result.message;
     } catch (err) {
-      agentMessage.textContent = 'Could not submit request: ' + err.message + '. Preview again if the selection changed.';
+      agentMessage.textContent = `Could not submit request: ${err.message}. Preview again if the selection changed.`;
     } finally {
       agentSending = false;
       agentSend.disabled = agentStale || agentSubmitted;
@@ -396,7 +396,7 @@
       reportGenerate.disabled = !preview.matched;
       reportDialog.showModal();
     } catch (err) {
-      message.textContent = 'Could not preview report: ' + err.message;
+      message.textContent = `Could not preview report: ${err.message}`;
     } finally {
       button.disabled = false;
     }
@@ -411,7 +411,7 @@
       const result = await requestJson('/report/generate', { prompt: reportPreviewData.prompt });
       reportMessage.textContent = result.message;
     } catch (err) {
-      reportMessage.textContent = 'Could not generate report: ' + err.message;
+      reportMessage.textContent = `Could not generate report: ${err.message}`;
     } finally {
       reportGenerating = false;
       reportGenerate.disabled = true;
@@ -441,7 +441,7 @@
         const choice = button.dataset.approvalPause !== undefined ? 'manual' : document.querySelector('[data-approval-choice]').value;
         await setApproval(choice === 'manual' ? { mode: 'manual' } : { mode: 'auto', scope: choice === 'auto-todo' ? 'todo' : 'workspace' });
       } catch (err) {
-        message.textContent = 'Could not change approval mode: ' + err.message;
+        message.textContent = `Could not change approval mode: ${err.message}`;
       } finally {
         button.disabled = false;
       }
@@ -460,7 +460,7 @@
         try {
           const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
           const fingerprint = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-          const key = 'agendo-proposal-retry-' + document.body.dataset.todoId;
+          const key = `agendo-proposal-retry-${document.body.dataset.todoId}`;
           const cached = JSON.parse(sessionStorage.getItem(key) || 'null');
           if (cached?.fingerprint === fingerprint && /^[a-f0-9]{32}$/.test(cached.requestId)) proposalSubmission.requestId = cached.requestId;
           // Cache only a digest and replay ID, never proposal evidence or approval authority.
@@ -472,7 +472,7 @@
       try { if (proposalSubmission.retryKey) sessionStorage.removeItem(proposalSubmission.retryKey); } catch { /* ignore unavailable storage */ }
       location.reload();
     } catch (err) {
-      message.textContent = 'Could not submit proposal: ' + err.message + '. Check the change record before retrying.';
+      message.textContent = `Could not submit proposal: ${err.message}. Check the change record before retrying.`;
     } finally {
       button.disabled = false;
     }
@@ -502,7 +502,7 @@
           await requestJson(path, { view: proposalView(), proposalId: card.dataset.proposalId, changeIds });
           location.reload();
         } catch (err) {
-          status.textContent = 'Could not process proposal: ' + err.message + '. Inspect the current todo before retrying.';
+          status.textContent = `Could not process proposal: ${err.message}. Inspect the current todo before retrying.`;
           if (confirmation) confirmation.checked = false;
         } finally {
           pending = false;
@@ -529,7 +529,7 @@
         if (await copyText(text)) status.textContent = 'Change record copied. Applied entries should not be repeated.';
         else showManualCopy(text);
       } catch (err) {
-        status.textContent = 'Could not copy proposal: ' + err.message;
+        status.textContent = `Could not copy proposal: ${err.message}`;
       } finally {
         button.disabled = false;
       }
@@ -597,7 +597,7 @@
     try {
       await item.run();
     } catch (err) {
-      message.textContent = 'Could not run command: ' + err.message;
+      message.textContent = `Could not run command: ${err.message}`;
     }
   };
 
@@ -674,7 +674,7 @@
       });
       omniboxRender(results);
     } catch (err) {
-      if (err.name !== 'AbortError' && seq === omniboxRequestSeq) message.textContent = 'Search failed: ' + err.message;
+      if (err.name !== 'AbortError' && seq === omniboxRequestSeq) message.textContent = `Search failed: ${err.message}`;
     }
   };
 
@@ -749,7 +749,7 @@
           if (!res.ok) throw new Error(await res.text());
           location.reload();
         } catch (err) {
-          message.textContent = 'Could not navigate: ' + err.message;
+          message.textContent = `Could not navigate: ${err.message}`;
         }
       });
       item.addEventListener('keydown', event => {
@@ -770,7 +770,7 @@
   // toggle is remembered per todo, so each todo keeps its own layout when you come back to it.
   const currentTodo = document.body.dataset.todoId;
   for (const section of document.querySelectorAll('details.collapsible')) {
-    const key = 'agendo-section-' + currentTodo + '-' + document.body.dataset.status + '-' + section.dataset.section;
+    const key = `agendo-section-${currentTodo}-${document.body.dataset.status}-${section.dataset.section}`;
     const saved = sessionStorage.getItem(key);
     if (saved !== null) section.open = saved === '1';
     section.addEventListener('toggle', () => sessionStorage.setItem(key, section.open ? '1' : '0'));
@@ -818,10 +818,10 @@
       message.textContent = 'Saving section order…';
       try {
         await save();
-        message.textContent = 'Section order saved for ' + status + ' todos.';
+        message.textContent = `Section order saved for ${status} todos.`;
       } catch (err) {
         restore(previous);
-        message.textContent = 'Could not save section order: ' + err.message;
+        message.textContent = `Could not save section order: ${err.message}`;
       } finally {
         saving = false;
       }
@@ -925,7 +925,7 @@
 
   const logs = document.getElementById('work-log-entries');
   const toggle = document.getElementById('toggle-log');
-  const logKey = 'agendo-log-expanded-' + currentTodo;
+  const logKey = `agendo-log-expanded-${currentTodo}`;
   const applyLog = expanded => {
     logs?.classList.toggle('show-all', expanded);
     if (toggle) {
@@ -1006,7 +1006,7 @@
 
   // Celebrate only on a transition, so reopening an already-finished todo stays quiet.
   const { todoId, status, percent } = document.body.dataset;
-  const key = 'agendo-last-' + todoId;
+  const key = `agendo-last-${todoId}`;
   const last = JSON.parse(sessionStorage.getItem(key) || 'null');
   if (last) {
     if (status === 'completed' && last.status !== 'completed') {
@@ -1036,10 +1036,10 @@
       'disconnected': { text: 'Disconnected from session', class: 'disconnected' },
       'no-response': { text: 'No response since request; check owning chat', class: 'no-response' }
     };
-    const info = statusMap[state.status] ?? statusMap['unknown'];
+    const info = statusMap[state.status] ?? statusMap.unknown;
     activityText.textContent = !state.supported ? 'Agent unavailable on this host' : info.text;
     activityDot.title = !state.supported ? 'Agent unavailable on this host' : info.text;
-    activityDot.className = 'agent-activity-dot' + (info.class ? ' ' + info.class : '');
+    activityDot.className = `agent-activity-dot${info.class ? ` ${info.class}` : ''}`;
   }
 
   // Todo and group pages carry an explicit visibility marker so a preference

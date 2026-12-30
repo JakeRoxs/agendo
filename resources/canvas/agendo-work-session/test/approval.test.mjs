@@ -1,6 +1,6 @@
-import { describe, it, mock } from 'node:test';
+import { describe, it, } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, rmSync, readFileSync, existsSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, mkdirSync, rmSync, readFileSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CanvasError } from '../errors.mjs';
@@ -232,10 +232,10 @@ describe('createApprovalController', () => {
       if (!createApprovalController) throw new Error('approval.mjs not available');
       const dir = makeTestDir();
       try {
-        const filePath = writeTodo(dir, '047', 'Selected Todo', [{ met: false, text: 'C1' }]);
+        const _filePath = writeTodo(dir, '047', 'Selected Todo', [{ met: false, text: 'C1' }]);
         const otherPath = writeTodo(dir, '048', 'Other Todo', [{ met: false, text: 'C1' }]);
         const store = createProposalStore(dir);
-        let selectedId = '047';
+        const selectedId = '047';
         const ctrl = createApprovalController({
           proposals: store,
           workspaceRoot: dir,

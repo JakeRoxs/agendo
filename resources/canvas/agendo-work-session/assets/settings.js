@@ -24,7 +24,7 @@
       if (data.reload !== false) location.reload();
       else setMessage('Saved.', 'success');
     } catch (err) {
-      setMessage('Could not save setting: ' + err.message, 'error');
+      setMessage(`Could not save setting: ${err.message}`, 'error');
     } finally {
       delete element.dataset.saving;
       controls.forEach(control => { control.disabled = false; });
@@ -105,7 +105,7 @@
         const data = await res.json();
         if (data.reload !== false) location.reload();
       } catch (err) {
-        setMessage('Could not complete action: ' + err.message, 'error');
+        setMessage(`Could not complete action: ${err.message}`, 'error');
       } finally {
         delete link.dataset.saving;
         link.removeAttribute('aria-disabled');

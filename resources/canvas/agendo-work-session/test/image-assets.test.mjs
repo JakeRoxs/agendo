@@ -317,7 +317,7 @@ describe('digest client renderer alt escaping', () => {
     const html = renderDigestCanvas('todos', nav, 'nonce', 'csp');
     assert.ok(html.includes('escapeHtml(alt)'), 'client replacement must escape alt text');
     const clientInlineMarkdown = new Function('escapeHtml', `return ${extractFunctionSource(html, 'inlineMarkdown')}`)(escapeHtml);
-    const out = clientInlineMarkdown('!["><img src=x onerror=alert(1)>](/asset/' + 'a'.repeat(32) + '/042/shot.png)');
+    const out = clientInlineMarkdown(`!["><img src=x onerror=alert(1)>](/asset/${'a'.repeat(32)}/042/shot.png)`);
     assert.ok(!out.includes('<img src=x'), `malicious alt must not become live markup: ${out}`);
     assert.ok(out.includes('alt="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"'), `escaped alt expected: ${out}`);
   });
