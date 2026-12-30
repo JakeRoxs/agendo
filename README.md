@@ -13,7 +13,7 @@ Bar, Kanban board, or work-session canvas.
 Every todo is a Markdown file you can edit directly, keep locally, or share with your team through Git.
 
 ![VS Code Extension](https://img.shields.io/badge/VSCode-Extension-007ACC?logo=visual-studio-code)
-![Extension Version](https://img.shields.io/badge/extension-0.4.0-blue.svg)
+![Extension Version](https://img.shields.io/badge/extension-0.4.1-blue.svg)
 ![Skill Version](https://img.shields.io/badge/skill-1.11.3-orange.svg)
 ![Canvas Version](https://img.shields.io/badge/canvas-0.1.28-purple.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
@@ -46,6 +46,20 @@ Open a project folder in VS Code and select **Agendo** in the Activity Bar. Keep
 root, `docs/todos`, or run **Agendo: Choose Todo Root...** to change it. Select **Create Todo...** to
 add a task from VS Code, or ask your agent to create one.
 
+### Files and components
+
+On activation, Agendo keeps `.agendo-config.json` and (when `agendo.gitignoreTodos` is enabled)
+`.gitignore` in sync in each registered todo root. Todo Markdown can contain anything you enter or
+import. The default Git ignore rule keeps new todo files out of Git; review the projection and
+`git status` before sharing.
+
+The bundled skill is installed to `~/.agents/skills/agendo/` only after you choose **Install
+bundled**. After that first opt-in, older installed copies can be upgraded on activation. The
+user-level Copilot canvas at `~/.copilot/extensions/agendo-work-session/` is not installed on
+activation: its bundled installation is a separate confirmed action. Agendo's in-editor canvas
+viewer remains bundled and works without that user-level installation. See
+[component settings and update behavior](docs/configuration.md#skill-and-canvas-updates).
+
 ## Work with agents
 
 Run **Agendo: Open Settings and About** and choose **Install bundled** under **Components → Skill**.
@@ -67,9 +81,11 @@ finding, use **Ask Agent** in the canvas to prepare a request you can preview an
 ### Connect your agent with MCP
 
 The optional [Agendo MCP connection](docs/mcp.md) lets a compatible agent work with Agendo in VS Code.
-Ask it to update progress across several todos, save a session recap when session notes are enabled,
-check VS Code Problems for a file, or refresh an existing scanner import. Without MCP, the skill
-can still work with the todo files directly.
+Its local bridge is disabled by default and must be enabled in application **User Settings** with
+`agendo.mcp.problems.enabled`. The configured agent host launches the stdio server after you add
+its MCP entry; showing that configuration only prepares the bundle and displays text. Local todo
+tools can work without the bridge; live workspace diagnostics, discovery, and scanner import need
+the enabled bridge. Without MCP, the skill can still work with todo files directly.
 
 ## Views
 
@@ -137,9 +153,10 @@ to `p3` (the default). You can change the priority of a todo or set a different 
 
 ## Code scanning
 
-Code scanning is optional and manual. Run **Agendo: Import Code-Scanning Todos...** from the Command
-Palette or the **Code Scanning** view in a trusted workspace. An import retrieves existing
-results; it doesn't run a new scan.
+Code scanning is optional. Run **Agendo: Import Code-Scanning Todos...** from the Command Palette or
+the **Code Scanning** view in a trusted workspace. An import retrieves existing results; it doesn't
+run a new scan. A configured MCP host can also initiate an import using the saved source/project
+configuration and credentials without another extension prompt at call time.
 
 | Source | What it imports |
 | --- | --- |
@@ -155,7 +172,7 @@ collide with regular todos.
 ![Scanner findings grouped by CodeQL, SonarQube, and FOSSA](docs/images/agendo-code-scanning.png)
 
 See [docs/code-scanning.md](docs/code-scanning.md) for the full import workflow and reconciliation
-rules.
+rules, credential removal, and local-data retention limits.
 
 ## Privacy and Git
 
@@ -166,8 +183,11 @@ rules.
 
 SonarQube imports omit the server URL from generated finding links, frontmatter, and snapshot
 references. The canvas resolves links from workspace settings or a saved import when you open
-them. Agendo stores direct scanner tokens in VS Code SecretStorage. Review scanner evidence
-and work logs for sensitive project details before sharing.
+them. Direct scanner tokens are stored in VS Code SecretStorage. **Forget Saved Scanner Credential**
+removes one confirmed Agendo token entry but does not revoke it or remove findings. Scanner results
+and snapshots remain in the selected todo root until you remove them; Git history, other clones,
+backups, agent hosts, and scanner-provider retention require separate consideration. Review scanner
+evidence and work logs for sensitive project details before sharing.
 
 ## Essential settings
 
@@ -223,4 +243,6 @@ Agendo is a play on *Agent Do* and *agenda*.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details. Agendo also
+includes third-party packages; see the [third-party notices](THIRD-PARTY-NOTICES.txt) for their
+licenses and notices.

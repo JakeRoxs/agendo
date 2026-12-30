@@ -180,27 +180,35 @@ export class CanvasManager {
         `Canvas source version ${String(sourceMeta.version)} does not match bundled version ${String(bundledMeta.version)}; refusing a partial or mismatched update.`,
       );
     }
+    if (sourceMetaText !== bundledMetaText) {
+      throw new Error("Canvas source metadata differs from the bundled file; refusing update.");
+    }
     const files = await Promise.all(
-      CANVAS_FILES.filter((relative) => relative !== META_FILE).map(async (relative) => ({
-        relative,
-        body: await this.fetchSourceText(`${baseUrl}/${relative}`),
-      })),
+      CANVAS_FILES.filter((relative) => relative !== META_FILE).map(async (relative) => {
+        const [body, bundledBytes] = await Promise.all([
+          this.fetchSourceText(`${baseUrl}/${relative}`),
+          vscode.workspace.fs.readFile(vscode.Uri.joinPath(this.bundledDir, ...relative.split("/"))),
+        ]);
+        if (!Buffer.from(body, "utf8").equals(bundledBytes)) {
+          throw new Error(`Canvas source payload differs from bundled file ${relative}; refusing update.`);
+        }
+        return { relative, bundledBytes };
+      }),
     );
     const dir = this.installDir;
     await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(dir, "assets"));
-    for (const { relative, body } of files) {
+    for (const { relative, bundledBytes } of files) {
       const parts = relative.split("/");
       const target = vscode.Uri.joinPath(dir, ...parts);
-      await vscode.workspace.fs.writeFile(target, Buffer.from(body, "utf8"));
+      await vscode.workspace.fs.writeFile(target, bundledBytes);
     }
-    // Always retain the bundled metadata bytes after verifying the source
-    // version. A mirror may reformat metadata, but must not stamp a partial
-    // source payload as a distinct bundled release.
+    // Always retain the bundled metadata bytes after requiring an exact source
+    // match, so the installed copy remains byte-identical to the extension.
     await vscode.workspace.fs.writeFile(
       vscode.Uri.joinPath(dir, META_FILE),
       Buffer.from(bundledMetaText, "utf8"),
     );
-    out`Updated ${CANVAS_NAME} canvas from ${baseUrl}`;
+    out`Updated ${CANVAS_NAME} canvas after verifying the configured source against the bundled files`;
   }
 }
 

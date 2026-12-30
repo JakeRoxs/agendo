@@ -37,6 +37,7 @@ The extension, canvas, and MCP server share lifecycle logic. When changing how a
 | `node scripts/run-native-tests.mjs` | Standalone canvas and MCP tests |
 | `npm run test:coverage` | Compile and collect coverage across standalone and extension tests |
 | `npm run validate:assets` | Check bundled source files, skill links, metadata and release references |
+| `npm run test:packaging-integrity` | Test VSIX byte-integrity checks with synthetic archives |
 
 `npm run format` rewrites files across the repository. For a focused change, format only the files you intend to modify.
 
@@ -67,7 +68,14 @@ version=$(node -p "require('./package.json').version")
 npm run validate:assets -- ".artifacts/agendo-${version}.vsix"
 ```
 
-Packaging runs source validation, compilation, and bundling. Passing the VSIX path to `validate:assets` also checks the archive contents and starts the packaged MCP server to verify its reported version. **Only validate trusted archives.** If a file works in the checkout but is missing from a package, check [`.vscodeignore`](../.vscodeignore) and the [asset validator](../scripts/validate-assets.mjs).
+Packaging runs source validation, compilation, bundling, and notice generation. Passing the VSIX path
+to `validate:assets` compares its complete entry inventory with the matching local build, checks
+bundled resources and generated notices byte-for-byte, and permits only the known VSCE README and
+changelog link rewrites. It validates package metadata and generated VSIX metadata before starting
+the packaged MCP server to verify its reported version. If the matching build output is unavailable,
+run `npm run compile`, `npm run bundle`, and `npm run mcp:compile` first. **Only validate trusted
+archives.** If a file works in the checkout but is missing from a package, check
+[`.vscodeignore`](../.vscodeignore) and the [asset validator](../scripts/validate-assets.mjs).
 
 **Ctrl+Shift+B** runs **Package and Install VSIX** by default. It force-installs the package into the profile used by `code`. Use the npm command above for a build without installation.
 

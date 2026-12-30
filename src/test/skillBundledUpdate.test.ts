@@ -622,13 +622,8 @@ suite("Skill source update version guard", () => {
     );
   });
 
-  test("writes the bundle's metadata bytes, not the mirror's serialization", async () => {
-    // The mirror re-serializes differently; the installed copy must stay
-    // byte-identical to the extension release.
-    const bundledText = fs.readFileSync(
-      path.join(REPO_SKILL_DIR, ".skill-meta.json"),
-      "utf8",
-    );
+  test("rejects same-version source metadata with altered bytes before writing", async () => {
+    const bundledText = fs.readFileSync(path.join(REPO_SKILL_DIR, ".skill-meta.json"), "utf8");
     const manager = new SkillManager(
       vscode.Uri.file(REPO_ROOT),
       async (url) =>
@@ -636,10 +631,31 @@ suite("Skill source update version guard", () => {
           ? JSON.stringify({ version: bundledVersion() })
           : fs.readFileSync(path.join(REPO_SKILL_DIR, url.slice("https://example.test/skill/".length)), "utf8"),
     );
-    await manager.updateFromSource();
+    await assert.rejects(manager.updateFromSource(), /source metadata differs from the bundled file/);
     assert.strictEqual(
       fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8"),
-      bundledText,
+      '{"version":"1.0.0"}',
+    );
+    assert.notStrictEqual(bundledText, '{"version":"1.0.0"}');
+  });
+
+  test("rejects same-version altered skill payload bytes before modifying the install", async () => {
+    const bundledMetadata = fs.readFileSync(path.join(REPO_SKILL_DIR, ".skill-meta.json"), "utf8");
+    fs.writeFileSync(path.join(installDir(), "SKILL.md"), "preserve installed skill");
+    const manager = new SkillManager(
+      vscode.Uri.file(REPO_ROOT),
+      async (url) => {
+        const relative = url.slice("https://example.test/skill/".length);
+        if (relative === ".skill-meta.json") return bundledMetadata;
+        if (relative === "SKILL.md") return "same-version altered skill";
+        return fs.readFileSync(path.join(REPO_SKILL_DIR, relative), "utf8");
+      },
+    );
+    await assert.rejects(manager.updateFromSource(), /payload differs from bundled file SKILL\.md/);
+    assert.strictEqual(fs.readFileSync(path.join(installDir(), "SKILL.md"), "utf8"), "preserve installed skill");
+    assert.strictEqual(
+      JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8")).version,
+      "1.0.0",
     );
   });
 

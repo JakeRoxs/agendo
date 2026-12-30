@@ -6,8 +6,9 @@ and source component updates behave. For a quick-start overview see the
 
 ## Settings
 
-Most settings are workspace-scoped and edited in VS Code Settings. Two settings are application
-scope — they apply across all windows: `agendo.canvas.showAskAgent` and `agendo.mcp.resultFormat`.
+Most settings are workspace-scoped and edited in VS Code Settings. These settings are application
+scope — they apply across all windows: `agendo.canvas.showAskAgent`, `agendo.mcp.problems.enabled`,
+and `agendo.mcp.resultFormat`.
 The Agendo canvas under **Settings and About → User Defaults** exposes only a subset of settings;
 use VS Code Settings for everything else. Search VS Code Settings for `agendo` to find them.
 
@@ -24,8 +25,8 @@ use VS Code Settings for everything else. Search VS Code Settings for `agendo` t
 | `agendo.showDependencyNodes` | boolean | `false` | Nest blocked todos under their blockers |
 | `agendo.gitignoreTodos` | boolean | `true` | Write `.gitignore` into the todo root (see below) |
 | `agendo.skillUpdateCheck` | boolean | `true` | Notify once per bundled version when a newer bundled Skill or Canvas exists |
-| `agendo.skillUpdateSource` | string | `https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/skill` | HTTPS base URL for source updates of the skill |
-| `agendo.canvasUpdateSource` | string | `https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/canvas/agendo-work-session` | HTTPS base URL for source updates of the canvas |
+| `agendo.skillUpdateSource` | string | `https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/skill` | HTTPS base URL used only by the explicit skill source check/install actions |
+| `agendo.canvasUpdateSource` | string | `https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/canvas/agendo-work-session` | HTTPS base URL used only by the explicit canvas source check/install actions |
 | `agendo.codeScanning.sortByDate` | boolean | `false` | Independent date sort for scanning todos |
 | `agendo.codeScanning.sonarqube.url` | string | empty | SonarQube server URL; tokens live in VS Code SecretStorage |
 | `agendo.codeScanning.sonarqube.projectKey` | string | empty | Project key used for imports |
@@ -33,7 +34,7 @@ use VS Code Settings for everything else. Search VS Code Settings for `agendo` t
 | `agendo.canvas.sectionOrder` | object | `{}` | Per-status section order for the canvas todo page |
 | `agendo.criteriaChanges.enabled` | boolean | `false` | Move criteria change settings to a dedicated panel |
 | `agendo.sessions.enabled` | boolean | `true` | Session capture, recap, and archiving |
-| `agendo.mcp.problems.enabled` | boolean | `true` | Enable the `get_problems` diagnostic tool |
+| `agendo.mcp.problems.enabled` | boolean | `false` | **Application** scope; explicitly enable the local MCP bridge for live workspace discovery, diagnostics, and scanner refresh |
 | `agendo.mcp.resultFormat` | enum | `toon` | **Application** scope; `toon` or `json` |
 
 ### Board preferences
@@ -126,11 +127,21 @@ The skill's automatic bundled updates are independent of the update-notification
 (`agendo.skillUpdateCheck`). That setting controls whether you are notified when a newer bundled
 version exists; it does not enable or disable canvas installation.
 
-Source updates are explicit and guarded. **Agendo: Skill Versions and Update Actions...** and
-**Agendo: Canvas Versions and Update Actions...** open a panel showing installed, bundled, and
-configured-source versions with actions to check for updates or install. Each source installer
-requires the source's metadata version to exactly match the bundled version of that component;
-otherwise the update is refused. The default source URLs point at the GitHub `main` branch, so a
-source install can fail with a version mismatch once the source moves ahead of your installed
-extension. Canvas source updates are only run from the explicit canvas action; they are not run on
-activation. Skill update behavior remains as described above.
+Source actions never run during activation, board opening, or when the version panel first opens.
+**Agendo: Skill Versions and Update Actions...** and **Agendo: Canvas Versions and Update
+Actions...** show installed and bundled versions without contacting the configured source. Choose
+**Check configured source** to make a metadata-only HTTPS request; it writes no files. Choose
+**Install from configured source** (or run the existing explicit source-update command) to fetch
+the local bundle's known file list. Before writing, Agendo requires the source metadata bytes and
+every fetched payload file to exactly match this extension's bundled bytes. A matching version
+string by itself is not sufficient; missing, malformed, or different content is refused without
+changing the installed copy. Source requests reject URL credentials and non-HTTPS URLs, cap each
+response at 5 MB, time out after 15 seconds, and follow at most three revalidated redirects.
+
+The default source URLs point at GitHub `main` and can differ from an older installed extension.
+For a newer component, update the Agendo extension and explicitly install its bundled version.
+Source actions are a compatibility path for users who need to check a configured mirror; they
+cannot install content that differs from the current extension bundle. Clearing either source
+setting disables that source action. Bundled skill upgrades remain automatic only after the user
+has installed the skill once; the user-level canvas remains opt-in and is never installed by source
+checks or activation.

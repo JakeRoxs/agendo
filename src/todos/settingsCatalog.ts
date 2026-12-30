@@ -328,10 +328,11 @@ const VSCODE_RAW: readonly RawEntry[] = [
     key: "agendo.mcp.problems.enabled",
     kind: "vscode",
     type: "boolean",
-    defaultValue: true,
-    scope: "window",
+    defaultValue: false,
+    scope: "application",
     source: "package.json",
-    description: "Enable the Agendo MCP get_problems diagnostic tool.",
+    description:
+      "Enable the Agendo local MCP bridge, including live workspace discovery, diagnostics, and scanner refresh. Off by default; enable deliberately in User Settings. Workspace settings cannot enable the bridge.",
   },
   {
     key: "agendo.mcp.resultFormat",

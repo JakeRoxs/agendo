@@ -1,5 +1,5 @@
 ---
-status: pending
+status: completed
 priority: p2
 issue_id: "121"
 group: "Marketplace remediation"
@@ -27,19 +27,28 @@ Use mocked SecretStorage, UI and transports in `src/test/codeScanning.test.ts` a
 
 ## Acceptance Criteria
 
-- [ ] Confirmed removal targets exactly one normalized key and explains shared scope; other credentials and evidence remain unchanged
-- [ ] Cancel, absent, error and subsequent interactive/noninteractive behavior pass isolated tests for both providers
-- [ ] Guide distinguishes forgetting, revoking, external authentication and deleting local/history copies
-- [ ] Work log includes sanitized checks and residual limitations, never credentials or real findings
+- [x] Confirmed removal targets exactly one normalized key and explains shared scope; other credentials and evidence remain unchanged
+- [x] Cancel, absent, error and subsequent interactive/noninteractive behavior pass isolated tests for both providers
+- [x] Guide distinguishes forgetting, revoking, external authentication and deleting local/history copies
+- [x] Work log includes sanitized checks and residual limitations, never credentials or real findings
 
 ## Resume Context
 
-**Current state:** Pending. Coordinate edits in command registration with other tasks.
+**Current state:** Completed. A separate explicit command confirms one exact server/project key before deleting it from SecretStorage; it does not alter import preferences or evidence.
 
-**Next step:** Make the storage key and fallback table, then test removal against an in-memory store.
+**Next step:** Todo 122 should state that local imported findings and host/provider copies require separate removal.
 
 ## Work Log
 
 ### 2026-12-30 - Created
 
 Captured a scoped removal control and retention guidance without authorizing live account operations.
+
+### 2026-12-30 - Implemented and verified
+
+- Added **Agendo: Forget Saved Scanner Credential…** with provider selection, exact identifier entry, SonarQube URL validation/canonicalization, and modal confirmation. It deletes only `agendo.sonarqube:<normalized-server>` or `agendo.fossa:<project-locator>` from SecretStorage. No secret-key enumeration or credential values are exposed in messages.
+- Shared-scope warning explains that workspaces using the same provider scope may need to authenticate again. Confirmation/cancellation is explicit. Already-absent and storage-error outcomes have separate sanitized messages. Import preferences, external CLI sessions, environment tokens, provider credentials and imported data are untouched.
+- Existing headless import coverage verifies missing FOSSA SecretStorage credentials fail safely; interactive import/refresh paths request a new token when the saved value is absent. The isolated command test verifies both normalized key forms, cancellation, already-absent handling, storage errors, and that a sentinel secret never appears in user-facing messages. A live SecretStorage or provider operation was not performed.
+- Added credential-forgetting and local/history/provider retention guidance to `docs/code-scanning.md`. Deletion does not revoke credentials, delete todos/snapshots, clear Git history, remove other clones/backups, or promise uninstall cleanup.
+- Verification: `npm test` passed, **1,057 tests**. `git diff --check` and command manifest parity are pending in the overall remediation pass.
+- Residual: VS Code SecretStorage is not enumerable by this command, so stale credentials require the user to supply the exact identifier. Provider-side retention and host/provider downstream data practices are outside Agendo's control. SecretStorage failure cannot guarantee removal.

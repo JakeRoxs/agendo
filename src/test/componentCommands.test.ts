@@ -24,7 +24,7 @@ suite("Component version actions", () => {
     const installingKey = `agendo.${component}Installing`;
     const updatingKey = `agendo.${component}Updating`;
 
-    test(`${component}: source is checked before picker and cancel is harmless`, async () => {
+    test(`${component}: source is not checked before picker and cancel is harmless`, async () => {
       const callbacks = new Map<string, () => Promise<void>>();
       const checked: boolean[] = [];
       let mutations = 0;
@@ -60,7 +60,7 @@ suite("Component version actions", () => {
         ) => {
           assert.ok(options?.title?.includes("installed v3.0.0"));
           assert.ok(options?.title?.includes("bundled v1.0.0"));
-          assert.ok(options?.title?.includes("source v2.0.0"));
+          assert.ok(options?.title?.includes("source not checked"));
           return undefined;
         },
       );
@@ -69,8 +69,51 @@ suite("Component version actions", () => {
         { skill: manager, canvas: manager } as never,
       );
       await callbacks.get(manage)?.();
-      assert.deepStrictEqual(checked, [true]);
+      assert.deepStrictEqual(checked, [false]);
       assert.strictEqual(mutations, 0);
+    });
+
+    test(`${component}: configured source check is explicit and writes no files`, async () => {
+      const callbacks = new Map<string, () => Promise<void>>();
+      const checked: boolean[] = [];
+      let mutations = 0;
+      const info: string[] = [];
+      const manager = {
+        getStatus: async (check = false) => {
+          checked.push(check);
+          return {
+            installed: true,
+            installedVersion: "1.0.0",
+            bundledVersion: "1.0.0",
+            updateAvailable: false,
+            sourceVersion: check ? "2.0.0" : undefined,
+          };
+        },
+        install: async () => {
+          mutations++;
+        },
+        updateFromSource: async () => {
+          mutations++;
+        },
+      };
+      mock(vscode.commands, "registerCommand", (id: string, callback: () => Promise<void>) => {
+        callbacks.set(id, callback);
+        return new vscode.Disposable(() => {});
+      });
+      mock(vscode.window, "showQuickPick", async (items: Array<{ action: string }>) =>
+        items.find((item) => item.action === "check"),
+      );
+      mock(vscode.window, "showInformationMessage", async (text: string) => {
+        info.push(text);
+      });
+      registerCommands(
+        { subscriptions: [] } as never,
+        { skill: manager, canvas: manager } as never,
+      );
+      await callbacks.get(manage)?.();
+      assert.deepStrictEqual(checked, [false, true]);
+      assert.strictEqual(mutations, 0);
+      assert.match(info[0] ?? "", /configured source reports v2\.0\.0; no files were changed/);
     });
 
     test(`${component}: explicit bundled replacement proceeds without a remote check`, async () => {
@@ -225,7 +268,7 @@ suite("Component version actions", () => {
       assert.deepStrictEqual(errors, []);
       assert.strictEqual(
         info[0],
-        `Agendo ${component} replaced: installed v3.0.0 → source v2.0.0 from ${sourceUrl}.`,
+        `Agendo ${component} replaced: installed v3.0.0 → verified source v2.0.0.`,
       );
     });
 

@@ -1036,6 +1036,91 @@ suite("native code scanning", () => {
     assert.strictEqual(repository.getMaxId("codeql"), 2);
   });
 
+  test("forget credential deletes only the confirmed normalized provider key", async () => {
+    const originalRegister = vscode.commands.registerCommand;
+    const originalQuickPick = vscode.window.showQuickPick;
+    const originalInputBox = vscode.window.showInputBox;
+    const originalWarning = vscode.window.showWarningMessage;
+    const originalInfo = vscode.window.showInformationMessage;
+    const callbacks = new Map<string, (...args: unknown[]) => unknown>();
+    const deleted: string[] = [];
+    const subscriptions: vscode.Disposable[] = [];
+    let selectedProvider = "fossa";
+    let confirmation: string | undefined = "Forget credential";
+    let storedValue: string | undefined = "sentinel-secret";
+    let deleteFailure = false;
+    const messages: string[] = [];
+    Object.defineProperty(vscode.commands, "registerCommand", {
+      configurable: true,
+      value: (id: string, callback: (...args: unknown[]) => unknown) => {
+        callbacks.set(id, callback);
+        return new vscode.Disposable(() => {});
+      },
+    });
+    Object.defineProperty(vscode.window, "showQuickPick", {
+      configurable: true,
+      value: async () => ({ label: selectedProvider, value: selectedProvider }),
+    });
+    Object.defineProperty(vscode.window, "showInputBox", {
+      configurable: true,
+      value: async () => selectedProvider === "fossa" ? "  org/project  " : " https://sonar.example ",
+    });
+    Object.defineProperty(vscode.window, "showWarningMessage", {
+      configurable: true,
+      value: async () => confirmation,
+    });
+    Object.defineProperty(vscode.window, "showInformationMessage", {
+      configurable: true,
+      value: async (message: string) => { messages.push(message); return undefined; },
+    });
+    const originalError = vscode.window.showErrorMessage;
+    Object.defineProperty(vscode.window, "showErrorMessage", {
+      configurable: true,
+      value: async (message: string) => { messages.push(message); return undefined; },
+    });
+    try {
+      registerCommands(
+        {
+          subscriptions,
+          secrets: {
+            get: async () => storedValue,
+            delete: async (key: string) => {
+              if (deleteFailure) throw new Error("sentinel-secret");
+              deleted.push(key);
+            },
+          },
+        } as never,
+        { config: { getWorkspaceFolder: () => undefined } } as never,
+      );
+      await callbacks.get(Command.ForgetScanningCredential)?.();
+      selectedProvider = "sonarqube";
+      await callbacks.get(Command.ForgetScanningCredential)?.();
+      confirmation = undefined;
+      await callbacks.get(Command.ForgetScanningCredential)?.();
+      confirmation = "Forget credential";
+      storedValue = undefined;
+      await callbacks.get(Command.ForgetScanningCredential)?.();
+      deleteFailure = true;
+      await callbacks.get(Command.ForgetScanningCredential)?.();
+      assert.deepStrictEqual(deleted, [
+        "agendo.fossa:org/project",
+        "agendo.sonarqube:https://sonar.example/",
+        "agendo.sonarqube:https://sonar.example/",
+      ]);
+      assert.ok(messages.some((message) => message.includes("No saved Agendo credential")));
+      assert.ok(messages.some((message) => message.includes("could not update VS Code SecretStorage")));
+      assert.ok(messages.every((message) => !message.includes("sentinel-secret")));
+    } finally {
+      Object.defineProperty(vscode.commands, "registerCommand", { configurable: true, value: originalRegister });
+      Object.defineProperty(vscode.window, "showQuickPick", { configurable: true, value: originalQuickPick });
+      Object.defineProperty(vscode.window, "showInputBox", { configurable: true, value: originalInputBox });
+      Object.defineProperty(vscode.window, "showWarningMessage", { configurable: true, value: originalWarning });
+      Object.defineProperty(vscode.window, "showInformationMessage", { configurable: true, value: originalInfo });
+      Object.defineProperty(vscode.window, "showErrorMessage", { configurable: true, value: originalError });
+      for (const subscription of subscriptions) subscription.dispose();
+    }
+  });
+
   test("scanner import progress advances by known file groups for both sources and reports empty totals", async () => {
     for (const source of ["codeql", "sonarqube"] as const) {
       const updates: Array<{ completed: number; total: number; label: string }> = [];

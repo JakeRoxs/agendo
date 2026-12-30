@@ -242,6 +242,60 @@ export function registerCommands(
       scanning = false;
     }
   });
+  register(Command.ForgetScanningCredential, async () => {
+    const provider = await vscode.window.showQuickPick(
+      [
+        { label: "SonarQube", value: "sonarqube" },
+        { label: "FOSSA", value: "fossa" },
+      ],
+      { title: "Forget a saved scanner credential" },
+    );
+    if (!provider) return;
+    const identifier = await vscode.window.showInputBox({
+      title: provider.value === "sonarqube" ? "SonarQube server" : "FOSSA project locator",
+      prompt: provider.value === "sonarqube"
+        ? "Enter the exact server URL used when saving the token"
+        : "Enter the exact FOSSA project locator used when saving the token",
+      ignoreFocusOut: true,
+      validateInput: (value) => {
+        if (!value.trim()) return "An identifier is required.";
+        if (provider.value === "sonarqube") {
+          try {
+            validateSonarUrl(value.trim());
+          } catch {
+            return "Enter a valid HTTPS SonarQube server URL.";
+          }
+        }
+        return undefined;
+      },
+    });
+    if (identifier === undefined) return;
+    const normalizedIdentifier = identifier.trim();
+    const key = provider.value === "sonarqube"
+      ? `agendo.sonarqube:${validateSonarUrl(normalizedIdentifier).toString()}`
+      : `agendo.fossa:${normalizedIdentifier}`;
+    const confirmation = await vscode.window.showWarningMessage(
+      provider.value === "sonarqube"
+        ? "Forget the saved Agendo SonarQube token for this server? Other workspaces using it will also need to authenticate again. This does not revoke the token or remove imported findings."
+        : "Forget the saved Agendo FOSSA token for this project? Other workspaces using it will also need to authenticate again. This does not revoke the token or remove imported findings.",
+      { modal: true },
+      "Forget credential",
+    );
+    if (confirmation !== "Forget credential") return;
+    try {
+      const existed = await context.secrets.get(key);
+      await context.secrets.delete(key);
+      await vscode.window.showInformationMessage(
+        existed
+          ? "The selected Agendo scanner credential was forgotten. Provider access and imported findings are unchanged."
+          : "No saved Agendo credential existed for that identifier. Provider access and imported findings are unchanged.",
+      );
+    } catch {
+      await vscode.window.showErrorMessage(
+        "Agendo could not update VS Code SecretStorage. No provider credential or imported finding was changed.",
+      );
+    }
+  });
   register(Command.RefreshScanningTodo, async (arg: unknown) => {
     if (scanning) {
       return;
@@ -290,7 +344,7 @@ export function registerCommands(
     });
     vscode.window.showTextDocument(doc, { preview: false });
     await vscode.window.showInformationMessage(
-      "This configuration needs no workspace, socket, or PID values. The server discovers the matching VS Code diagnostics bridge from the client's working directory and inherited environment.",
+      "The server bundle was prepared at its stable path; no client settings or process were changed. The Agendo MCP bridge is off by default. Enable agendo.mcp.problems.enabled in User Settings before using live workspace discovery, diagnostics, or scanner refresh.",
     );
   });
   register(Command.ShowKiloMcpConfig, async () => {
@@ -315,7 +369,7 @@ export function registerCommands(
     });
     await vscode.window.showTextDocument(doc, { preview: false });
     void vscode.window.showInformationMessage(
-      "Use this entry in Kilo's user-level configuration, not project config. Kilo supplies the launching window's identity automatically via the inherited KILO_PARENT_PID environment variable; no workspace, socket, or PID values are needed.",
+      "Use this entry in Kilo's user-level configuration, not project config. No client settings or process were changed. The Agendo MCP bridge is off by default; enable agendo.mcp.problems.enabled in VS Code User Settings before using live workspace discovery, diagnostics, or scanner refresh.",
     );
   });
 }
@@ -2943,9 +2997,9 @@ interface ExplicitComponentSpec {
 
 /**
  * Single code path behind the explicit install/update commands. The bundled
- * action replaces the installed copy unconditionally — including downgrades —
- * and never checks the remote source. The source action re-checks the
- * configured source first and aborts without writes when the check fails.
+ * action replaces the installed copy with extension-bundled bytes and never
+ * checks the remote source. The source action re-checks the configured source,
+ * then compares every fetched byte with the local bundle before writing.
  * Both refresh the status panel after a successful mutation and report the
  * outcome with identical wording.
  */
@@ -2984,7 +3038,7 @@ async function runExplicitComponent(
       : (next.bundledVersion ?? previous.bundledVersion);
     const version = available ?? "?";
     const detail = fromSource
-      ? `source v${version} from ${previous.sourceUrl}`
+      ? `verified source v${version}`
       : `bundled v${version} (included in this extension)`;
     vscode.window.showInformationMessage(
       replaced
@@ -3060,16 +3114,16 @@ function registerSkillCommands(
   for (const component of ["skill", "canvas"] as const) {
     register(component === "skill" ? Command.ManageSkill : Command.ManageCanvas, async () => {
       const manager = component === "skill" ? skill : canvas;
-      const status: SkillStatus = await manager.getStatus(true);
+      const status: SkillStatus = await manager.getStatus();
       const installed: string = status.installed
         ? `v${status.installedVersion ?? "unknown"}`
         : "not installed";
-      const sourceLabel = status.sourceVersion ? `v${status.sourceVersion}` : "unavailable";
+      const sourceLabel = status.sourceVersion ? `v${status.sourceVersion}` : "not checked";
       const sourceDetail =
         status.sourceError ||
         (status.sourceVersion
           ? versionRelationship(status.installedVersion, status.sourceVersion)
-          : "GitHub/main by default; may differ from the extension bundle");
+          : "Choose this item to check the configured source; no files are written");
       const picked: (vscode.QuickPickItem & { action: string }) | undefined =
         await vscode.window.showQuickPick(
           [
@@ -3079,8 +3133,13 @@ function registerSkillCommands(
               action: "bundle",
             },
             {
-              label: `Install from source ${sourceLabel}`,
+              label: "Check configured source",
               detail: sourceDetail,
+              action: "check",
+            },
+            {
+              label: `Install from configured source (${sourceLabel})`,
+              detail: "Every fetched file must exactly match the extension bundle before writing",
               action: "source",
             },
           ],
@@ -3088,13 +3147,30 @@ function registerSkillCommands(
             title: `Agendo ${component}: installed ${installed} | bundled v${status.bundledVersion ?? "?"} | source ${sourceLabel}`,
             placeHolder: "Choose an action",
           },
-        );
+      );
       if (!picked) return;
+      if (picked.action === "check") {
+        const sourceStatus = await manager.getStatus(true);
+        if (sourceStatus.sourceError || !sourceStatus.sourceVersion) {
+          await vscode.window.showWarningMessage(
+            `${component} source version unavailable; no files were changed.`,
+          );
+        } else {
+          await vscode.window.showInformationMessage(
+            `${component} configured source reports v${sourceStatus.sourceVersion}; no files were changed.`,
+          );
+        }
+        return;
+      }
       let command: string;
       if (component === "skill") {
-        command = picked.action === "bundle" ? Command.EnableSkill : Command.UpdateSkill;
+        if (picked.action === "bundle") command = Command.EnableSkill;
+        else if (picked.action === "source") command = Command.UpdateSkill;
+        else return;
       } else {
-        command = picked.action === "bundle" ? Command.InstallCanvas : Command.UpdateCanvas;
+        if (picked.action === "bundle") command = Command.InstallCanvas;
+        else if (picked.action === "source") command = Command.UpdateCanvas;
+        else return;
       }
       await vscode.commands.executeCommand(command);
     });

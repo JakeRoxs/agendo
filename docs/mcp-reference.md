@@ -8,11 +8,33 @@ matching bridge from the client's working directory and inherited environment. K
 launching window's identity through `KILO_PARENT_PID`. The server does not call scanner services or
 remote APIs directly.
 
+## Availability and process boundaries
+
+`agendo.mcp.problems.enabled` is an application-scoped permission for the live local bridge. It is
+off by default. Setting it to `true` in User Settings starts a private local IPC endpoint and
+publishes discovery records for registered roots; setting it to `false` closes the listener,
+disconnects clients, and removes those records. Workspace settings cannot grant this user-wide
+permission. Web and remote extension hosts do not start the bridge.
+
+| Capability | Owner / trigger | Effect |
+| --- | --- | --- |
+| Todo and session MCP tools | Agent host launches the configured stdio server | Read or mutate local files through the configured server; session tools also require `agendo.sessions.enabled` |
+| Workspace discovery, `get_problems`, and `import_scanning` | User enables the bridge; agent makes the corresponding tool call | Reads live diagnostics or asks the extension to run a saved scanner import; import can contact the configured scanner |
+| MCP server bundle install/update | User runs a **Show MCP Configuration** command | Copies the bundle to the stable extension-storage path; does not enable the bridge, edit agent-host settings, or launch a process |
+| MCP process launch | Agent host starts its enabled MCP entry | Starts Node with the generated server path; the extension does not launch the agent-host process |
+
+Existing extension installations use the new default-off behavior unless the user explicitly
+configured the application-scoped setting as enabled. Older workspace-level values do not grant
+access after the setting became application-scoped. Existing client entries keep the stable server
+path; run the Show Configuration command once after upgrading to refresh the bundle. If the bridge
+is off, live tools report that no matching editor bridge is available; local filesystem tools remain
+usable where the MCP client has access to the workspace.
+
 ## Result format
 
-The server reads a `result-format` file synced from the `agendo.mcp.resultFormat` setting each time
-the extension installs or updates it. Existing configurations do not need to change when the format
-setting changes.
+The server reads a `result-format` file synced from the `agendo.mcp.resultFormat` setting when a
+user runs either **Show MCP Configuration** command to prepare or refresh the stable server bundle.
+Existing client configurations do not need to change when the format setting changes.
 
 Successful tool results use [TOON](https://toonformat.dev/) for their text by default.
 

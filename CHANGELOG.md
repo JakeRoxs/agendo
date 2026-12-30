@@ -2,6 +2,18 @@
 
 All notable changes to the Agendo extension are documented here.
 
+## [0.4.1] - 2026-12-30
+
+### Added
+
+- Add **Agendo: Forget Saved Scanner Credential...** to remove one selected Agendo-stored scanner credential without revoking it at the provider or deleting imported findings
+- Include a generated third-party notices file for bundled packages
+
+### Changed
+
+- Require confirmation before installing the bundled skill or user-level Copilot canvas; keep the in-editor canvas available without installing the external canvas
+- Keep the optional MCP bridge disabled by default and require explicit application-level opt-in before it starts
+
 ## [0.4.0] - 2026-12-29
 Includes Agendo skill **1.11.3** and work-session canvas **0.1.28**
 

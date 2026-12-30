@@ -24,6 +24,27 @@ configure the import fresh.
 SonarQube imports issues and checks for duplicated code, not Security Hotspots. For FOSSA,
 confirm the project Agendo finds from your Git remote or enter its locator manually.
 
+## Forgetting saved credentials and removing data
+
+Run **Agendo: Forget Saved Scanner Credential…** and enter the exact SonarQube server URL or
+FOSSA project locator. Agendo asks for confirmation before deleting only that key from VS Code
+SecretStorage. Because a key is shared by workspaces using the same server or project, those
+workspaces may need to authenticate again. The command does not enumerate SecretStorage, remove
+workspace import preferences, sign out of `gh` or `sonar`, revoke provider access, or delete
+findings.
+
+After forgetting a direct token, a later interactive import or refresh can ask for credentials
+again; a noninteractive MCP import fails when its saved credential is unavailable. Environment
+tokens and GitHub/Sonar CLI sessions are separate authentication sources and are not removed by
+this command. To invalidate a token, revoke it with its provider; forgetting it locally is not
+revocation.
+
+Imported todos and scanner snapshots remain in the configured todo root. Review and deliberately
+remove local copies there, including any human notes you need to preserve. Deletion from a working
+tree does not remove copies from Git history, other clones, backups, clipboard contents, host logs,
+or provider systems. The extension does not promise deletion on uninstall. Provider retention and
+processing are controlled by the provider and account configuration.
+
 ### Branches and revisions
 
 CodeQL lists repository branches from GitHub. SonarQube lists analyzed project branches where
@@ -112,7 +133,7 @@ before sharing; this is not a general-purpose redaction tool.
 
 Clickable finding links are resolved at runtime:
 
-1. The folder-scoped setting `agendo.codeScanning.sonarqube.url` for the active root
+1. The `agendo.codeScanning.sonarqube.url` setting resolved for the active root
 2. The saved import record for the root, when the setting is unset or invalid
 3. If both fail, the diagnostic message names no URL
 

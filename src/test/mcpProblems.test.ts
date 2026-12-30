@@ -1056,6 +1056,40 @@ suite("mcpProblems", () => {
     assert.strictEqual(windowsNamedPipe("abc-123"), "\\\\.\\pipe\\agendo-abc-123");
   });
 
+  test("default-off bridge creates no endpoint or discovery registration", async () => {
+    const restore = [
+      mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),
+      mockGetDiagnostics([]),
+    ];
+    const discoveryDirectory = fs.mkdtempSync(path.join(tmpdir(), "agendo-discovery-off-"));
+    const originalGetConfiguration = vscode.workspace.getConfiguration;
+    let bridge: IpcBridge | undefined;
+    try {
+      Object.defineProperty(vscode.workspace, "getConfiguration", {
+        value: () => ({
+          get: (_key: string, defaultValue?: unknown) => defaultValue,
+        }),
+        configurable: true,
+      });
+      bridge = await IpcBridge.create({
+        context: mockContext,
+        diagnostics: new DiagnosticsService(),
+        discoveryDirectories: [{ directory: discoveryDirectory, workspace: "/ws" }],
+      });
+      assert.strictEqual(fs.existsSync(bridge.getEndpoint()), false);
+      assert.deepStrictEqual(fs.readdirSync(discoveryDirectory), []);
+      await assertConnectionFails(bridge.getEndpoint());
+    } finally {
+      bridge?.dispose();
+      Object.defineProperty(vscode.workspace, "getConfiguration", {
+        value: originalGetConfiguration,
+        configurable: true,
+      });
+      fs.rmSync(discoveryDirectory, { recursive: true, force: true });
+      for (const r of restore) r();
+    }
+  });
+
   test("bridge stops on opt-out and re-enables on opt-in", async () => {
     const restore = [
       mockWorkspaceFolders([{ uri: makeUri("/ws"), name: "ws", index: 0 }]),

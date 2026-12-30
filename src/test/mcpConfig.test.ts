@@ -123,7 +123,8 @@ suite("McpConfig commands", () => {
     assert.strictEqual(config.mcpServers.agendo.environment, undefined);
     assert.strictEqual(shownDocs.length, 1);
     assert.strictEqual(infoMessages.length, 1);
-    assert.ok(infoMessages[0].includes("no workspace, socket, or PID values"));
+    assert.match(infoMessages[0], /no client settings or process were changed/i);
+    assert.ok(infoMessages[0].includes("bridge is off by default"));
   });
 
   test("ShowKiloMcpConfig emits generic Kilo shape without workspace or host PID", async () => {
@@ -146,8 +147,8 @@ suite("McpConfig commands", () => {
     assert.strictEqual(kilo.description, "Agendo todo management and diagnostics");
     assert.strictEqual(shownDocs.length, 1);
     assert.strictEqual(infoMessages.length, 1);
-    assert.ok(infoMessages[0].includes("KILO_PARENT_PID"));
-    assert.ok(infoMessages[0].includes("no workspace, socket, or PID values"));
+    assert.match(infoMessages[0], /no client settings or process were changed/i);
+    assert.ok(infoMessages[0].includes("bridge is off by default"));
   });
 
   test("both config formats are generic with no endpoint, discovery, or host PID values", async () => {
@@ -166,8 +167,9 @@ suite("McpConfig commands", () => {
     assert.strictEqual(kilo.type, "local");
     assert.strictEqual(kilo.enabled, true);
     assert.strictEqual(kilo.environment, undefined);
-    assert.ok(infoMessages[0].includes("no workspace, socket, or PID values"));
-    assert.ok(infoMessages[1].includes("KILO_PARENT_PID"));
+    assert.ok(
+      infoMessages.every((message) => /no client settings or process were changed/i.test(message)),
+    );
   });
 
   test("an untitled workspace with a local folder uses the same discovery key as the folder", () => {

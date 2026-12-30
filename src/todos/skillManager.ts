@@ -246,40 +246,46 @@ export class SkillManager {
         `Skill source version ${String(sourceMeta.version)} does not match bundled version ${String(bundledMeta.version)}; refusing a partial or mismatched update.`,
       );
     }
+    if (sourceMetaText !== bundledMetaText) {
+      throw new Error("Skill source metadata differs from the bundled file; refusing update.");
+    }
     const payload = await this.payload();
     const files = await Promise.all(
-      payload.map(async (relative) => ({
-        relative,
-        body: await this.fetchSourceText(`${baseUrl}/${relative}`),
-      })),
+      payload.map(async (relative) => {
+        const [body, bundledBytes] = await Promise.all([
+          this.fetchSourceText(`${baseUrl}/${relative}`),
+          vscode.workspace.fs.readFile(vscode.Uri.joinPath(this.bundledDir, ...relative.split("/"))),
+        ]);
+        const sourceBytes = Buffer.from(body, "utf8");
+        if (!sourceBytes.equals(bundledBytes)) {
+          throw new Error(`Skill source payload differs from bundled file ${relative}; refusing update.`);
+        }
+        return { relative, bundledBytes };
+      }),
     );
     const dir = this.installDir;
     await vscode.workspace.fs.createDirectory(dir);
-    for (const { relative, body } of files) {
+    for (const { relative, bundledBytes } of files) {
       const parts = relative.split("/");
       if (parts.length > 1) {
         await vscode.workspace.fs.createDirectory(
           vscode.Uri.joinPath(dir, ...parts.slice(0, -1)),
         );
       }
-      await vscode.workspace.fs.writeFile(
-        vscode.Uri.joinPath(dir, ...parts),
-        Buffer.from(body, "utf8"),
-      );
+      await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, ...parts), bundledBytes);
     }
     await this.pruneObsoletePayload(dir, payload);
     await vscode.workspace.fs.writeFile(
       vscode.Uri.joinPath(dir, SKILL_PAYLOAD_MANIFEST),
       Buffer.from(JSON.stringify(payload, null, 2), "utf8"),
     );
-    // Write the bundle's own metadata bytes rather than the mirror's raw
-    // serialization, so the installed copy stays byte-identical to the
-    // extension release even if the mirror re-serializes differently.
+    // Write the bundle's own metadata bytes after requiring an exact source
+    // match, so the installed copy stays tied to the extension release.
     await vscode.workspace.fs.writeFile(
       vscode.Uri.joinPath(dir, SKILL_META_FILE),
       Buffer.from(bundledMetaText, "utf8"),
     );
-    out`Updated agendo skill from ${baseUrl}`;
+    out`Updated agendo skill after verifying the configured source against the bundled files`;
   }
 
   /**
@@ -406,7 +412,7 @@ export function fetchText(url: string, redirects = 3): Promise<string> {
         }
         if (status < 200 || status >= 300) {
           res.resume();
-          reject(new Error(`Request to ${url} failed with status ${status}`));
+          reject(new Error(`Component source request failed with status ${status}`));
           return;
         }
         const chunks: Buffer[] = [];

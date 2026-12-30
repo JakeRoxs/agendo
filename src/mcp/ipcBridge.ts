@@ -95,7 +95,6 @@ function computeEndpoint(): string {
     return windowsNamedPipe(crypto.randomUUID());
   }
   const dir = path.join(os.tmpdir(), `agendo-ipc-${crypto.randomUUID()}`);
-  fs.mkdirSync(dir, { mode: 0o700 });
   return path.join(dir, "socket");
 }
 
@@ -108,7 +107,7 @@ function computeEndpoint(): string {
  * One request per connection. Read-only diagnostics methods get a 30 s request
  * timeout; `import_scanning` gets a 120 s import-specific timeout because it
  * makes network calls to the scanner. The bridge observes
- * `agendo.mcp.problems.enabled` (default true) and stops
+ * `agendo.mcp.problems.enabled` (application-scoped, default false) and stops
  * listening on opt-out while keeping the configuration listener alive so a
  * later opt-in re-enables it. It refuses/disables on web or remote hosts.
  * `dispose()` is terminal: it stops listening, unsubscribes the configuration
@@ -129,6 +128,7 @@ export class IpcBridge implements vscode.Disposable {
   private configListener: vscode.Disposable | undefined;
   private discoveryDirectories: Array<{ directory: string; workspace: string; rootMode?: "workspace" | "manual"; label?: string }> | undefined;
   private readonly registrations: Array<vscode.Disposable> = [];
+  private readonly clients = new Set<net.Socket>();
 
   /**
    * Create a bridge and await its initial startup. The constructor performs
@@ -191,7 +191,7 @@ export class IpcBridge implements vscode.Disposable {
     }
     this.registrations.length = 0;
     this.discoveryDirectories = directories;
-    if (!this.listening) {
+    if (!this.listening || !this.isEnabled()) {
       return;
     }
     for (const { directory, workspace, rootMode, label } of directories) {
@@ -219,7 +219,7 @@ export class IpcBridge implements vscode.Disposable {
   private isEnabled(): boolean {
     return (
       isLocalDesktopHost() &&
-      vscode.workspace.getConfiguration("agendo").get("mcp.problems.enabled", true)
+      vscode.workspace.getConfiguration("agendo").get("mcp.problems.enabled", false)
     );
   }
 
@@ -244,6 +244,7 @@ export class IpcBridge implements vscode.Disposable {
     // rebind to the same endpoint after a stop/start cycle.
     if (process.platform !== "win32") {
       try {
+        fs.mkdirSync(path.dirname(this.endpoint), { mode: 0o700 });
         fs.rmSync(this.endpoint, { force: true });
       } catch {
         /* ignore */
@@ -303,6 +304,10 @@ export class IpcBridge implements vscode.Disposable {
     }
     this.registrations.length = 0;
     this.listening = false;
+    for (const client of this.clients) {
+      client.destroy();
+    }
+    this.clients.clear();
     if (this.server) {
       const server = this.server;
       this.server = undefined;
@@ -355,6 +360,12 @@ export class IpcBridge implements vscode.Disposable {
   }
 
   private handleConnection(socket: net.Socket): void {
+    if (this.disposed || !this.listening || !this.isEnabled()) {
+      socket.destroy();
+      return;
+    }
+    this.clients.add(socket);
+    socket.once("close", () => this.clients.delete(socket));
     let buffer: Buffer | undefined;
     let timer: NodeJS.Timeout | undefined;
     // Longest timeout requested by any handler on this connection. `handleRequest`
@@ -579,6 +590,10 @@ export class IpcBridge implements vscode.Disposable {
     line: string,
     refresh: (timeout: number) => void,
   ): Promise<void> {
+    if (this.disposed || !this.listening || !this.isEnabled()) {
+      socket.destroy();
+      return;
+    }
     let id: unknown;
     let response: IpcResponse;
     try {
@@ -612,6 +627,10 @@ export class IpcBridge implements vscode.Disposable {
         ok: false,
         error: this.toError(error),
       };
+    }
+    if (this.disposed || !this.listening || !this.isEnabled() || socket.destroyed) {
+      socket.destroy();
+      return;
     }
     response = this.boundResponse(response);
     const payload = `${JSON.stringify(response)}\n`;

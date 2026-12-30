@@ -23,6 +23,7 @@ export enum Command {
   CodeScanningToggleSortDate = "agendo.codeScanning.toggleSortDate",
   Refresh = "agendo.refresh",
   ImportCodeScanning = "agendo.importCodeScanning",
+  ForgetScanningCredential = "agendo.codeScanning.forgetCredential",
   RefreshLoading = "agendo.refresh.loading",
   ShowDigest = "agendo.showDigest",
   ShowDigestLoading = "agendo.showDigest.loading",

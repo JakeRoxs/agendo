@@ -3,10 +3,14 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
+import { validateArtifacts } from './third-party-notices.mjs';
+import { fileURLToPath } from 'node:url';
+import { validateArchiveBeforeProbe } from './validate-vsix-integrity.mjs';
 
 const skill = 'resources/skill';
 const canvas = 'resources/canvas/agendo-work-session';
 const required = [
+  'THIRD-PARTY-NOTICES.txt',
   ...[
     '.skill-meta.json',
     'SKILL.md',
@@ -149,6 +153,10 @@ function validateRequiredAssets() {
   }
 }
 
+function validateThirdPartyNotices() {
+  validateArtifacts(read('scripts/third-party-bundle-inputs.json'), read('THIRD-PARTY-NOTICES.txt'));
+}
+
 function validateComponentVersions(skillMeta, canvasMeta) {
   for (const [file, metadata] of [
     [`${skill}/.skill-meta.json`, skillMeta],
@@ -232,6 +240,7 @@ function validateSkillMarkdownLinks() {
 
 function validateSources() {
   validateRequiredAssets();
+  validateThirdPartyNotices();
 
   const skillMeta = readMetadata(`${skill}/.skill-meta.json`, 'agendo');
   const canvasMeta = readMetadata(`${canvas}/.canvas-meta.json`, 'agendo-work-session');
@@ -325,11 +334,15 @@ async function validateMcpArtifact(archive, zip) {
 }
 
 async function validateArchive(archive) {
-  const zip = await JSZip.loadAsync(readFileSync(archive));
-  const entries = new Set(Object.keys(zip.files));
-  const missing = required.filter(file => !entries.has(`extension/${file}`));
-  if (missing.length) throw new Error(`${archive}: missing packaged assets:\n${missing.join('\n')}`);
-  await validateMcpArtifact(archive, zip);
+  const archiveBytes = readFileSync(archive);
+  const zip = await JSZip.loadAsync(archiveBytes);
+  await validateArchiveBeforeProbe(
+    archive,
+    zip,
+    archiveBytes,
+    fileURLToPath(new URL('..', import.meta.url)),
+    () => validateMcpArtifact(archive, zip),
+  );
 }
 
 try {

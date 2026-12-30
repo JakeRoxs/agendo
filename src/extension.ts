@@ -145,8 +145,6 @@ export async function activate(context: vscode.ExtensionContext) {
   const skill = new SkillManager(context.extensionUri);
   const canvas = new CanvasManager(context.extensionUri);
   await prepareBundledComponents([
-    // Preserve the stable server path; MCP always follows the extension release.
-    ["MCP server", () => installMcpServer(context)],
     ["skill", () => skill.ensureBundledInstalled()],
   ]);
   const taskActions = createCanvasHostActions({ repository, status, links });
