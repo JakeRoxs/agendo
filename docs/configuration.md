@@ -113,13 +113,18 @@ The **skill** is opt-in. Run **Agendo: Install Bundled Agendo Skill** for the fi
 After that, Agendo upgrades older versions on activation. If it cannot read the installed
 version, use **Settings and About** to inspect the installation before reinstalling.
 
-The **canvas** is installed automatically on extension activation when missing, and is upgraded when
-the bundled version is strictly newer. An equal-version copy is only rewritten when required files
-are missing. Automatic updates preserve newer or unknown local versions of either component.
+The user-level **canvas** is not installed or updated automatically. The bundled canvas remains
+available to Agendo's in-editor viewer without installing it for Copilot. To install or replace the
+user-level copy, run **Agendo: Install Bundled Work Session Canvas** or choose the bundled action from
+**Agendo: Canvas Versions and Update Actions...**. Agendo asks for confirmation and shows the exact
+destination before writing; Copilot may execute files in that folder. The operation replaces
+matching files, but does not remove unrelated files or an older workspace copy under
+`.github/extensions/agendo-work-session`. Review and remove such a legacy copy manually if needed.
+Existing user-level copies are left as-is until you explicitly choose an install or update.
 
-Automatic updates use only the extension bundle and are independent of the update-notification
-setting (`agendo.skillUpdateCheck`), which controls whether you are notified when a newer bundled
-version exists.
+The skill's automatic bundled updates are independent of the update-notification setting
+(`agendo.skillUpdateCheck`). That setting controls whether you are notified when a newer bundled
+version exists; it does not enable or disable canvas installation.
 
 Source updates are explicit and guarded. **Agendo: Skill Versions and Update Actions...** and
 **Agendo: Canvas Versions and Update Actions...** open a panel showing installed, bundled, and
@@ -127,5 +132,5 @@ configured-source versions with actions to check for updates or install. Each so
 requires the source's metadata version to exactly match the bundled version of that component;
 otherwise the update is refused. The default source URLs point at the GitHub `main` branch, so a
 source install can fail with a version mismatch once the source moves ahead of your installed
-extension. A successful source install does not pin that version: a strictly newer bundled version
-can replace it on a later activation.
+extension. Canvas source updates are only run from the explicit canvas action; they are not run on
+activation. Skill update behavior remains as described above.

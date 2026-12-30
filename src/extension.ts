@@ -148,7 +148,6 @@ export async function activate(context: vscode.ExtensionContext) {
     // Preserve the stable server path; MCP always follows the extension release.
     ["MCP server", () => installMcpServer(context)],
     ["skill", () => skill.ensureBundledInstalled()],
-    ["work-session canvas", () => canvas.ensureBundledInstalled()],
   ]);
   const taskActions = createCanvasHostActions({ repository, status, links });
   const canvasViewer = new CanvasViewer(context.extensionUri, {

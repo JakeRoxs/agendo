@@ -2937,6 +2937,8 @@ interface ExplicitComponentSpec {
   updateCommand: Command;
   installingKey: string;
   updatingKey: string;
+  /** Present for the user-level canvas, whose files may be executable by Copilot. */
+  installPath?: () => string;
 }
 
 /**
@@ -2954,6 +2956,15 @@ async function runExplicitComponent(
 ): Promise<void> {
   const fromSource = action === "source";
   try {
+    if (!fromSource && spec.installPath) {
+      const destination = spec.installPath();
+      const confirmed = await vscode.window.showWarningMessage(
+        `Install the bundled Agendo ${spec.name} canvas to:\n${destination}\n\nCopilot may execute files in this folder. This install replaces matching files already there. It does not install the canvas inside VS Code; the internal viewer works without it.`,
+        { modal: true },
+        "Install canvas",
+      );
+      if (confirmed !== "Install canvas") return;
+    }
     const previous = await spec.manager.getStatus(fromSource);
     if (fromSource && previous.sourceError) throw new Error(previous.sourceError);
     await busy.run(
@@ -3105,6 +3116,7 @@ function registerSkillCommands(
       updateCommand: Command.UpdateCanvas,
       installingKey: "agendo.canvasInstalling",
       updatingKey: "agendo.canvasUpdating",
+      installPath: () => canvas.getInstallPath(),
     },
   ];
   for (const spec of specs) {

@@ -166,10 +166,6 @@ suite("CanvasManager local status", () => {
   function installDir(): string {
     return path.join(fixtureDir, installDirName);
   }
-  function resetInstallDir(): void {
-    fs.rmSync(installDir(), { recursive: true, force: true });
-  }
-
   setup(() => {
     fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "agendo-canvas-test-"));
     previousCopilotHome = process.env.COPILOT_HOME;
@@ -344,40 +340,6 @@ suite("CanvasManager local status", () => {
     assert.strictEqual(status.updateAvailable, false);
   });
 
-  test("ensureBundledInstalled copies the full bundle and returns true on first install", async () => {
-    resetInstallDir();
-    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    const installed = await manager.ensureBundledInstalled();
-    assert.strictEqual(installed, true);
-    const dir = installDir();
-    const bundledDir = path.join(
-      fixtureDir,
-      "bundled",
-      "resources",
-      "canvas",
-      "agendo-work-session",
-    );
-    // Discover runtime modules independently of the installer's allowlist so a
-    // newly added dependency cannot be missed by duplicating the same stale list.
-    const runtimeFiles = fs
-      .readdirSync(bundledDir)
-      .filter((name) => /\.(mjs|html|json)$/.test(name));
-    for (const relative of [
-      ...runtimeFiles,
-      "assets/page.css",
-      "assets/page.js",
-      "assets/settings.js",
-    ]) {
-      assert.ok(
-        fs.existsSync(path.join(dir, relative)),
-        `${relative} was not copied on first install`,
-      );
-    }
-    // Bundled version is written into the installed copy.
-    const meta = JSON.parse(fs.readFileSync(path.join(dir, ".canvas-meta.json"), "utf8"));
-    assert.strictEqual(meta.version, "1.0.0");
-  });
-
   test("installed canvas server resolves its runtime imports without the source tree", async () => {
     const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
     await manager.install();
@@ -423,175 +385,48 @@ suite("CanvasManager local status", () => {
     assert.ok(canvases[0].actions.length > 0);
   });
 
-  test("ensureBundledInstalled copies and returns true when installed is older than bundled", async () => {
-    resetInstallDir();
-    const dir = installDir();
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "extension.mjs"), "");
-    fs.writeFileSync(path.join(dir, ".canvas-meta.json"), JSON.stringify({ version: "0.9.0" }));
+  test("explicit bundled install copies the full payload and exposes its exact destination", async () => {
     const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    const installed = await manager.ensureBundledInstalled();
-    assert.strictEqual(installed, true);
+    assert.strictEqual(manager.getInstallPath(), installDir());
+    assert.strictEqual(fs.existsSync(installDir()), false, "status/path inspection must not install");
+    await manager.install();
+    const dir = installDir();
+    for (const relative of ["extension.mjs", "server.mjs", "assets/page.js", ".canvas-meta.json"]) {
+      assert.ok(fs.existsSync(path.join(dir, relative)), `${relative} was not copied`);
+    }
     const meta = JSON.parse(fs.readFileSync(path.join(dir, ".canvas-meta.json"), "utf8"));
     assert.strictEqual(meta.version, "1.0.0");
   });
 
-  test("ensureBundledInstalled repairs an incomplete equal-version install", async () => {
-    resetInstallDir();
-    const dir = installDir();
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "extension.mjs"), "");
-    fs.writeFileSync(path.join(dir, ".canvas-meta.json"), JSON.stringify({ version: "1.0.0" }));
-    fs.writeFileSync(path.join(dir, "server.mjs"), "stale content");
+  test("explicit install does not delete legacy workspace copies or unrelated obsolete files", async () => {
+    const legacy = path.join(fixtureDir, "workspace", ".github", "extensions", "agendo-work-session");
+    fs.mkdirSync(legacy, { recursive: true });
+    fs.writeFileSync(path.join(legacy, "extension.mjs"), "preserve legacy");
+    const destination = installDir();
+    fs.mkdirSync(destination, { recursive: true });
+    fs.writeFileSync(path.join(destination, "package.json"), "user file");
     const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    const installed = await manager.ensureBundledInstalled();
-    assert.strictEqual(installed, true);
-    // The equal copy lacked required payload files, so it was re-provisioned.
-    const meta = JSON.parse(fs.readFileSync(path.join(dir, ".canvas-meta.json"), "utf8"));
-    assert.strictEqual(meta.version, "1.0.0");
-    assert.strictEqual(
-      fs.readFileSync(path.join(dir, "server.mjs"), "utf8"),
-      fs.readFileSync(
-        path.join(
-          fixtureDir,
-          "bundled",
-          "resources",
-          "canvas",
-          "agendo-work-session",
-          "server.mjs",
-        ),
-        "utf8",
-      ),
-    );
+    await manager.install();
+    assert.strictEqual(fs.readFileSync(path.join(legacy, "extension.mjs"), "utf8"), "preserve legacy");
+    assert.strictEqual(fs.readFileSync(path.join(destination, "package.json"), "utf8"), "user file");
   });
 
-  test("ensureBundledInstalled leaves a complete equal-version install untouched", async () => {
-    resetInstallDir();
-    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    assert.strictEqual(await manager.ensureBundledInstalled(), true);
-    // Simulate local edits to an installed copy of the same version.
-    const dir = installDir();
-    fs.writeFileSync(path.join(dir, "server.mjs"), "// locally modified");
-    const legacy = path.join(fixtureDir, "legacy");
-    fs.mkdirSync(legacy);
-    fs.writeFileSync(path.join(legacy, ".canvas-meta.json"), '{"version":"0.9.0"}');
-    Object.defineProperty(manager, "legacyDir", { get: () => vscode.Uri.file(legacy) });
-    const installed = await manager.ensureBundledInstalled();
-    assert.strictEqual(installed, false);
-    assert.strictEqual(fs.existsSync(legacy), false);
-    assert.strictEqual(
-      fs.readFileSync(path.join(dir, "server.mjs"), "utf8"),
-      "// locally modified",
-      "equal-version rewrite must not clobber local edits",
-    );
-    const meta = JSON.parse(fs.readFileSync(path.join(dir, ".canvas-meta.json"), "utf8"));
-    assert.strictEqual(meta.version, "1.0.0");
-  });
-
-  test("ensureBundledInstalled does not copy and returns false when installed is newer than bundled", async () => {
-    resetInstallDir();
-    const dir = installDir();
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "extension.mjs"), "");
-    fs.writeFileSync(path.join(dir, ".canvas-meta.json"), JSON.stringify({ version: "2.0.0" }));
-    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    const legacy = path.join(fixtureDir, "legacy");
-    fs.mkdirSync(legacy);
-    fs.writeFileSync(path.join(legacy, ".canvas-meta.json"), '{"version":"1.0.0"}');
-    Object.defineProperty(manager, "legacyDir", { get: () => vscode.Uri.file(legacy) });
-    const installed = await manager.ensureBundledInstalled();
-    assert.strictEqual(installed, false);
-    assert.strictEqual(fs.existsSync(legacy), true, "the newer user copy is incomplete");
-    const meta = JSON.parse(fs.readFileSync(path.join(dir, ".canvas-meta.json"), "utf8"));
-    assert.strictEqual(meta.version, "2.0.0");
-  });
-
-  test("ensureBundledInstalled preserves an unknown installed version and returns false", async () => {
-    resetInstallDir();
-    const dir = installDir();
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "extension.mjs"), "");
-    // Malformed metadata: version is not guessable as older.
-    fs.writeFileSync(
-      path.join(dir, ".canvas-meta.json"),
-      JSON.stringify({ version: "not-a-version" }),
-    );
-    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    const installed = await manager.ensureBundledInstalled();
-    assert.strictEqual(installed, false);
-    // Unknown copy is left untouched.
-    assert.strictEqual(fs.readFileSync(path.join(dir, "extension.mjs"), "utf8"), "");
-  });
-
-  test("ensureBundledInstalled copies into the configured COPILOT_HOME", async () => {
-    resetInstallDir();
-    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    const installed = await manager.ensureBundledInstalled();
-    assert.strictEqual(installed, true);
-    const dir = installDir();
-    assert.ok(fs.existsSync(path.join(dir, "extension.mjs")));
-    assert.strictEqual(process.env.COPILOT_HOME, fixtureDir);
-  });
-
-  for (const version of ["2.0.0", "not-a-version", undefined]) {
-    test(`automatic provisioning preserves a metadata-only installation with version ${version}`, async () => {
-      const dir = installDir();
-      fs.mkdirSync(dir, { recursive: true });
-      const original = JSON.stringify({ version });
-      fs.writeFileSync(path.join(dir, ".canvas-meta.json"), original);
-      const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-      assert.strictEqual(await manager.ensureBundledInstalled(), false);
-      assert.strictEqual(fs.readFileSync(path.join(dir, ".canvas-meta.json"), "utf8"), original);
-      assert.strictEqual(fs.existsSync(path.join(dir, "extension.mjs")), false);
-    });
-  }
-
-  test("automatic provisioning preserves an entry point without metadata", async () => {
-    fs.mkdirSync(installDir(), { recursive: true });
-    fs.writeFileSync(path.join(installDir(), "extension.mjs"), "unknown custom canvas");
-    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    assert.strictEqual(await manager.ensureBundledInstalled(), false);
-    assert.strictEqual(
-      fs.readFileSync(path.join(installDir(), "extension.mjs"), "utf8"),
-      "unknown custom canvas",
-    );
-  });
-
-  for (const version of ["0.9.0", "1.0.0", "2.0.0", "not-a-version", undefined]) {
-    test(`automatic provisioning handles legacy workspace version ${version} without downgrades`, async () => {
-      const legacy = path.join(fixtureDir, "legacy");
-      fs.mkdirSync(legacy, { recursive: true });
-      fs.writeFileSync(path.join(legacy, ".canvas-meta.json"), JSON.stringify({ version }));
-      fs.writeFileSync(path.join(legacy, "extension.mjs"), "legacy canvas");
-      const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-      Object.defineProperty(manager, "legacyDir", { get: () => vscode.Uri.file(legacy) });
-      const canMigrate = version === "0.9.0" || version === "1.0.0";
-      assert.strictEqual(await manager.ensureBundledInstalled(), canMigrate);
-      assert.strictEqual(fs.existsSync(legacy), !canMigrate);
-      assert.strictEqual(fs.existsSync(path.join(installDir(), "extension.mjs")), canMigrate);
-    });
-  }
-
-  test("automatic provisioning refuses an invalid bundled version", async () => {
-    const metadata = path.join(
+  test("failed explicit bundled install does not record the bundled version", async () => {
+    const missingPayload = path.join(
       fixtureDir,
       "bundled",
       "resources",
       "canvas",
       "agendo-work-session",
-      ".canvas-meta.json",
+      "server.mjs",
     );
-    fs.writeFileSync(metadata, JSON.stringify({ version: "invalid" }));
+    fs.rmSync(missingPayload);
     const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    assert.strictEqual(await manager.ensureBundledInstalled(), false);
-    assert.strictEqual(fs.existsSync(installDir()), false);
-  });
-
-  test("automatic provisioning propagates copy failures for the activation caller to handle", async () => {
-    fs.unlinkSync(
-      path.join(fixtureDir, "bundled", "resources", "canvas", "agendo-work-session", "server.mjs"),
+    await assert.rejects(manager.install());
+    assert.strictEqual(
+      fs.existsSync(path.join(installDir(), ".canvas-meta.json")),
+      false,
+      "metadata is written last and must not advertise a partial install",
     );
-    const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
-    await assert.rejects(manager.ensureBundledInstalled());
   });
 });

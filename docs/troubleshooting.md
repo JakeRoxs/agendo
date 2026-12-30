@@ -32,8 +32,10 @@ Regular todos and each scanner source use independent ID sequences. `003`, `cql-
 - The skill installs to `~/.agents/skills/agendo`, independent of the agent host. Run
   **Agendo: Open Settings and About**, then **Install bundled** under Skill in **Components**. The
   skill is never installed automatically; component management works in a window without a workspace
-- The canvas installs to `<COPILOT_HOME or ~/.copilot>/extensions/agendo-work-session`. An
-  already-running Copilot session may need to reload its extensions to discover the user-level copy
+- The bundled canvas is available inside Agendo without a Copilot installation. To install it for
+  Copilot, run **Agendo: Install Bundled Work Session Canvas** and confirm the destination shown.
+  An already-running Copilot session may need to reload its extensions to discover the user-level
+  copy
 - If your host reports a missing skill file, the installed copy may be corrupt; reinstall from the
   panel rather than editing files by hand
 - Version mismatch: the panel shows installed, bundled, and configured-source versions. Install the

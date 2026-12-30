@@ -80,7 +80,9 @@ suite("Component version actions", () => {
       const errors: string[] = [];
       const contextKeys: string[] = [];
       let mutations = 0;
+      const installPath = component === "canvas" ? "/temporary/copilot/extensions/agendo-work-session" : undefined;
       const manager = {
+        ...(installPath ? { getInstallPath: () => installPath } : {}),
         getStatus: async (check?: boolean) => {
           checked.push(check);
           return {
@@ -101,6 +103,11 @@ suite("Component version actions", () => {
       mock(vscode.window, "showInformationMessage", async (text: string) => {
         info.push(text);
       });
+      let confirmationText = "";
+      mock(vscode.window, "showWarningMessage", async (...args: unknown[]) => {
+        confirmationText = String(args[0]);
+        return args[2];
+      });
       mock(vscode.window, "showErrorMessage", async (text: string) => {
         errors.push(text);
       });
@@ -120,6 +127,12 @@ suite("Component version actions", () => {
       );
       await callbacks.get(install)?.();
       assert.strictEqual(mutations, 1);
+      if (component === "canvas") {
+        assert.match(confirmationText, /\/temporary\/copilot\/extensions\/agendo-work-session/);
+        assert.match(confirmationText, /Copilot may execute files/);
+      } else {
+        assert.strictEqual(confirmationText, "");
+      }
       assert.deepStrictEqual(contextKeys, [installingKey]);
       // The bundled path must never pass checkSource=true to getStatus.
       assert.ok(
@@ -128,6 +141,35 @@ suite("Component version actions", () => {
       );
       assert.deepStrictEqual(errors, []);
       assert.match(info[0] ?? "", /replaced: installed v3\.0\.0 → bundled v1\.0\.0/);
+    });
+
+    test(`${component}: cancelled bundled installation does not write`, async () => {
+      if (component !== "canvas") return;
+      const callbacks = new Map<string, () => Promise<void>>();
+      let mutations = 0;
+      const manager = {
+        getInstallPath: () => "/temporary/copilot/extensions/agendo-work-session",
+        getStatus: async () => ({
+          installed: true,
+          installedVersion: "3.0.0",
+          bundledVersion: "1.0.0",
+          updateAvailable: false,
+        }),
+        install: async () => {
+          mutations++;
+        },
+      };
+      mock(vscode.commands, "registerCommand", (id: string, callback: () => Promise<void>) => {
+        callbacks.set(id, callback);
+        return new vscode.Disposable(() => {});
+      });
+      mock(vscode.window, "showWarningMessage", async () => undefined);
+      registerCommands(
+        { subscriptions: [] } as never,
+        { skill: manager, canvas: manager, busy: { run: async (_label: string, fn: () => Promise<void>) => fn() } } as never,
+      );
+      await callbacks.get(install)?.();
+      assert.strictEqual(mutations, 0);
     });
 
     test(`${component}: explicit source update re-checks and reports the source version`, async () => {

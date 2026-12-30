@@ -2886,31 +2886,14 @@ suite("todoModel", () => {
         "# Bundled skill",
       );
       assert.strictEqual(
-        JSON.parse(
-          await fs.readFile(
-            path.join(
-              process.env.COPILOT_HOME,
-              "extensions",
-              "agendo-work-session",
-              ".canvas-meta.json",
-            ),
-            "utf8",
-          ),
-        ).version,
-        "0.1.0",
-      );
-      assert.strictEqual(
-        await fs.readFile(
-          path.join(
-            process.env.COPILOT_HOME,
-            "extensions",
-            "agendo-work-session",
-            "assets",
-            "page.js",
-          ),
-          "utf8",
+        await fs.stat(
+          path.join(process.env.COPILOT_HOME, "extensions", "agendo-work-session"),
+        ).then(
+          () => true,
+          () => false,
         ),
-        "",
+        false,
+        "activation must not create the user-level executable canvas",
       );
       // One watcher for the shared repository and one for the root context's
       // repository (created by the root registry during activation).

@@ -4,7 +4,6 @@ import { get, Settings } from "../configuration";
 import { out } from "../output";
 import {
   checkSourceVersion,
-  compareVersions,
   isValidComponentVersion,
   type SourceVersion,
   shouldInstallBundled,
@@ -39,9 +38,6 @@ const CANVAS_FILES = [
   META_FILE,
 ];
 
-/** Files shipped by earlier canvas versions that must not linger after an update. */
-const OBSOLETE_FILES = ["package.json"];
-
 /** Result of comparing the bundled canvas against the installed copy. */
 export interface CanvasStatus extends SourceVersion {
   installed: boolean;
@@ -55,8 +51,8 @@ export interface CanvasStatus extends SourceVersion {
  * user level (`<COPILOT_HOME or ~/.copilot>/extensions/`), which every Copilot
  * session loads regardless of workspace, like the skill in `~/.agents`.
  * Versioned independently of the extension and the skill through
- * `.canvas-meta.json`. An older project-level copy in the workspace's
- * `.github/extensions/` is migrated away so the canvas is not registered twice.
+ * `.canvas-meta.json`. User-level installation and updates happen only through
+ * explicit commands; opening Agendo's internal canvas viewer uses bundled files.
  */
 export class CanvasManager {
   private sourceStatus?: SourceVersion;
@@ -76,13 +72,6 @@ export class CanvasManager {
     return vscode.Uri.joinPath(vscode.Uri.file(home), "extensions", CANVAS_NAME);
   }
 
-  private get legacyDir(): vscode.Uri | undefined {
-    const folder = vscode.workspace.workspaceFolders?.[0];
-    return folder
-      ? vscode.Uri.joinPath(folder.uri, ".github", "extensions", CANVAS_NAME)
-      : undefined;
-  }
-
   private async readVersion(dir: vscode.Uri): Promise<string | undefined> {
     try {
       const meta = JSON.parse(await readText(vscode.Uri.joinPath(dir, META_FILE)));
@@ -90,21 +79,6 @@ export class CanvasManager {
     } catch {
       return undefined;
     }
-  }
-
-  /** Include metadata-only partial installs so automatic repair cannot downgrade them. */
-  private async hasCanvasCopy(dir: vscode.Uri): Promise<boolean> {
-    for (const file of [META_FILE, "extension.mjs"]) {
-      try {
-        await vscode.workspace.fs.stat(vscode.Uri.joinPath(dir, file));
-        return true;
-      } catch (error) {
-        if (!(error instanceof vscode.FileSystemError) || error.code !== "FileNotFound") {
-          throw error;
-        }
-      }
-    }
-    return false;
   }
 
   /**
@@ -123,55 +97,6 @@ export class CanvasManager {
         throw error;
       }
     }
-    return true;
-  }
-
-  /**
-   * Provision the bundled canvas at the user level on first activation and
-   * when the installed copy is the same version but incomplete, or an older
-   * version. Never contacts the configured source, never overwrites a newer,
-   * equal-complete, or unknown installed copy, and never downgrades a newer
-   * legacy workspace copy. Returns whether a copy was made.
-   */
-  async ensureBundledInstalled(): Promise<boolean> {
-    const bundledVersion = await this.readVersion(this.bundledDir);
-    const installedVersion = await this.readVersion(this.installDir);
-    const hasCopy = await this.hasCanvasCopy(this.installDir);
-    // An equal-version install is only rewritten when required files are
-    // missing; a complete equal copy (even with modified content) is left
-    // untouched so local edits survive.
-    const equalVersion =
-      hasCopy &&
-      isValidComponentVersion(installedVersion) &&
-      isValidComponentVersion(bundledVersion) &&
-      compareVersions(bundledVersion, installedVersion) === 0;
-    const repairEqual = equalVersion && !(await this.isCanvasComplete(this.installDir));
-    if (
-      !shouldInstallBundled({
-        bundledVersion,
-        installedVersion,
-        hasCopy,
-        installMissing: true,
-        repairEqual,
-      })
-    ) {
-      // Keep the prior migration behavior without rewriting a complete equal copy.
-      // A preserved newer or unknown user install may be partial: it is not proof
-      // that retiring the workspace copy is safe.
-      if (equalVersion && !repairEqual) await this.removeLegacyCopy();
-      return false;
-    }
-    const legacy = this.legacyDir;
-    if (legacy && (await this.hasCanvasCopy(legacy))) {
-      const legacyVersion = await this.readVersion(legacy);
-      if (
-        !isValidComponentVersion(legacyVersion) ||
-        compareVersions(bundledVersion, legacyVersion) < 0
-      ) {
-        return false;
-      }
-    }
-    await this.install();
     return true;
   }
 
@@ -205,8 +130,14 @@ export class CanvasManager {
     };
   }
 
+  /** Exact destination shown before a user confirms a bundled install. */
+  getInstallPath(): string {
+    return this.installDir.fsPath;
+  }
+
   /**
-   * Copy the bundled canvas to the user-level extensions folder. Payload
+   * Copy the bundled canvas to the user-level extensions folder. The command
+   * caller must obtain confirmation before invoking this method. Payload
    * files are written first and `.canvas-meta.json` last so a partially
    * failed copy is never recorded as the installed version. Note: if the
    * previous metadata is replaced before the new metadata is written, the
@@ -223,15 +154,7 @@ export class CanvasManager {
       );
       await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, ...parts), bytes);
     }
-    for (const obsolete of OBSOLETE_FILES) {
-      try {
-        await vscode.workspace.fs.delete(vscode.Uri.joinPath(dir, obsolete));
-      } catch {
-        // Already absent
-      }
-    }
     out`Installed ${CANVAS_NAME} canvas to ${dir.fsPath}`;
-    await this.removeLegacyCopy();
   }
 
   /**
@@ -270,13 +193,6 @@ export class CanvasManager {
       const target = vscode.Uri.joinPath(dir, ...parts);
       await vscode.workspace.fs.writeFile(target, Buffer.from(body, "utf8"));
     }
-    for (const obsolete of OBSOLETE_FILES) {
-      try {
-        await vscode.workspace.fs.delete(vscode.Uri.joinPath(dir, obsolete));
-      } catch {
-        // Already absent
-      }
-    }
     // Always retain the bundled metadata bytes after verifying the source
     // version. A mirror may reformat metadata, but must not stamp a partial
     // source payload as a distinct bundled release.
@@ -285,30 +201,6 @@ export class CanvasManager {
       Buffer.from(bundledMetaText, "utf8"),
     );
     out`Updated ${CANVAS_NAME} canvas from ${baseUrl}`;
-    await this.removeLegacyCopy();
-  }
-
-  /**
-   * Remove the workspace copy if it is one of ours and not newer than the
-   * installed copy. Retiring a newer or unknown legacy copy would downgrade an
-   * independently-versioned canvas, so it is preserved.
-   */
-  private async removeLegacyCopy(): Promise<void> {
-    const legacy = this.legacyDir;
-    if (!legacy) return;
-    const legacyVersion = await this.readVersion(legacy);
-    if (!isValidComponentVersion(legacyVersion)) {
-      // Unknown/malformed legacy copy: preserve, do not guess it is older.
-      return;
-    }
-    const installedVersion = await this.readVersion(this.installDir);
-    if (!isValidComponentVersion(installedVersion)) return;
-    // Only retire the legacy copy when it is not newer than the installed copy,
-    // so migration never downgrades an independently-versioned newer canvas.
-    if (compareVersions(installedVersion, legacyVersion) >= 0) {
-      await vscode.workspace.fs.delete(legacy, { recursive: true, useTrash: false });
-      out`Removed project-level ${CANVAS_NAME} canvas at ${legacy.fsPath}; the user-level copy replaces it`;
-    }
   }
 }
 
