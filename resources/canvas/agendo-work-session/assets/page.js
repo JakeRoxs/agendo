@@ -1039,7 +1039,9 @@
     const info = statusMap[state.status] ?? statusMap.unknown;
     activityText.textContent = !state.supported ? 'Agent unavailable on this host' : info.text;
     activityDot.title = !state.supported ? 'Agent unavailable on this host' : info.text;
-    activityDot.className = `agent-activity-dot${info.class ? ` ${info.class}` : ''}`;
+    activityDot.className = info.class
+      ? `agent-activity-dot ${info.class}`
+      : 'agent-activity-dot';
   }
 
   // Todo and group pages carry an explicit visibility marker so a preference
