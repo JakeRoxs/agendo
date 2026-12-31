@@ -141,46 +141,44 @@ function rewriteMarkdownLinks(markdown, rewrite) {
   let output = '';
   let cursor = 0;
   while (cursor < markdown.length) {
-    const opening = markdown.indexOf('[', cursor);
-    if (opening < 0) break;
-    if (markdown[opening + 1] === '!') {
-      output += markdown.slice(cursor, opening + 1);
-      cursor = opening + 1;
-      continue;
-    }
-    const closingLabel = markdown.indexOf(']', opening + 1);
-    if (closingLabel < 0) break;
-    const labelLineEnd = markdown.indexOf('\n', opening + 1);
-    if (labelLineEnd >= 0 && labelLineEnd < closingLabel) {
-      output += markdown.slice(cursor, opening + 1);
-      cursor = opening + 1;
-      continue;
-    }
-    if (markdown[closingLabel + 1] !== '(') {
-      output += markdown.slice(cursor, opening + 1);
-      cursor = opening + 1;
-      continue;
-    }
-    const marker = closingLabel;
-    const targetStart = marker + 2;
-    const closing = markdown.indexOf(')', targetStart);
-    const lineEnd = markdown.indexOf('\n', targetStart);
-    if (
-      closing < 0 ||
-      (lineEnd >= 0 && lineEnd < closing) ||
-      closing === targetStart
-    ) {
-      output += markdown.slice(cursor, opening + 1);
-      cursor = opening + 1;
-      continue;
-    }
-    const start = opening > cursor && markdown[opening - 1] === '!' ? opening - 1 : opening;
-    const prefix = markdown.slice(start, targetStart);
-    const target = markdown.slice(targetStart, closing);
+    const link = findNextMarkdownLink(markdown, cursor);
+    if (!link) break;
+    const start = link.opening > cursor && markdown[link.opening - 1] === '!'
+      ? link.opening - 1
+      : link.opening;
+    const prefix = markdown.slice(start, link.targetStart);
+    const target = markdown.slice(link.targetStart, link.closing);
     output += markdown.slice(cursor, start) + rewrite('', prefix, target, ')');
-    cursor = closing + 1;
+    cursor = link.closing + 1;
   }
   return output + markdown.slice(cursor);
+}
+
+function findNextMarkdownLink(markdown, startAt) {
+  let cursor = startAt;
+  while (cursor < markdown.length) {
+    const opening = markdown.indexOf('[', cursor);
+    if (opening < 0) return undefined;
+    const link = markdownLinkAt(markdown, opening);
+    if (link) return link;
+    cursor = opening + 1;
+  }
+  return undefined;
+}
+
+function markdownLinkAt(markdown, opening) {
+  if (markdown[opening + 1] === '!') return undefined;
+  const closingLabel = markdown.indexOf(']', opening + 1);
+  if (closingLabel < 0 || markdown[closingLabel + 1] !== '(') return undefined;
+  const labelLineEnd = markdown.indexOf('\n', opening + 1);
+  if (labelLineEnd >= 0 && labelLineEnd < closingLabel) return undefined;
+  const targetStart = closingLabel + 2;
+  const closing = markdown.indexOf(')', targetStart);
+  const lineEnd = markdown.indexOf('\n', targetStart);
+  if (closing < 0 || (lineEnd >= 0 && lineEnd < closing) || closing === targetStart) {
+    return undefined;
+  }
+  return { opening, targetStart, closing };
 }
 
 function validateGeneratedEntry(path, content, manifest) {
