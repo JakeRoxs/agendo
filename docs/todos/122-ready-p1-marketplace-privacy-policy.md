@@ -34,9 +34,9 @@ Have a second reader map every public claim to a matrix cell and source citation
 
 ## Resume Context
 
-**Current state:** Owner chose repository `PRIVACY.md` and GitHub Issues for general questions. The draft now includes separate privacy and developer aliases.
+**Current state:** Public-facing text is in repository-root `PRIVACY.md`, with both verified aliases and GitHub Issues for general support. The notice has not been published.
 
-**Next step:** Confirm the effective date, agreement and item 6 status; review final text and verify the public link before listing it.
+**Next step:** Use the first publication date when the notice goes live and verify the public URL before adding it to the listing. Confirm the applicable agreement and disclosure rules separately.
 
 ## Work Log
 
@@ -75,7 +75,7 @@ Separated preparation of public text from owner approval and final listing integ
 
 **§8(b)(ii) and (iii) are separate.** The prior completed 113 review describes §8(b)(ii) as a conditional privacy-policy requirement tied to Personal Data or legal requirements and §8(b)(iii) as disclosures about data accessed, collected, or transmitted to publisher/third parties. This repo's evidence identifies user-entered and scanner-derived content that can include personal data locally, and explicit transfers to user-selected services/hosts. Whether that legally constitutes covered Personal Data and the precise policy obligation requires owner/legal review; do not use that uncertainty to omit §8(b)(iii) disclosure work. No additional item 6 detail request is known from the records reviewed; owner must confirm this rather than treating silence as confirmation.
 
-**Draft:** `docs/marketplace-privacy-draft.md` is an owner-review draft, not a release-ready public notice. It names known data categories, triggers, recipients and removal limits, but does not invent an operator identity beyond the manifest publisher, contact address, effective date, jurisdiction, retention period, legal basis, or anonymization guarantee. These missing facts block policy approval and listing link integration.
+**Notice:** The review draft moved to repository-root `PRIVACY.md`. It names the manifest publisher and verified contacts and distinguishes local processing, optional transfers, and information people voluntarily send to the publisher. The effective date is tied to first publication; no publication or Marketplace approval is claimed.
 
 **Short disclosure draft (not approved):** “Agendo stores your todos and imported scanner findings locally. When you explicitly import or refresh, or your configured local agent invokes scanner import, it sends request details to GitHub, your configured SonarQube server, or FOSSA to retrieve results. Optional component commands request metadata/files from the selected source. An enabled local MCP bridge exposes requested todo/diagnostic data to your agent host; that host may share it with its model provider. See the privacy notice for storage and deletion limits.”
 

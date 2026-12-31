@@ -11,6 +11,12 @@
 - Keep scanner imports explicit. Preserve human notes and scanner-managed evidence. Local tests verify a fix, not scanner clearance: leave the todo `ready` until a successful same-scope result confirms clearance and all criteria are met.
 - Keep credentials out of logs, fixtures, and todos. Resolve SonarQube finding links at runtime; don't persist the server URL in Markdown, frontmatter, or snapshots.
 
+## Marketplace review
+
+- Keep the bundled VS Code canvas independent of the user-level Copilot canvas. Require explicit confirmation before a bundled user-level canvas install or repair; activation must not install, update, or remove external canvas files. Install from a configured component source only when its metadata and every payload file match the bundled copy.
+- Keep the VS Code MCP bridge application-scoped and off by default. Workspace settings must not enable it. Showing MCP configuration may prepare the local bundle but must not enable the bridge or launch Node; the configured client launches the server.
+- When a change affects file writes, executable installs, network requests, credentials, or agent access, review the packaged description, README, relevant guides, and privacy notice together. Distinguish publisher collection from local processing and optional third-party transfers. Document what triggers each transfer, including scanner imports initiated by a configured MCP client without a second Agendo prompt.
+
 ## Validation
 
 Use the checks that cover the change. See [Development and packaging](README.md#development-and-packaging) for setup and [CI](.github/workflows/ci.yml) for the full gate.
@@ -22,6 +28,7 @@ Use the checks that cover the change. See [Development and packaging](README.md#
 | MCP or shared standalone logic | `node scripts/run-native-tests.mjs` (canvas and MCP) |
 | Browser interactions or native TreeView | `npm run test:e2e` for the canvas; `AGENDO_UI_E2E=1 npm test` for the TreeView |
 | Skill, canvas payload, or version references | `npm run validate:assets` |
+| Notice generation or archive integrity checks | `npm run test:third-party-notices` or `npm run test:packaging-integrity`, as applicable |
 
 - For CI parity use Node 24, `npm ci`, and Playwright Chromium. On headless Linux, CI runs `AGENDO_UI_E2E=1 xvfb-run -a npm run test:coverage` and then `npm run test:e2e`.
 - Check `git diff --check` and review changed paths. Avoid repository-wide `npm run format` or `npm run lint:fix` for focused changes. Report skipped checks and distinguish pre-existing failures from regressions.
@@ -30,6 +37,7 @@ Use the checks that cover the change. See [Development and packaging](README.md#
 
 - Version the extension, skill, and canvas independently. For an extension bump, sync `package.json`, `package-lock.json`, the README badge, and the changelog heading. Match skill `SKILL.md` frontmatter to `.skill-meta.json`. The integer in `copilot-extension.json` is a format version, not the canvas release version.
 - Use `npm run package:vsix` to build without installing. The default VS Code build task **force-installs** into the local profile. Validate the actual archive with `npm run validate:assets -- .artifacts/agendo-<version>.vsix`, substituting the package version. Don't commit generated artifacts.
+- Generate `THIRD-PARTY-NOTICES.txt` through the bundle step using the actual esbuild metafiles and installed license files. Fix missing or stale inputs rather than editing the generated notice. Validate the VSIX immediately after packaging, while matching build outputs are still present; `npm test` can replace them. Keep inventory and content checks ahead of the packaged MCP probe.
 - Before releasing, verify CI passed on the intended commit. The [release workflow](.github/workflows/release.yml) runs `npm test`, not the full CI suite. A `v*` tag push or manual dispatch can move an existing tag and replace release assets. Never trigger a release without explicit approval.
 
 ## Documentation placement

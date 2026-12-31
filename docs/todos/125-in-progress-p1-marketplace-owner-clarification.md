@@ -31,9 +31,9 @@ Microsoft has not identified a rejection cause. Engineering can document facts a
 
 ## Resume Context
 
-**Current state:** Publisher confirms uploading the GitHub v0.4.0 release VSIX directly. Exact uploaded bytes have not been independently verified. Support draft unsent.
+**Current state:** Publisher confirms uploading the GitHub v0.4.0 release VSIX directly. Exact uploaded bytes have not been independently verified. The publisher has not replied to Microsoft's last message because they wanted to make changes first. No subsequent message has been received; the support draft is unsent.
 
-**Next step:** Check whether Microsoft has responded, then review outstanding publisher decisions before authorizing a candidate.
+**Next step:** Finish the notice and listing review, then decide whether to reply to Microsoft and whether to authorize a candidate.
 
 ## Work Log
 
@@ -44,7 +44,7 @@ Microsoft has not identified a rejection cause. Engineering can document facts a
 | Uploaded file | Publisher reports downloading the VSIX directly from GitHub Releases for 0.4.0, not building locally | Use the release baseline above for comparison; its digest is not a Microsoft-side measurement |
 | Data handling | Publisher reports no direct collection or retention through the extension | Distinguish local files and optional third-party integrations in the notice and listing |
 | Hosting and contact | Publisher accepts repository `PRIVACY.md`, prefers GitHub Issues for general questions and tested both aliases | Both receive mail and send replies from the address originally contacted |
-| Remaining decisions | Publisher review, agreement applicability, support response and candidate authorization unconfirmed | No submission or release authorized |
+| Remaining decisions | Publisher review, agreement applicability, whether to reply to Microsoft, and candidate authorization are open | No submission or release authorized |
 
 **Draft only:** Could you identify the policy clause and, if available, the file, behavior or listing field involved in the decision on `jakeroxs.agendo` 0.4.0? What review or resubmission process is available, and what evidence would help? For §8(b)(iii), which field counts as the package description, and may that field summarize the disclosures and link to the full text in the README?
 
