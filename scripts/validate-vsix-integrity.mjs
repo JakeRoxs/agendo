@@ -143,8 +143,25 @@ function rewriteMarkdownLinks(markdown, rewrite) {
   while (cursor < markdown.length) {
     const opening = markdown.indexOf('[', cursor);
     if (opening < 0) break;
-    const marker = markdown.indexOf('](', opening + 1);
-    if (marker < 0) break;
+    if (markdown[opening + 1] === '!') {
+      output += markdown.slice(cursor, opening + 1);
+      cursor = opening + 1;
+      continue;
+    }
+    const closingLabel = markdown.indexOf(']', opening + 1);
+    if (closingLabel < 0) break;
+    const labelLineEnd = markdown.indexOf('\n', opening + 1);
+    if (labelLineEnd >= 0 && labelLineEnd < closingLabel) {
+      output += markdown.slice(cursor, opening + 1);
+      cursor = opening + 1;
+      continue;
+    }
+    if (markdown[closingLabel + 1] !== '(') {
+      output += markdown.slice(cursor, opening + 1);
+      cursor = opening + 1;
+      continue;
+    }
+    const marker = closingLabel;
     const targetStart = marker + 2;
     const closing = markdown.indexOf(')', targetStart);
     const lineEnd = markdown.indexOf('\n', targetStart);
@@ -153,7 +170,8 @@ function rewriteMarkdownLinks(markdown, rewrite) {
       (lineEnd >= 0 && lineEnd < closing) ||
       closing === targetStart
     ) {
-      cursor = targetStart;
+      output += markdown.slice(cursor, opening + 1);
+      cursor = opening + 1;
       continue;
     }
     const start = opening > cursor && markdown[opening - 1] === '!' ? opening - 1 : opening;

@@ -15,7 +15,10 @@ function fixture() {
     writeFileSync(destination, content);
   };
   write('package.json', JSON.stringify(manifest));
-  write('README.md', 'Read [guide](docs/guide.md) and ![image](docs/image.png)\n');
+  write('README.md',
+    'Read [guide](docs/guide.md) and ![image](docs/image.png)\n\n' +
+    '[*] --> pending\n[Issue and Pull Requests](docs/issues.md)\n' +
+    '[Multiline label\nleft untouched](docs/multiline.md)\n');
   write('CHANGELOG.md', '# Changes\n');
   write('LICENSE', 'license bytes\n');
   write('THIRD-PARTY-NOTICES.txt', 'notice bytes\n');
@@ -29,7 +32,9 @@ function fixture() {
   zip.file('extension/package.json', JSON.stringify(manifest));
   zip.file('extension/readme.md',
     'Read [guide](https://github.com/JakeRoxs/agendo/blob/HEAD/docs/guide.md) and ' +
-    '![image](https://github.com/JakeRoxs/agendo/raw/HEAD/docs/image.png)\n');
+    '![image](https://github.com/JakeRoxs/agendo/raw/HEAD/docs/image.png)\n\n' +
+    '[*] --> pending\n[Issue and Pull Requests](https://github.com/JakeRoxs/agendo/blob/HEAD/docs/issues.md)\n' +
+    '[Multiline label\nleft untouched](docs/multiline.md)\n');
   zip.file('extension/changelog.md', '# Changes\n');
   zip.file('extension/LICENSE.txt', 'license bytes\n');
   zip.file('extension/THIRD-PARTY-NOTICES.txt', 'notice bytes\n');
