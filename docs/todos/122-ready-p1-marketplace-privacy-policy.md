@@ -34,9 +34,9 @@ Have a second reader map every public claim to a matrix cell and source citation
 
 ## Resume Context
 
-**Current state:** Public-facing text is in repository-root `PRIVACY.md`, with both verified aliases and GitHub Issues for general support. The notice has not been published.
+**Current state:** The publisher verified that [PRIVACY.md](https://github.com/JakeRoxs/agendo/blob/main/PRIVACY.md) is accessible on GitHub while signed out. Both contact aliases are verified.
 
-**Next step:** Use the first publication date when the notice goes live and verify the public URL before adding it to the listing. Confirm the applicable agreement and disclosure rules separately.
+**Next step:** Confirm the applicable agreement and disclosure rules before integrating the public URL into the Marketplace listing.
 
 ## Work Log
 
@@ -81,4 +81,4 @@ Separated preparation of public text from owner approval and final listing integ
 
 **Long disclosure draft (not approved):** “Agendo processes Markdown todos, user-entered task content, workspace paths/configuration, and scanner findings that may contain identifiers or personal data. Routine activation and todo refresh do not initiate scanner imports. Explicit scanner imports/refreshes—including calls made by a configured agent host—send repository/project, branch/revision, and operation-specific path/query data to GitHub, the user's SonarQube server, or FOSSA to retrieve findings; source submission was not identified in the reviewed retrieval paths. Explicit component source checks/updates request version metadata or files from the configured HTTPS source. Direct SonarQube/FOSSA tokens are stored in VS Code SecretStorage; CLI auth remains in the external CLI. The default-off MCP bridge, when enabled in application User Settings, exposes requested live workspace discovery/diagnostics to the configured local host, which may pass returned content to its selected model provider. Todos and snapshots remain in user-selected local roots until removed; Git history, remotes, backups, clipboard, editor/host logs, and service/provider retention are separate. Destinations and jurisdictions depend on configuration. No anonymization or fixed retention period is promised. The credential-forget command does not revoke a provider token or delete imported findings. See the linked notice for details.” 
 
-**Review status and unknowns:** No second-reader review, legal approval, owner contact/date, policy URL, or Marketplace listing render has been obtained. Latest Marketplace Agreement revision/date and any item 6 request were not independently confirmed in this task; the previous review cites the live agreement link but not a revision stamp. No public link or publication is claimed. The short/long drafts require owner validation and explicit comparison to all six §8(b)(iii) subitems before use.
+**Review status and unknowns:** The publisher verified the public policy URL and contact aliases. The technical second read is complete; legal approval and live Marketplace rendering have not been established. The latest Marketplace Agreement revision and any item 6 request remain unconfirmed. The short and long disclosure drafts still need comparison to the applicable §8(b)(iii) requirements before use.

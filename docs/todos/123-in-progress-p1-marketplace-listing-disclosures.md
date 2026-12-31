@@ -31,19 +31,29 @@ Run `npm run validate:assets`, `npm run package:vsix` and `npm run validate:asse
 - [x] Before/after matrix maps each 115 omission to accurate packaged wording, verified behavior change or justified non-applicability
 - [x] All executable installs, host launches, optional connections, automatic effects and scanner triggers are described with controls and paths
 - [ ] Both packaged fields are checked item by item against data disclosures; policy, notices, support and guide links work or blockers remain open
-- [ ] Archive digest and evidence are logged; approval, live rendering and publication are not inferred from local validation
+- [x] Archive digest and evidence are logged; approval, live rendering and publication are not inferred from local validation
 
 ## Resume Context
 
-**Current state:** In progress. README now covers the verified activation writes, optional user-level components, default-off local bridge, agent-host launch boundary, scanner MCP trigger, and credential/data-removal limits. The local 0.4.1 VSIX was rebuilt and validated for engineering evidence only; this is not a candidate/release authorization. Package description remains unchanged pending owner/legal guidance.
+**Current state:** The package description summarizes the optional data flows, and the README details when they occur, what is sent, and where to find the public privacy notice. Both were verified in the local 0.4.1 VSIX. Marketplace-side display and whether the short summary is sufficient are unconfirmed.
 
-**Next step:** Resolve 122/125 owner/legal questions, verify public link destinations and the exact package description rule, then conduct any candidate-scope work only after authorization.
+**Next step:** Confirm Marketplace-side acceptance of the description/README split when following up with Microsoft, and conduct candidate work once authorized.
 
 ## Work Log
 
+### 2026-12-30 - Disclosure added and verified in local package
+
+Updated `package.json.description` and added the README data-flow table and public privacy notice link. The README covers triggers, data categories, recipients, local retention and credential removal, destination variability, and lack of anonymization; the description is a summary and does not duplicate each detail. No additional Microsoft disclosure request is known, and the sufficiency of the split and Marketplace rendering remain unverified.
+
+`npm run package:vsix` and `npm run validate:assets -- .artifacts/agendo-0.4.1.vsix` passed. Inspected the 395-character summary in both packaged manifests without truncation and verified the disclosure and privacy URL in the packaged README. Local artifact SHA-256: `04bc3c209cf97223b74705861e4cf30661261f75c95e9341a4f1fe5aa5688b10`. No publication, submission, or outreach.
+
+### 2026-12-30 - Description placement checked
+
+The [Publisher Agreement](https://aka.ms/vsmarketplace-agreement) resolves to CDN revision `M283_20261213.2`, effective October 2026. Section 8(b)(iii) specifies both the package or extension description and the packaged README when the data-flow condition applies. The [VS Code manifest reference](https://code.visualstudio.com/api/references/extension-manifest) identifies `package.json.description` as the short description; local VSCE 3.6.2 copies it into `extension.vsixmanifest` and packages the README separately. No link-only exception or Marketplace-side length limit was established by these sources. The description has not been changed.
+
 ### 2026-12-30 - Contact update
 
-The owner selected GitHub Issues for public support and confirmed that both private contact addresses receive mail and send replies from the address originally contacted. Final wording and the live policy URL remain unverified.
+The owner selected GitHub Issues for public support, tested both contact aliases, and opened [the privacy notice](https://github.com/JakeRoxs/agendo/blob/main/PRIVACY.md) while signed out. The Marketplace listing has not been updated or verified.
 
 ### 2026-12-30 - Created
 
@@ -67,7 +77,7 @@ Reserved the final cross-feature listing pass for after the implementation tasks
 | Agent downstream model transmission | Draft notice and MCP guide distinguish local Agendo transport from host/provider processing. | Third-party host practices/jurisdictions remain unknown; avoid blanket no-sharing assertions. |
 | §8(b)(iii) items in package description and README | README now includes clear triggers/data/storage/recipients and points to details, but no approved public privacy URL. `package.json.description` remains the historical short product-purpose sentence. | **Open:** legal applicability, exact required fields and whether a link/reference fits description need owner/Microsoft guidance; a README link alone is not treated as satisfying description disclosure. |
 | Third-party notices | Root `THIRD-PARTY-NOTICES.txt` is generated and validated from bundle/license inputs; README License section links it. | Engineering notice inventory done in 119; legal clearance not claimed. |
-| Support/privacy links and exact package | Support `bugs.url` points to repository issues. No policy URL/contact approved. Current `package.json`, README badge, and locally built archive are all 0.4.1. | **Open:** public link destination/rendering and policy URL/contact remain unapproved. No version bump or release is proposed. |
+| Support/privacy links and exact package | Support `bugs.url` points to repository issues. The publisher verified the public policy URL and both contact aliases. Current `package.json`, README badge, and locally built archive are all 0.4.1. | **Open:** Marketplace link placement and rendering remain unverified. |
 
 No generated manifest, publisher ID, extension version, support field, or policy URL was changed. No release or external contact occurred. Local archive inspection confirmed packaged version 0.4.1, historical short description, support URL, README length/content, and notice inclusion; the VSIX integrity validator passed. Marketplace link resolution/rendering is not established by local file checks.
 
