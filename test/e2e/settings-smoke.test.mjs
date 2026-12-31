@@ -91,8 +91,6 @@ const INITIAL_INFO = {
     sessionsEnabled: true,
     mcpProblemsEnabled: true,
     skillUpdateCheck: true,
-    skillUpdateSource: '',
-    canvasUpdateSource: '',
   },
   defaults: {
     root: 'docs/todos',
@@ -162,8 +160,6 @@ const VSCODE_SETTING_SPECS = [
   { key: 'backloggedFolder', action: 'set-backlogged-folder', kind: 'text', value: 'later', field: ['workspace', 'backloggedFolder'] },
   { key: 'viewMode', action: 'set-view-mode', kind: 'enum', options: ['default', 'editor', 'preview', 'previewEditor', 'canvas'], field: ['viewOptions', 'viewMode'] },
   { key: 'gitignoreTodos', action: 'set-gitignored', kind: 'bool', field: ['workspace', 'gitignored'] },
-  { key: 'skillUpdateSource', action: 'set-skill-update-source', kind: 'text', value: 'https://skill.example.com', field: ['viewOptions', 'skillUpdateSource'] },
-  { key: 'canvasUpdateSource', action: 'set-canvas-update-source', kind: 'text', value: 'https://canvas.example.com', field: ['viewOptions', 'canvasUpdateSource'] },
   { key: 'canvas.showAskAgent', action: 'set-show-ask-agent', kind: 'bool', field: ['defaults', 'showAskAgent'] },
   { key: 'showDependencyNodes', action: 'set-show-dependency-nodes', kind: 'bool', field: ['viewOptions', 'showDependencyNodes'] },
   { key: 'sortByDate', action: 'set-sort-by-date', kind: 'bool', field: ['viewOptions', 'sortByDate'] },
@@ -304,12 +300,6 @@ describe('canvas settings browser smoke', () => {
         info.viewOptions[map[action]] = Boolean(value);
         break;
       }
-      case 'set-skill-update-source':
-        info.viewOptions.skillUpdateSource = String(value);
-        break;
-      case 'set-canvas-update-source':
-        info.viewOptions.canvasUpdateSource = String(value);
-        break;
       case 'set-backlogged-folder':
         info.workspace.backloggedFolder = String(value);
         break;

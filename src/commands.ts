@@ -58,8 +58,6 @@ export enum Command {
   SetDefaultPriority = "agendo.setDefault.priority",
   SetDefaultPreview = "agendo.setDefault.preview",
   EnableSkill = "agendo.enableSkill",
-  UpdateSkill = "agendo.updateSkill",
-  UpdateCanvas = "agendo.updateCanvas",
   ToggleSkillUpdateCheck = "agendo.toggleSkillUpdateCheck",
   ToggleSortDate = "agendo.toggleSortDate",
   SetGroupBy = "agendo.setGroupBy",

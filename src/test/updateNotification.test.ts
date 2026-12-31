@@ -153,7 +153,7 @@ suite("update notification suppression", () => {
     await promptForSkillUpdate(context, skill as unknown as SkillManager);
 
     assert.strictEqual(showInformationMessageCalls.length, 1);
-    assert.strictEqual(showInformationMessageCalls[0], "Agendo skill: installed v1.7.0; bundled v1.8.0 (included in this extension) is newer. GitHub/source has not been checked.");
+    assert.strictEqual(showInformationMessageCalls[0], "Agendo skill: installed v1.7.0; bundled v1.8.0 (included in this extension) is newer. Update the Agendo extension for a newer bundle.");
     assert.strictEqual(executeCommandCalls.length, 1);
     assert.strictEqual(executeCommandCalls[0], Command.ManageSkill);
     assert.strictEqual(await getNotifiedBundledVersion(context, SKILL_NOTIFIED_VERSION_KEY), "1.8.0");
@@ -190,7 +190,7 @@ suite("update notification suppression", () => {
     await promptForSkillUpdate(context, skill as unknown as SkillManager);
 
     assert.strictEqual(showInformationMessageCalls.length, 1);
-    assert.strictEqual(showInformationMessageCalls[0], "Agendo skill: installed v1.8.0; bundled v1.9.0 (included in this extension) is newer. GitHub/source has not been checked.");
+    assert.strictEqual(showInformationMessageCalls[0], "Agendo skill: installed v1.8.0; bundled v1.9.0 (included in this extension) is newer. Update the Agendo extension for a newer bundle.");
     assert.strictEqual(await getNotifiedBundledVersion(context, SKILL_NOTIFIED_VERSION_KEY), "1.9.0");
     show();
     execute();
@@ -266,7 +266,7 @@ suite("update notification suppression", () => {
     assert.strictEqual(showInformationMessageCalls.length, 1);
     assert.strictEqual(
       showInformationMessageCalls[0],
-      "Agendo canvas: installed v3.1.0; bundled v3.2.0 (included in this extension) is newer. GitHub/source has not been checked.",
+      "Agendo canvas: installed v3.1.0; bundled v3.2.0 (included in this extension) is newer. Update the Agendo extension for a newer bundle.",
     );
     assert.strictEqual(executeCommandCalls.length, 1);
     assert.strictEqual(executeCommandCalls[0], Command.ManageCanvas);
@@ -316,7 +316,7 @@ suite("update notification suppression", () => {
     assert.strictEqual(showInformationMessageCalls.length, 1);
     assert.strictEqual(
       showInformationMessageCalls[0],
-      "Agendo canvas: installed v3.1.0; bundled v3.2.0 (included in this extension) is newer. GitHub/source has not been checked.",
+      "Agendo canvas: installed v3.1.0; bundled v3.2.0 (included in this extension) is newer. Update the Agendo extension for a newer bundle.",
     );
 
     assert.strictEqual(await getNotifiedBundledVersion(context, SKILL_NOTIFIED_VERSION_KEY), "1.8.0");

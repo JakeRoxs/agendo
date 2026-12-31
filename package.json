@@ -421,16 +421,6 @@
         "icon": "$(cloud-download)"
       },
       {
-        "command": "agendo.updateSkill",
-        "title": "Install Agendo Skill from Configured Source",
-        "category": "Agendo"
-      },
-      {
-        "command": "agendo.updateCanvas",
-        "title": "Install Work Session Canvas from Configured Source",
-        "category": "Agendo"
-      },
-      {
         "command": "agendo.toggleSkillUpdateCheck",
         "title": "Toggle Skill and Canvas Update Notifications",
         "category": "Agendo",
@@ -856,16 +846,6 @@
           "default": true,
           "description": "When enabled, write a .gitignore into the todos root folder that ignores everything except the .gitignore itself and .agendo-config.json, so the config stays discoverable by search tools and the Agendo skill."
         },
-        "agendo.skillUpdateSource": {
-          "type": "string",
-          "default": "https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/skill",
-          "description": "HTTPS base URL for the explicit skill source check/install action. Install proceeds only when metadata and every payload file exactly match the extension bundle."
-        },
-        "agendo.canvasUpdateSource": {
-          "type": "string",
-          "default": "https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/canvas/agendo-work-session",
-          "description": "HTTPS base URL for the explicit canvas source check/install action. Install proceeds only when metadata and every payload file exactly match the extension bundle."
-        },
         "agendo.canvas.showAskAgent": {
           "type": "boolean",
           "scope": "application",
@@ -885,7 +865,7 @@
         "agendo.skillUpdateCheck": {
           "type": "boolean",
           "default": true,
-          "description": "Notify once per bundled version when a newer bundled Skill or Canvas version is still available after activation. Automatic local updates and explicit source checks are independent of this setting."
+          "description": "Notify once per bundled version when a newer bundled Skill or Canvas version is still available after activation. Automatic local updates are independent of this setting; newer versions arrive with an Agendo extension update."
         },
         "agendo.sortByDate": {
           "type": "boolean",

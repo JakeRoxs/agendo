@@ -2983,51 +2983,41 @@ async function promptAccomplishmentsFilter(): Promise<AccomplishmentsFilter> {
   return filter;
 }
 
-/** Explicit install/update target shared by the skill and canvas managers. */
+/** Explicit install target shared by the skill and canvas managers. */
 interface ExplicitComponentSpec {
   name: string;
-  manager: Pick<SkillManager, "getStatus" | "install" | "updateFromSource">;
+  manager: Pick<SkillManager, "getStatus" | "install">;
   installCommand: Command;
-  updateCommand: Command;
   installingKey: string;
-  updatingKey: string;
   /** Present for the user-level canvas, whose files may be executable by Copilot. */
   installPath?: () => string;
 }
 
 /**
- * Single code path behind the explicit install/update commands. The bundled
- * action replaces the installed copy with extension-bundled bytes and never
- * checks the remote source. The source action re-checks the configured source,
- * then compares every fetched byte with the local bundle before writing.
- * Both refresh the status panel after a successful mutation and report the
- * outcome with identical wording.
+ * Single code path behind the explicit install commands. It replaces the
+ * installed copy with extension-bundled bytes and never contacts a remote
+ * source. The status panel refreshes after a successful mutation and reports
+ * the outcome.
  */
 async function runExplicitComponent(
   spec: ExplicitComponentSpec,
-  action: "bundled" | "source",
   busy: BusyIndicator,
 ): Promise<void> {
-  const fromSource = action === "source";
   try {
-    if (!await confirmBundledComponentInstall(spec, fromSource)) return;
-    const previous = await spec.manager.getStatus(fromSource);
-    if (fromSource && previous.sourceError) throw new Error(previous.sourceError);
-    await installOrUpdateComponent(spec, fromSource, busy);
+    if (!await confirmBundledComponentInstall(spec)) return;
+    const previous = await spec.manager.getStatus();
+    await installComponent(spec, busy);
     const next = await spec.manager.getStatus();
-    showComponentInstallResult(spec, fromSource, previous, next);
+    showComponentInstallResult(spec, previous, next);
   } catch (error) {
-    vscode.window.showErrorMessage(
-      `Failed to ${fromSource ? "update" : "install"} ${spec.name}: ${error}`,
-    );
+    vscode.window.showErrorMessage(`Failed to install ${spec.name}: ${error}`);
   }
 }
 
 async function confirmBundledComponentInstall(
   spec: ExplicitComponentSpec,
-  fromSource: boolean,
 ): Promise<boolean> {
-  if (fromSource || !spec.installPath) return true;
+  if (!spec.installPath) return true;
   const destination = spec.installPath();
   const confirmed = await vscode.window.showWarningMessage(
     `Install the bundled Agendo ${spec.name} canvas to:\n${destination}\n\nCopilot may execute files in this folder. This install replaces matching files already there. It does not install the canvas inside VS Code; the internal viewer works without it.`,
@@ -3037,35 +3027,27 @@ async function confirmBundledComponentInstall(
   return confirmed === "Install canvas";
 }
 
-async function installOrUpdateComponent(
+async function installComponent(
   spec: ExplicitComponentSpec,
-  fromSource: boolean,
   busy: BusyIndicator,
 ): Promise<void> {
   await busy.run(
-    `${fromSource ? "Updating" : "Installing"} ${spec.name}…`,
+    `Installing ${spec.name}…`,
     async () => {
-      if (fromSource) await spec.manager.updateFromSource();
-      else await spec.manager.install();
+      await spec.manager.install();
     },
-    fromSource ? spec.updatingKey : spec.installingKey,
+    spec.installingKey,
   );
 }
 
 function showComponentInstallResult(
   spec: ExplicitComponentSpec,
-  fromSource: boolean,
   previous: SkillStatus,
   next: SkillStatus,
 ): void {
-  const replaced = previous.installedVersion &&
-    (fromSource ? next.installedVersion : true);
-  const available = fromSource
-    ? next.installedVersion
-    : (next.bundledVersion ?? previous.bundledVersion);
-  const detail = fromSource
-    ? `verified source v${available ?? "?"}`
-    : `bundled v${available ?? "?"} (included in this extension)`;
+  const replaced = Boolean(previous.installedVersion);
+  const available = next.bundledVersion ?? previous.bundledVersion;
+  const detail = `bundled v${available ?? "?"} (included in this extension)`;
   const message = replaced
     ? `Agendo ${spec.name} replaced: installed v${previous.installedVersion} → ${detail}.`
     : `Agendo ${spec.name} installed: ${detail}.`;
@@ -3073,23 +3055,6 @@ function showComponentInstallResult(
 }
 
 type ManagedComponent = "skill" | "canvas";
-type ComponentMenuAction = "bundle" | "check" | "source";
-
-async function checkComponentSource(
-  component: ManagedComponent,
-  manager: Pick<SkillManager, "getStatus">,
-): Promise<void> {
-  const status = await manager.getStatus(true);
-  if (status.sourceError || !status.sourceVersion) {
-    await vscode.window.showWarningMessage(
-      `${component} source version unavailable; no files were changed.`,
-    );
-    return;
-  }
-  await vscode.window.showInformationMessage(
-    `${component} configured source reports v${status.sourceVersion}; no files were changed.`,
-  );
-}
 
 async function showComponentManager(
   component: ManagedComponent,
@@ -3099,42 +3064,26 @@ async function showComponentManager(
   const installed = status.installed
     ? `v${status.installedVersion ?? "unknown"}`
     : "not installed";
-  const sourceLabel = status.sourceVersion ? `v${status.sourceVersion}` : "not checked";
-  const sourceDetail =
-    status.sourceError ||
-    (status.sourceVersion
-      ? versionRelationship(status.installedVersion, status.sourceVersion)
-      : "Choose this item to check the configured source; no files are written");
-  const picked: (vscode.QuickPickItem & { action: ComponentMenuAction }) | undefined =
+  const picked: (vscode.QuickPickItem & { action: "bundle" }) | undefined =
     await vscode.window.showQuickPick(
       [
         {
           label: `Install bundled version v${status.bundledVersion ?? "unknown"}`,
-          detail: `${versionRelationship(status.installedVersion, status.bundledVersion)}; includes extension defaults`,
+          detail: `${versionRelationship(status.installedVersion, status.bundledVersion)}; included in this extension`,
           action: "bundle",
-        },
-        { label: "Check configured source", detail: sourceDetail, action: "check" },
-        {
-          label: `Install from configured source (${sourceLabel})`,
-          detail: "Every fetched file must exactly match the extension bundle before writing",
-          action: "source",
         },
       ],
       {
-        title: `Agendo ${component}: installed ${installed} | bundled v${status.bundledVersion ?? "?"} | source ${sourceLabel}`,
-        placeHolder: "Choose an action",
+        title: `Agendo ${component}: installed ${installed} | bundled v${status.bundledVersion ?? "?"}`,
+        placeHolder: "Newer versions arrive with an Agendo extension update",
       },
     );
   if (!picked) return;
-  if (picked.action === "check") {
-    await checkComponentSource(component, manager);
-    return;
-  }
   const commands = {
-    skill: { bundle: Command.EnableSkill, source: Command.UpdateSkill },
-    canvas: { bundle: Command.InstallCanvas, source: Command.UpdateCanvas },
+    skill: Command.EnableSkill,
+    canvas: Command.InstallCanvas,
   } as const;
-  await vscode.commands.executeCommand(commands[component][picked.action]);
+  await vscode.commands.executeCommand(commands[component]);
 }
 
 function registerSkillCommands(
@@ -3151,7 +3100,7 @@ function registerSkillCommands(
       await busy.run(
         "Checking skill and canvas versions",
         async () => {
-          const results = await Promise.allSettled([skill.getStatus(true), canvas.getStatus(true)]);
+          const results = await Promise.allSettled([skill.getStatus(), canvas.getStatus()]);
           let updates = 0;
           let uncertain = false;
           const details = results.map((result, index) => {
@@ -3163,27 +3112,21 @@ function registerSkillCommands(
             const status = result.value;
             if (!status.installed) return `${name}: not installed`;
             // Malformed metadata is never proof of an available update.
-            const available = [status.bundledVersion, status.sourceVersion].some(
-              (version) =>
-                isValidComponentVersion(version) &&
-                isValidComponentVersion(status.installedVersion) &&
-                compareVersions(version, status.installedVersion) > 0,
-            );
+            const available =
+              isValidComponentVersion(status.bundledVersion) &&
+              isValidComponentVersion(status.installedVersion) &&
+              compareVersions(status.bundledVersion, status.installedVersion) > 0;
             if (available) updates++;
             if (
-              status.sourceError ||
               !isValidComponentVersion(status.installedVersion) ||
               !isValidComponentVersion(status.bundledVersion)
             )
               uncertain = true;
-            const sourceDetail = status.sourceVersion
-              ? `v${status.sourceVersion} (${versionRelationship(status.installedVersion, status.sourceVersion)})`
-              : "unavailable";
-            return `${name}: installed v${status.installedVersion ?? "unknown"}; bundled v${status.bundledVersion ?? "unknown"} (${versionRelationship(status.installedVersion, status.bundledVersion)}); source ${sourceDetail}`;
+            return `${name}: installed v${status.installedVersion ?? "unknown"}; bundled v${status.bundledVersion ?? "unknown"} (${versionRelationship(status.installedVersion, status.bundledVersion)})`;
           });
           const updateMessage = updates
-            ? `${updates} component(s) have newer versions available.`
-            : "No newer versions found among checked versions.";
+            ? `${updates} component(s) have a newer bundled version available.`
+            : "No newer bundled versions found.";
           const uncertainMessage = uncertain ? "Some versions could not be checked. " : "";
           const summary = `${updateMessage} ${uncertainMessage}${details.join(". ")}. No files were installed.`;
           if (uncertain) await vscode.window.showWarningMessage(summary);
@@ -3207,27 +3150,18 @@ function registerSkillCommands(
       name: "skill",
       manager: skill,
       installCommand: Command.EnableSkill,
-      updateCommand: Command.UpdateSkill,
       installingKey: "agendo.skillInstalling",
-      updatingKey: "agendo.skillUpdating",
     },
     {
       name: "canvas",
       manager: canvas,
       installCommand: Command.InstallCanvas,
-      updateCommand: Command.UpdateCanvas,
       installingKey: "agendo.canvasInstalling",
-      updatingKey: "agendo.canvasUpdating",
       installPath: () => canvas.getInstallPath(),
     },
   ];
   for (const spec of specs) {
-    register(spec.installCommand, () =>
-      runExplicitComponent(spec, "bundled", busy),
-    );
-    register(spec.updateCommand, () =>
-      runExplicitComponent(spec, "source", busy),
-    );
+    register(spec.installCommand, () => runExplicitComponent(spec, busy));
   }
   register(Command.ToggleSkillUpdateCheck, async () => {
     const config = vscode.workspace.getConfiguration(Settings.Identifier);

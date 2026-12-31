@@ -1,14 +1,7 @@
-import * as https from "node:https";
 import * as os from "node:os";
 import * as vscode from "vscode";
-import { get, Settings } from "../configuration";
 import { out } from "../output";
-import {
-  checkSourceVersion,
-  isValidComponentVersion,
-  shouldInstallBundled,
-  type SourceVersion,
-} from "./componentVersions";
+import { shouldInstallBundled } from "./componentVersions";
 import { readText } from "./fileSystem";
 
 export { compareVersions } from "./componentVersions";
@@ -66,7 +59,7 @@ async function listPayloadFiles(root: vscode.Uri): Promise<string[]> {
 }
 
 /** Result of comparing the bundled skill against the installed one. */
-export interface SkillStatus extends SourceVersion {
+export interface SkillStatus {
   installed: boolean;
   installedVersion?: string;
   bundledVersion?: string;
@@ -75,15 +68,12 @@ export interface SkillStatus extends SourceVersion {
 
 /**
  * Installs and updates the bundled `agendo` skill into the user's agent
- * skills directory (`~/.agents/skills/agendo/`), and can refresh it from a
- * configurable GitHub raw source.
+ * skills directory (`~/.agents/skills/agendo/`). Delivery is bundle-only: the
+ * bytes come from the extension's own resources and never from a remote
+ * source.
  */
 export class SkillManager {
-  private sourceStatus?: SourceVersion;
-  constructor(
-    private readonly extensionUri: vscode.Uri,
-    private readonly fetchSourceText: typeof fetchText = fetchText,
-  ) {}
+  constructor(private readonly extensionUri: vscode.Uri) {}
 
   /** URI of the skill assets bundled inside the extension. */
   private get bundledDir(): vscode.Uri {
@@ -158,13 +148,10 @@ export class SkillManager {
   }
 
   /** Compare bundled vs installed versions. */
-  async getStatus(checkSource = false): Promise<SkillStatus> {
+  async getStatus(): Promise<SkillStatus> {
     const installed = await this.isInstalled();
     const bundledVersion = await this.readVersion(this.bundledDir);
     const installedVersion = installed ? await this.readVersion(this.installDir) : undefined;
-    const sourceUrl = (get<string>(Settings.SkillUpdateSource) || "").trim();
-    if (checkSource)
-      this.sourceStatus = await checkSourceVersion(sourceUrl, SKILL_META_FILE, fetchText);
     // A bundle missing its entry point cannot be installed, so it must not be
     // advertised as an available update even when its metadata looks newer.
     const bundledEntryPointPresent = await this.hasBundledEntryPoint();
@@ -180,7 +167,6 @@ export class SkillManager {
           hasCopy: installed,
           installMissing: false,
         }),
-      ...(this.sourceStatus?.sourceUrl === sourceUrl ? this.sourceStatus : { sourceUrl }),
     };
   }
 
@@ -217,75 +203,6 @@ export class SkillManager {
     );
     await this.copyInto(this.installDir, SKILL_META_FILE);
     out`Installed agendo skill to ${this.installDir.fsPath}`;
-  }
-
-  /**
-   * Refresh the installed skill from the configured GitHub raw source. The
-   * source is expected to mirror the bundled payload under a raw base URL;
-   * the file list is discovered from the local bundle rather than hardcoded,
-   * so a reference added after the last release still installs.
-   */
-  async updateFromSource(): Promise<void> {
-    const base = (get<string>(Settings.SkillUpdateSource) || "").trim();
-    if (!base) {
-      throw new Error("No skill update source configured (agendo.skillUpdateSource).");
-    }
-    const baseUrl = stripTrailingSlashes(base);
-    const bundledMetaText = await readText(vscode.Uri.joinPath(this.bundledDir, SKILL_META_FILE));
-    const bundledMeta = JSON.parse(bundledMetaText);
-    const sourceMetaText = await this.fetchSourceText(`${baseUrl}/${SKILL_META_FILE}`);
-    const sourceMeta = JSON.parse(sourceMetaText);
-    // Both sides must be well-formed component versions before equality is
-    // meaningful; raw string equality would let two malformed versions pass.
-    if (
-      !isValidComponentVersion(bundledMeta.version) ||
-      !isValidComponentVersion(sourceMeta.version) ||
-      sourceMeta.version !== bundledMeta.version
-    ) {
-      throw new Error(
-        `Skill source version ${String(sourceMeta.version)} does not match bundled version ${String(bundledMeta.version)}; refusing a partial or mismatched update.`,
-      );
-    }
-    if (sourceMetaText !== bundledMetaText) {
-      throw new Error("Skill source metadata differs from the bundled file; refusing update.");
-    }
-    const payload = await this.payload();
-    const files = await Promise.all(
-      payload.map(async (relative) => {
-        const [body, bundledBytes] = await Promise.all([
-          this.fetchSourceText(`${baseUrl}/${relative}`),
-          vscode.workspace.fs.readFile(vscode.Uri.joinPath(this.bundledDir, ...relative.split("/"))),
-        ]);
-        const sourceBytes = Buffer.from(body, "utf8");
-        if (!sourceBytes.equals(bundledBytes)) {
-          throw new Error(`Skill source payload differs from bundled file ${relative}; refusing update.`);
-        }
-        return { relative, bundledBytes };
-      }),
-    );
-    const dir = this.installDir;
-    await vscode.workspace.fs.createDirectory(dir);
-    for (const { relative, bundledBytes } of files) {
-      const parts = relative.split("/");
-      if (parts.length > 1) {
-        await vscode.workspace.fs.createDirectory(
-          vscode.Uri.joinPath(dir, ...parts.slice(0, -1)),
-        );
-      }
-      await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, ...parts), bundledBytes);
-    }
-    await this.pruneObsoletePayload(dir, payload);
-    await vscode.workspace.fs.writeFile(
-      vscode.Uri.joinPath(dir, SKILL_PAYLOAD_MANIFEST),
-      Buffer.from(JSON.stringify(payload, null, 2), "utf8"),
-    );
-    // Write the bundle's own metadata bytes after requiring an exact source
-    // match, so the installed copy stays tied to the extension release.
-    await vscode.workspace.fs.writeFile(
-      vscode.Uri.joinPath(dir, SKILL_META_FILE),
-      Buffer.from(bundledMetaText, "utf8"),
-    );
-    out`Updated agendo skill after verifying the configured source against the bundled files`;
   }
 
   /**
@@ -383,54 +300,4 @@ function isSafePayloadPath(value: unknown): value is string {
     !value.startsWith("/") &&
     value.split("/").every((part) => part.length > 0 && part !== "." && part !== ".." && !part.startsWith("."))
   );
-}
-
-/** Remove any trailing '/' characters without regex backtracking. */
-function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charAt(end - 1) === "/") {
-    end--;
-  }
-  return value.slice(0, end);
-}
-
-/** Fetch a bounded HTTPS response, following at most three redirects. */
-export function fetchText(url: string, redirects = 3): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
-      reject(new Error("Component sources must use HTTPS without URL credentials"));
-      return;
-    }
-    const request = https
-      .get(url, (res) => {
-        const status = res.statusCode ?? 0;
-        if (status >= 300 && status < 400 && res.headers.location && redirects > 0) {
-          res.resume();
-          resolve(fetchText(new URL(res.headers.location, url).toString(), redirects - 1));
-          return;
-        }
-        if (status < 200 || status >= 300) {
-          res.resume();
-          reject(new Error(`Component source request failed with status ${status}`));
-          return;
-        }
-        const chunks: Buffer[] = [];
-        let size = 0;
-        res.on("data", (chunk) => {
-          size += Buffer.byteLength(chunk);
-          if (size > 5_000_000) {
-            res.destroy(new Error("Component source response exceeds size limit"));
-          } else {
-            chunks.push(Buffer.from(chunk));
-          }
-        });
-        res.on("error", reject);
-        res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-      })
-      .on("error", reject);
-    request.setTimeout(15_000, () =>
-      request.destroy(new Error("Component source request timed out")),
-    );
-  });
 }

@@ -27,8 +27,6 @@ const SETTING_SCOPE_MIRROR = [
   { action: 'set-sessions-enabled', key: 'agendo.sessions.enabled', scope: 'window', label: 'Enable session capture, recap, and archiving' },
   { action: 'set-mcp-problems-enabled', key: 'agendo.mcp.problems.enabled', scope: 'window', label: 'Enable MCP VS Code diagnostics tool' },
   { action: 'set-skill-update-check', key: 'agendo.skillUpdateCheck', scope: 'window', label: 'Notify about bundled Skill and Canvas updates' },
-  { action: 'set-skill-update-source', key: 'agendo.skillUpdateSource', scope: 'window', label: 'Skill update source' },
-  { action: 'set-canvas-update-source', key: 'agendo.canvasUpdateSource', scope: 'window', label: 'Canvas update source' },
   { action: 'set-section-order', key: 'agendo.canvas.sectionOrder', scope: 'window', label: 'Canvas section order' },
   { action: 'set-root', key: 'agendo.root', scope: 'window', label: 'Root folder' },
   { action: 'set-gitignored', key: 'agendo.gitignoreTodos', scope: 'window', label: 'Gitignore todo files' },
@@ -350,9 +348,9 @@ function boardSettingsNote() {
 /**
  * One component (skill or canvas) in the settings page. Status comes from the
  * normalized server contract: `known` gates explicit unknown state, and the
- * availability flags drive the bundled/source update actions without any
- * client-side version comparison. The summary line states the overall status
- * in human-readable form; the list below keeps the version details.
+ * availability flag drives the bundled update action without any client-side
+ * version comparison. The summary line states the overall status in
+ * human-readable form; the list below keeps the version details.
  */
 function componentSection(name, title, status) {
   const known = Boolean(status) && status.known !== false;
@@ -361,9 +359,6 @@ function componentSection(name, title, status) {
   if (known && installed) installedText = `v${status.installedVersion ?? '?'}`;
   else if (known) installedText = 'not installed';
   const bundledText = status?.bundledVersion ? `v${status.bundledVersion}` : '?';
-  const sourceText = status?.sourceVersion ? `v${status.sourceVersion}` : 'not checked';
-  const sourceUrl = status?.sourceUrl || 'not configured';
-  const sourceError = status?.sourceError || '';
 
   const actions = componentActions(name, status);
 
@@ -373,8 +368,6 @@ function componentSection(name, title, status) {
     <dl>
       <dt>Installed</dt><dd>${escapeHtml(installedText)}</dd>
       <dt>Bundled (in extension)</dt><dd>${escapeHtml(bundledText)}</dd>
-      <dt>Configured source</dt><dd>${escapeHtml(sourceUrl)}</dd>
-      <dt>Source version</dt><dd>${escapeHtml(sourceText)}${sourceError ? ` — ${escapeHtml(sourceError)}` : ''}</dd>
     </dl>
     <div class="settings-actions">${actions.join('')}</div>
   </section>`;
@@ -383,8 +376,8 @@ function componentSection(name, title, status) {
 /**
  * Human-readable status summary derived only from the server's normalized
  * flags — never a client-side version comparison. Distinguishes unknown,
- * bundled update available, source update available, up to date, and not
- * installed; the configured-source state is left to the detail list.
+ * bundled update available, and up to date; newer versions arrive with an
+ * Agendo extension update.
  */
 function componentStatusText(status) {
   if (!status || status.known === false) {
@@ -393,21 +386,14 @@ function componentStatusText(status) {
   if (status.bundledUpdateAvailable) {
     return `Update available: bundled v${status.bundledVersion} is newer than installed v${status.installedVersion}.`;
   }
-  if (status.sourceUpdateAvailable) {
-    return `Update available from your configured source: v${status.sourceVersion ?? '?'}.`;
-  }
   if (status.installed === true) {
-    let sourceStatus = ' No update source is configured.';
-    if (status.sourceUrl && status.sourceError) sourceStatus = ' The configured source could not be checked.';
-    else if (status.sourceUrl && status.sourceVersion) sourceStatus = ' No newer checked source version is available.';
-    else if (status.sourceUrl) sourceStatus = ' The configured source has not been checked.';
-    return `Bundled version is current — installed v${status.installedVersion ?? '?'}.${sourceStatus}`;
+    return `Bundled version is current — installed v${status.installedVersion ?? '?'}; newer versions arrive with an Agendo extension update.`;
   }
   return 'Not installed.';
 }
 
 function componentActions(name, status) {
-  const actions = [`<a href="#" data-action="check-source" data-component="${name}">Check for updates</a>`];
+  const actions = [`<a href="#" data-action="check-components" data-component="${name}">Check for updates</a>`];
   const installed = status?.installed === true;
   if (status?.bundledVersion) {
     const version = ` v${status.bundledVersion}`;
@@ -416,13 +402,6 @@ function componentActions(name, status) {
     else if (installed) label = `Reinstall bundled${version}`;
     else label = `Install bundled${version}`;
     actions.push(`<a href="#" data-action="install-bundled" data-component="${name}">${label}</a>`);
-  }
-  if (status?.sourceUrl || status?.sourceUpdateAvailable) {
-    let label;
-    if (status.sourceUpdateAvailable) label = `Update from source v${status.sourceVersion ?? '?'}`;
-    else if (installed) label = 'Reinstall from source';
-    else label = 'Install from source';
-    actions.push(`<a href="#" data-action="install-source" data-component="${name}">${label}</a>`);
   }
   return actions;
 }
@@ -480,8 +459,7 @@ export function renderSettingsPage(info) {
     ${checkbox('Enable session capture, recap, and archiving', 'set-sessions-enabled', preferences.sessionsEnabled ?? true, 'window')}
     ${checkbox('Enable MCP VS Code diagnostics tool', 'set-mcp-problems-enabled', preferences.mcpProblemsEnabled ?? true, 'window')}
     ${checkbox('Notify about bundled Skill and Canvas updates in this workspace', 'set-skill-update-check', preferences.skillUpdateCheck ?? true, 'window')}
-    ${text('Skill update source', 'set-skill-update-source', preferences.skillUpdateSource ?? info.skill?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates', 'window')}
-    ${text('Canvas update source', 'set-canvas-update-source', preferences.canvasUpdateSource ?? info.canvas?.sourceUrl ?? '', 'HTTPS base URL; changing it does not check or install updates', 'window')}
+    <p class="settings-hint">Skill and Canvas updates ship with the Agendo extension. Update the extension to get a newer bundled version.</p>
     <p class="settings-hint">Canvas section order is edited from the todo page's section reorder controls, not here.</p>`;
 
   const workspaceSection = settingsOnly ? '' : `

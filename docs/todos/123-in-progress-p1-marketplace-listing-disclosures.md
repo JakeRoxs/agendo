@@ -4,7 +4,7 @@ priority: p1
 issue_id: "123"
 group: "Marketplace remediation"
 tags: [marketplace, listing, documentation]
-dependencies: ["117", "118", "119", "120", "121", "122"]
+dependencies: ["117", "118", "119", "120", "121", "122", "129"]
 ---
 
 # Align the packaged description, README and guides with final behavior
@@ -16,7 +16,7 @@ Completed 115 compares the exact 0.4.0 listing with implementation. Its proposed
 ## Recommended Action
 
 1. Read the six dependency outcomes, including cancelled work, then rerun the feature/trigger matrix against current `src/extension.ts`, `src/commandRegistration.ts`, component managers, `src/mcp/` and settings contributions. Reconcile 122's draft policy with the actual defaults. Check `README.md`, `package.json`, `docs/{configuration,skill,mcp,mcp-reference,code-scanning}.md` and bundled skill references for contradictions.
-2. In getting started, distinguish VS Code's internal views from optional user-level installs. Name `~/.copilot/extensions/agendo-work-session/` and `~/.agents/skills/agendo/`, responsible host, install prompt, upgrade/repair, source checks, migration, preservation and removal. Explain actual startup writes, workspace `.agendo-config.json` and conditional `.gitignore` changes. Use the final behavior from 117/118, not blanket promises.
+2. In getting started, distinguish VS Code's internal views from optional user-level installs. Name `~/.copilot/extensions/agendo-work-session/` and `~/.agents/skills/agendo/`, responsible host, install prompt, bundled upgrade/repair, preservation and removal. Do not describe configured-source checks or migration for retired settings/commands. Explain actual startup writes, workspace `.agendo-config.json` and conditional `.gitignore` changes. Use the final behavior from 117/118/128/129, not blanket promises.
 3. Explain when Agendo copies its Node server, when a local socket/pipe and discovery records exist, and how to disable them. The configured agent host launches Node. Describe tool read/write scope, diagnostic exposure, filesystem-only use and host-controlled approvals/model sharing. Include the actual setting keys and steps to verify the off state.
 4. Replace vague “refresh an existing scanner import” text with the saved configuration, workspace trust and credential preconditions. State that a host tool can initiate third-party requests without an additional Agendo prompt where still true. Distinguish Git branch/remote discovery, GitHub CLI and Sonar CLI from direct HTTP calls. Include the token removal instructions from 121 and the notice reference from 119.
 5. Integrate accurate English data disclosures in **both** `package.json` description and README. Check all §8(b)(iii) items against 122, including extra details if requested, and link the approved policy separately. If the description field cannot accommodate required content, record the actual constraint and request owner/Microsoft guidance via 125. Do not silently rely on a link, truncate text or claim no personal data. Keep product purpose clear.

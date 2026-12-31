@@ -38,8 +38,8 @@ Regular todos and each scanner source use independent ID sequences. `003`, `cql-
   copy
 - If your host reports a missing skill file, the installed copy may be corrupt; reinstall from the
   panel rather than editing files by hand
-- Version mismatch: the panel shows installed, bundled, and configured-source versions. Install the
-  bundled version to align with the extension, or accept that your configured source may lag behind
+- Version mismatch: the panel shows installed and bundled versions. Install the bundled version to
+  align with the extension; a newer bundled version arrives with a later Agendo extension update
 
 ## MCP server issues
 
@@ -88,4 +88,4 @@ Regular todos and each scanner source use independent ID sequences. `003`, `cql-
 
 `agendo.skillUpdateCheck` controls notifications, not installation. See
 [Skill and canvas updates](configuration.md#skill-and-canvas-updates) for when each component
-updates automatically and when a source install is available.
+updates automatically and how to install a newer bundled version.

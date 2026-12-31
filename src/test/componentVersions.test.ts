@@ -5,22 +5,13 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as vscode from "vscode";
 import { CanvasManager } from "../todos/canvasManager";
-import {
-  checkSourceVersion,
-  compareVersions,
-  versionRelationship,
-} from "../todos/componentVersions";
-import { fetchText } from "../todos/skillManager";
+import { compareVersions, versionRelationship } from "../todos/componentVersions";
 
 const importModule = new Function("url", "return import(url)") as (
   url: string,
 ) => Promise<Record<string, unknown>>;
 
 suite("Component version comparison", () => {
-  test("component downloads reject non-HTTPS and credential URLs before connecting", async () => {
-    await assert.rejects(fetchText("http://example.com/file"), /HTTPS/);
-    await assert.rejects(fetchText("https://user:pass@example.com/file"), /credentials/);
-  });
   test("compareVersions handles older, newer, and equal versions", () => {
     assert.ok(compareVersions("1.0.0", "2.0.0") < 0);
     assert.ok(compareVersions("2.0.0", "1.0.0") > 0);
@@ -46,36 +37,6 @@ suite("Component version comparison", () => {
     assert.strictEqual(compareVersions("1.0.0+build.1", "1.0.0+build.2"), 0);
   });
 
-  test("checkSourceVersion returns source version from valid metadata", async () => {
-    const fetch = async () => JSON.stringify({ version: "2.1.0" });
-    const result = await checkSourceVersion("https://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, "2.1.0");
-    assert.strictEqual(result.sourceUrl, "https://example.com/skill");
-  });
-
-  test("checkSourceVersion rejects invalid JSON", async () => {
-    const fetch = async () => "not json";
-    const result = await checkSourceVersion("https://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, undefined);
-    assert.ok(result.sourceError);
-  });
-
-  test("checkSourceVersion rejects invalid version string", async () => {
-    const fetch = async () => JSON.stringify({ version: "latest" });
-    const result = await checkSourceVersion("https://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, undefined);
-    assert.ok(result.sourceError);
-  });
-
-  test("checkSourceVersion rejects network failures", async () => {
-    const fetch = async () => {
-      throw new Error("connection refused");
-    };
-    const result = await checkSourceVersion("https://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, undefined);
-    assert.ok(result.sourceError);
-  });
-
   test("compareVersions prerelease comparison edge cases", () => {
     assert.strictEqual(compareVersions("1.0.0-rc.1", "1.0.0-rc.1"), 0);
     assert.ok(compareVersions("1.0.0-rc.1", "1.0.0-rc.2") < 0);
@@ -88,73 +49,6 @@ suite("Component version comparison", () => {
     assert.ok(compareVersions("1.0.0-rc.1", "1.0.0-1.0") > 0);
     assert.strictEqual(compareVersions("1.0.0+build.1", "1.0.0+build.2"), 0);
     assert.strictEqual(compareVersions("1.0.0+local", "1.0.0+source"), 0);
-  });
-
-  test("checkSourceVersion rejects long malformed version strings", async () => {
-    const longInvalid = `1.2.3-${"a".repeat(10000)}!`;
-    const fetch = async () => JSON.stringify({ version: longInvalid });
-    const result = await checkSourceVersion("https://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, undefined);
-    assert.ok(result.sourceError);
-  });
-
-  test("checkSourceVersion preserves permissive prerelease identifier validation", async () => {
-    const version = `1.2.3-${".".repeat(5000)}`;
-    const fetch = async () => JSON.stringify({ version });
-    const result = await checkSourceVersion("https://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, version);
-  });
-
-  test("checkSourceVersion trims long trailing slash runs without changing URL contents", async () => {
-    const requested: string[] = [];
-    const fetch = async (url: string) => {
-      requested.push(url);
-      return JSON.stringify({ version: "1.2.3" });
-    };
-    const source = "https://example.com/skill";
-    const result = await checkSourceVersion(
-      `${source}${"/".repeat(20000)}`,
-      ".skill-meta.json",
-      fetch,
-    );
-    assert.strictEqual(result.sourceVersion, "1.2.3");
-    assert.deepStrictEqual(requested, [`${source}/.skill-meta.json`]);
-    const invalid = await checkSourceVersion("/".repeat(20000), ".skill-meta.json", fetch);
-    assert.ok(invalid.sourceError);
-    assert.strictEqual(requested.length, 1);
-  });
-
-  test("checkSourceVersion accepts long valid version", async () => {
-    const longValid = `1.2.3-${"abc".repeat(1000)}+build.1`;
-    const fetch = async () => JSON.stringify({ version: longValid });
-    const result = await checkSourceVersion("https://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, longValid);
-    assert.strictEqual(result.sourceUrl, "https://example.com/skill");
-  });
-
-  test("checkSourceVersion rejects empty source URL", async () => {
-    const fetch = async () => JSON.stringify({ version: "1.0.0" });
-    const result = await checkSourceVersion("", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, undefined);
-    assert.ok(result.sourceError);
-  });
-
-  test("checkSourceVersion rejects http URLs", async () => {
-    const fetch = async () => JSON.stringify({ version: "1.0.0" });
-    const result = await checkSourceVersion("http://example.com/skill", ".skill-meta.json", fetch);
-    assert.strictEqual(result.sourceVersion, undefined);
-    assert.ok(result.sourceError);
-  });
-
-  test("checkSourceVersion rejects URLs with credentials", async () => {
-    const fetch = async () => JSON.stringify({ version: "1.0.0" });
-    const result = await checkSourceVersion(
-      "https://user:pass@example.com/skill",
-      ".skill-meta.json",
-      fetch,
-    );
-    assert.strictEqual(result.sourceVersion, undefined);
-    assert.ok(result.sourceError);
   });
 });
 
@@ -196,106 +90,6 @@ suite("CanvasManager local status", () => {
       delete process.env.COPILOT_HOME;
     }
     fs.rmSync(fixtureDir, { recursive: true, force: true });
-  });
-
-  test("canvas source update rejects a mismatched source version before fetching payload", async () => {
-    const requested: string[] = [];
-    const manager = new CanvasManager(
-      vscode.Uri.file(path.join(fixtureDir, "bundled")),
-      async (url) => {
-        requested.push(url);
-        return JSON.stringify({ version: "2.0.0" });
-      },
-    );
-
-    await assert.rejects(manager.updateFromSource(), /does not match bundled version/);
-    assert.strictEqual(requested.length, 1, "only source metadata should be fetched");
-    assert.strictEqual(
-      fs.existsSync(installDir()),
-      false,
-      "mismatch must not create install files",
-    );
-  });
-
-  test("canvas source update rejects malformed matching source metadata", async () => {
-    const requested: string[] = [];
-    const manager = new CanvasManager(
-      vscode.Uri.file(path.join(fixtureDir, "bundled")),
-      async (url) => {
-        requested.push(url);
-        return JSON.stringify({ version: "not-a-version" });
-      },
-    );
-
-    await assert.rejects(manager.updateFromSource(), /does not match bundled version/);
-    assert.strictEqual(requested.length, 1, "invalid metadata must stop before payload fetches");
-    assert.strictEqual(fs.existsSync(installDir()), false);
-  });
-
-  test("canvas source update writes only after metadata and every payload byte match the bundle", async () => {
-    const bundledDir = path.join(
-      fixtureDir,
-      "bundled",
-      "resources",
-      "canvas",
-      "agendo-work-session",
-    );
-    const bundledMeta = fs.readFileSync(path.join(bundledDir, ".canvas-meta.json"), "utf8");
-    const requested: string[] = [];
-    let metadataRequests = 0;
-    const manager = new CanvasManager(
-      vscode.Uri.file(path.join(fixtureDir, "bundled")),
-      async (url) => {
-        requested.push(url);
-        if (url.endsWith("/.canvas-meta.json")) {
-          metadataRequests++;
-          return bundledMeta;
-        }
-        const marker = "/agendo-work-session/";
-        return fs.readFileSync(
-          path.join(bundledDir, url.slice(url.indexOf(marker) + marker.length)),
-          "utf8",
-        );
-      },
-    );
-
-    await manager.updateFromSource();
-    assert.strictEqual(metadataRequests, 1);
-    assert.strictEqual(requested.length, 20);
-    assert.strictEqual(
-      fs.readFileSync(path.join(installDir(), ".canvas-meta.json"), "utf8"),
-      bundledMeta,
-    );
-    assert.ok(fs.existsSync(path.join(installDir(), "extension.mjs")));
-  });
-
-  test("canvas source update rejects same-version altered content before changing the installed copy", async () => {
-    const bundledDir = path.join(
-      fixtureDir,
-      "bundled",
-      "resources",
-      "canvas",
-      "agendo-work-session",
-    );
-    fs.mkdirSync(installDir(), { recursive: true });
-    fs.writeFileSync(path.join(installDir(), "extension.mjs"), "existing installed bytes");
-    fs.writeFileSync(path.join(installDir(), ".canvas-meta.json"), '{"version":"1.0.0"}');
-    const bundledMeta = fs.readFileSync(path.join(bundledDir, ".canvas-meta.json"), "utf8");
-    const manager = new CanvasManager(
-      vscode.Uri.file(path.join(fixtureDir, "bundled")),
-      async (url) => {
-        if (url.endsWith("/.canvas-meta.json")) return bundledMeta;
-        if (url.endsWith("/extension.mjs")) return "altered content with same version";
-        const marker = "/agendo-work-session/";
-        return fs.readFileSync(
-          path.join(bundledDir, url.slice(url.indexOf(marker) + marker.length)),
-          "utf8",
-        );
-      },
-    );
-    await assert.rejects(manager.updateFromSource(), /payload differs from bundled file extension\.mjs/);
-    assert.strictEqual(fs.readFileSync(path.join(installDir(), "extension.mjs"), "utf8"), "existing installed bytes");
-    assert.strictEqual(fs.readFileSync(path.join(installDir(), ".canvas-meta.json"), "utf8"), '{"version":"1.0.0"}');
   });
 
   test("updateAvailable is true only when bundled is newer than installed", async () => {
@@ -357,11 +151,15 @@ suite("CanvasManager local status", () => {
     assert.strictEqual(status.updateAvailable, false);
   });
 
-  test("source check is off by default and does not perform network requests", async () => {
+  test("status carries no configured-source fields", async () => {
     const manager = new CanvasManager(vscode.Uri.file(path.join(fixtureDir, "bundled")));
     const status = await manager.getStatus();
-    assert.strictEqual(status.sourceVersion, undefined);
-    assert.strictEqual(status.sourceError, undefined);
+    assert.deepStrictEqual(Object.keys(status).sort(), [
+      "bundledVersion",
+      "installed",
+      "installedVersion",
+      "updateAvailable",
+    ]);
   });
 
   test("missing metadata with existing extension.mjs reports installed unknown version", async () => {

@@ -1,15 +1,8 @@
 import * as os from "node:os";
 import * as vscode from "vscode";
-import { get, Settings } from "../configuration";
 import { out } from "../output";
-import {
-  checkSourceVersion,
-  isValidComponentVersion,
-  type SourceVersion,
-  shouldInstallBundled,
-} from "./componentVersions";
+import { shouldInstallBundled } from "./componentVersions";
 import { readText } from "./fileSystem";
-import { fetchText } from "./skillManager";
 
 const CANVAS_NAME = "agendo-work-session";
 const META_FILE = ".canvas-meta.json";
@@ -39,7 +32,7 @@ const CANVAS_FILES = [
 ];
 
 /** Result of comparing the bundled canvas against the installed copy. */
-export interface CanvasStatus extends SourceVersion {
+export interface CanvasStatus {
   installed: boolean;
   installedVersion?: string;
   bundledVersion?: string;
@@ -51,15 +44,13 @@ export interface CanvasStatus extends SourceVersion {
  * user level (`<COPILOT_HOME or ~/.copilot>/extensions/`), which every Copilot
  * session loads regardless of workspace, like the skill in `~/.agents`.
  * Versioned independently of the extension and the skill through
- * `.canvas-meta.json`. User-level installation and updates happen only through
- * explicit commands; opening Agendo's internal canvas viewer uses bundled files.
+ * `.canvas-meta.json`. Delivery is bundle-only: the bytes come from the
+ * extension's own resources and never from a remote source. User-level
+ * installation and updates happen only through explicit, confirmed commands;
+ * opening Agendo's internal canvas viewer uses bundled files.
  */
 export class CanvasManager {
-  private sourceStatus?: SourceVersion;
-  constructor(
-    private readonly extensionUri: vscode.Uri,
-    private readonly fetchSourceText: typeof fetchText = fetchText,
-  ) {}
+  constructor(private readonly extensionUri: vscode.Uri) {}
 
   private get bundledDir(): vscode.Uri {
     return vscode.Uri.joinPath(this.extensionUri, "resources", "canvas", CANVAS_NAME);
@@ -101,7 +92,7 @@ export class CanvasManager {
   }
 
   /** Compare bundled vs installed versions. */
-  async getStatus(checkSource = false): Promise<CanvasStatus> {
+  async getStatus(): Promise<CanvasStatus> {
     const bundledVersion = await this.readVersion(this.bundledDir);
     const installedVersion = await this.readVersion(this.installDir);
     let installed = false;
@@ -111,8 +102,6 @@ export class CanvasManager {
     } catch {
       // Missing entry point is not an installed canvas.
     }
-    const sourceUrl = (get<string>(Settings.CanvasUpdateSource) || "").trim();
-    if (checkSource) this.sourceStatus = await checkSourceVersion(sourceUrl, META_FILE, fetchText);
     const bundledPayloadComplete = await this.isCanvasComplete(this.bundledDir);
     return {
       installed,
@@ -126,7 +115,6 @@ export class CanvasManager {
           hasCopy: installed,
           installMissing: false,
         }),
-      ...(this.sourceStatus?.sourceUrl === sourceUrl ? this.sourceStatus : { sourceUrl }),
     };
   }
 
@@ -156,67 +144,4 @@ export class CanvasManager {
     }
     out`Installed ${CANVAS_NAME} canvas to ${dir.fsPath}`;
   }
-
-  /**
-   * Refresh the installed canvas from the configured GitHub raw source. The
-   * source is expected to be a raw base URL under which the canvas files live.
-   */
-  async updateFromSource(): Promise<void> {
-    const base = (get<string>(Settings.CanvasUpdateSource) || "").trim();
-    if (!base) {
-      throw new Error("No canvas update source configured (agendo.canvasUpdateSource).");
-    }
-    const baseUrl = stripTrailingSlashes(base);
-    const bundledMetaText = await readText(vscode.Uri.joinPath(this.bundledDir, META_FILE));
-    const bundledMeta = JSON.parse(bundledMetaText);
-    const sourceMetaText = await this.fetchSourceText(`${baseUrl}/${META_FILE}`);
-    const sourceMeta = JSON.parse(sourceMetaText);
-    if (
-      !isValidComponentVersion(bundledMeta.version) ||
-      !isValidComponentVersion(sourceMeta.version) ||
-      sourceMeta.version !== bundledMeta.version
-    ) {
-      throw new Error(
-        `Canvas source version ${String(sourceMeta.version)} does not match bundled version ${String(bundledMeta.version)}; refusing a partial or mismatched update.`,
-      );
-    }
-    if (sourceMetaText !== bundledMetaText) {
-      throw new Error("Canvas source metadata differs from the bundled file; refusing update.");
-    }
-    const files = await Promise.all(
-      CANVAS_FILES.filter((relative) => relative !== META_FILE).map(async (relative) => {
-        const [body, bundledBytes] = await Promise.all([
-          this.fetchSourceText(`${baseUrl}/${relative}`),
-          vscode.workspace.fs.readFile(vscode.Uri.joinPath(this.bundledDir, ...relative.split("/"))),
-        ]);
-        if (!Buffer.from(body, "utf8").equals(bundledBytes)) {
-          throw new Error(`Canvas source payload differs from bundled file ${relative}; refusing update.`);
-        }
-        return { relative, bundledBytes };
-      }),
-    );
-    const dir = this.installDir;
-    await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(dir, "assets"));
-    for (const { relative, bundledBytes } of files) {
-      const parts = relative.split("/");
-      const target = vscode.Uri.joinPath(dir, ...parts);
-      await vscode.workspace.fs.writeFile(target, bundledBytes);
-    }
-    // Always retain the bundled metadata bytes after requiring an exact source
-    // match, so the installed copy remains byte-identical to the extension.
-    await vscode.workspace.fs.writeFile(
-      vscode.Uri.joinPath(dir, META_FILE),
-      Buffer.from(bundledMetaText, "utf8"),
-    );
-    out`Updated ${CANVAS_NAME} canvas after verifying the configured source against the bundled files`;
-  }
-}
-
-/** Remove any trailing '/' characters without regex backtracking. */
-function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charAt(end - 1) === "/") {
-    end--;
-  }
-  return value.slice(0, end);
 }

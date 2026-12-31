@@ -513,200 +513,120 @@ suite("Agendo skill source contracts", () => {
   });
 });
 
-suite("Skill source update version guard", () => {
+suite("SkillManager bundle-only delivery", () => {
   let fixtureDir: string;
+  let bundledDir: string;
   let previousHome: string | undefined;
   let previousUserProfile: string | undefined;
-  let restoreConfiguration: (() => void) | undefined;
-
-  /** The version the repository's bundled skill currently declares. */
-  function bundledVersion(): string {
-    return JSON.parse(
-      fs.readFileSync(path.join(REPO_SKILL_DIR, ".skill-meta.json"), "utf8"),
-    ).version;
-  }
 
   function installDir(): string {
     return path.join(fixtureDir, ".agents", "skills", "agendo");
   }
+  function manager(): SkillManager {
+    return new SkillManager(vscode.Uri.file(path.join(fixtureDir, "extension")));
+  }
+  function readInstalledMeta(): { version?: unknown } {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8"));
+    } catch {
+      return {};
+    }
+  }
+
+  /** Counts every attempt to reach a remote component source. */
+  function withNoRemoteSource(run: () => Promise<void>): Promise<void> {
+    const nodeHttps = createRequire(__filename)("node:https") as {
+      get: (...args: unknown[]) => unknown;
+    };
+    const originalGet = nodeHttps.get;
+    let remoteCalls = 0;
+    nodeHttps.get = () => {
+      remoteCalls++;
+      throw new Error("Bundle-only delivery must not contact a remote source");
+    };
+    return run().then(
+      () => {
+        nodeHttps.get = originalGet;
+        assert.strictEqual(remoteCalls, 0, "no remote component request may be made");
+      },
+      (error: unknown) => {
+        nodeHttps.get = originalGet;
+        throw error;
+      },
+    );
+  }
 
   setup(() => {
-    fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "agendo-skill-source-"));
+    fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "agendo-skill-bundle-"));
     previousHome = process.env.HOME;
     process.env.HOME = fixtureDir;
     previousUserProfile = process.env.USERPROFILE;
     if (process.platform === "win32") process.env.USERPROFILE = fixtureDir;
-    fs.mkdirSync(installDir(), { recursive: true });
-    fs.writeFileSync(path.join(installDir(), "SKILL.md"), "old installed skill");
+    bundledDir = path.join(fixtureDir, "extension", "resources", "skill");
+    fs.mkdirSync(path.join(bundledDir, "assets"), { recursive: true });
+    fs.mkdirSync(path.join(bundledDir, "references", "deep"), { recursive: true });
+    for (const file of [...SKILL_PAYLOAD, NESTED_REFERENCE, DEEP_REFERENCE]) {
+      fs.writeFileSync(path.join(bundledDir, file), `bundled ${file}`);
+    }
     fs.writeFileSync(
-      path.join(installDir(), ".skill-meta.json"),
-      JSON.stringify({ version: "1.0.0" }),
+      path.join(bundledDir, ".skill-meta.json"),
+      JSON.stringify({ name: "agendo", version: BUNDLED_VERSION }),
     );
-    const original = vscode.workspace.getConfiguration;
-    Object.defineProperty(vscode.workspace, "getConfiguration", {
-      value: () =>
-        ({
-          get: (key: string) => (key === "skillUpdateSource" ? "https://example.test/skill" : undefined),
-        }) as unknown as vscode.WorkspaceConfiguration,
-      configurable: true,
-    });
-    restoreConfiguration = () => {
-      Object.defineProperty(vscode.workspace, "getConfiguration", {
-        value: original,
-        configurable: true,
-      });
-    };
   });
 
   teardown(() => {
-    restoreConfiguration?.();
-    if (previousHome === undefined) delete process.env.HOME;
-    else process.env.HOME = previousHome;
+    if (previousHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = previousHome;
+    }
     if (previousUserProfile === undefined) delete process.env.USERPROFILE;
     else process.env.USERPROFILE = previousUserProfile;
     fs.rmSync(fixtureDir, { recursive: true, force: true });
   });
 
-  test("refuses a remote payload from a different bundle version before writing", async () => {
-    const requests: string[] = [];
-    const manager = new SkillManager(
-      vscode.Uri.file(REPO_ROOT),
-      async (url) => {
-        requests.push(url);
-        return JSON.stringify({ version: "1.10.0" });
-      },
-    );
-    await assert.rejects(manager.updateFromSource(), /does not match bundled version/);
-    assert.deepStrictEqual(requests, ["https://example.test/skill/.skill-meta.json"]);
-    assert.strictEqual(fs.readFileSync(path.join(installDir(), "SKILL.md"), "utf8"), "old installed skill");
+  test("the status contract carries no configured-source fields", async () => {
+    const status = await manager().getStatus();
+    assert.deepStrictEqual(Object.keys(status).sort(), [
+      "bundledVersion",
+      "installed",
+      "installedVersion",
+      "updateAvailable",
+    ]);
+  });
+
+  test("an installed older copy upgrades from the bundle without any network call", async () => {
+    const dir = installDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "SKILL.md"), "old installed skill");
+    fs.writeFileSync(path.join(dir, ".skill-meta.json"), JSON.stringify({ version: "0.9.0" }));
+    await withNoRemoteSource(async () => {
+      assert.strictEqual(await manager().ensureBundledInstalled(), true);
+    });
+    assert.strictEqual(readInstalledMeta().version, BUNDLED_VERSION);
     assert.strictEqual(
-      JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8")).version,
-      "1.0.0",
+      fs.readFileSync(path.join(dir, "SKILL.md"), "utf8"),
+      `bundled ${SKILL_PAYLOAD[0]}`,
     );
   });
 
-  test("fetches nested files when the remote version matches the bundle", async () => {
-    const requested: string[] = [];
-    const manager = new SkillManager(
-      vscode.Uri.file(REPO_ROOT),
-      async (url) => {
-        requested.push(url);
-        const relative = url.slice("https://example.test/skill/".length);
-        return fs.readFileSync(path.join(REPO_SKILL_DIR, relative), "utf8");
-      },
-    );
-    await manager.updateFromSource();
-    assert.ok(requested.includes("https://example.test/skill/.skill-meta.json"));
-    assert.ok(requested.includes("https://example.test/skill/references/standalone-workflows.md"));
-    assert.ok(requested.includes("https://example.test/skill/assets/todo-template.md"));
-    assert.strictEqual(
-      fs.readFileSync(path.join(installDir(), "references", "standalone-workflows.md"), "utf8"),
-      fs.readFileSync(path.join(REPO_SKILL_DIR, "references", "standalone-workflows.md"), "utf8"),
-    );
-    assert.strictEqual(
-      JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8")).version,
-      bundledVersion(),
-    );
+  test("a first-time install stays user opt-in and writes nothing on its own", async () => {
+    await withNoRemoteSource(async () => {
+      assert.strictEqual(await manager().ensureBundledInstalled(), false);
+    });
+    assert.strictEqual(fs.existsSync(installDir()), false);
   });
 
-  test("rejects a malformed source version even when it equals the bundled one", async () => {
-    // Raw string equality would accept two identical malformed versions.
-    const manager = new SkillManager(
-      vscode.Uri.file(REPO_ROOT),
-      async () => JSON.stringify({ version: "not-a-version" }),
-    );
-    await assert.rejects(manager.updateFromSource(), /does not match bundled version/);
-    assert.strictEqual(
-      JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8")).version,
-      "1.0.0",
-    );
-  });
-
-  test("rejects same-version source metadata with altered bytes before writing", async () => {
-    const bundledText = fs.readFileSync(path.join(REPO_SKILL_DIR, ".skill-meta.json"), "utf8");
-    const manager = new SkillManager(
-      vscode.Uri.file(REPO_ROOT),
-      async (url) =>
-        url.endsWith("/.skill-meta.json")
-          ? JSON.stringify({ version: bundledVersion() })
-          : fs.readFileSync(path.join(REPO_SKILL_DIR, url.slice("https://example.test/skill/".length)), "utf8"),
-    );
-    await assert.rejects(manager.updateFromSource(), /source metadata differs from the bundled file/);
-    assert.strictEqual(
-      fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8"),
-      '{"version":"1.0.0"}',
-    );
-    assert.notStrictEqual(bundledText, '{"version":"1.0.0"}');
-  });
-
-  test("rejects same-version altered skill payload bytes before modifying the install", async () => {
-    const bundledMetadata = fs.readFileSync(path.join(REPO_SKILL_DIR, ".skill-meta.json"), "utf8");
-    fs.writeFileSync(path.join(installDir(), "SKILL.md"), "preserve installed skill");
-    const manager = new SkillManager(
-      vscode.Uri.file(REPO_ROOT),
-      async (url) => {
-        const relative = url.slice("https://example.test/skill/".length);
-        if (relative === ".skill-meta.json") return bundledMetadata;
-        if (relative === "SKILL.md") return "same-version altered skill";
-        return fs.readFileSync(path.join(REPO_SKILL_DIR, relative), "utf8");
-      },
-    );
-    await assert.rejects(manager.updateFromSource(), /payload differs from bundled file SKILL\.md/);
-    assert.strictEqual(fs.readFileSync(path.join(installDir(), "SKILL.md"), "utf8"), "preserve installed skill");
-    assert.strictEqual(
-      JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8")).version,
-      "1.0.0",
-    );
-  });
-
-  test("prunes stale managed files and rewrites the manifest on source update", async () => {
-    const stale = "references/removed.md";
-    fs.writeFileSync(
-      path.join(installDir(), ".skill-payload.json"),
-      JSON.stringify(["SKILL.md", stale]),
-    );
-    fs.mkdirSync(path.join(installDir(), "references"), { recursive: true });
-    fs.writeFileSync(path.join(installDir(), "references", "removed.md"), "stale");
-    const manager = new SkillManager(
-      vscode.Uri.file(REPO_ROOT),
-      async (url) =>
-        fs.readFileSync(path.join(REPO_SKILL_DIR, url.slice("https://example.test/skill/".length)), "utf8"),
-    );
-    await manager.updateFromSource();
-    assert.strictEqual(fs.existsSync(path.join(installDir(), stale)), false);
-    assert.deepStrictEqual(
-      JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-payload.json"), "utf8")).sort(),
-      fs
-        .readdirSync(REPO_SKILL_DIR, { withFileTypes: true, recursive: true })
-        .filter((entry) => entry.isFile() && !entry.name.startsWith("."))
-        .map((entry) => path.relative(REPO_SKILL_DIR, entry.parentPath + path.sep + entry.name))
-        .map((relative) => relative.split(path.sep).join("/"))
-        .sort(),
-    );
-  });
-
-  test("writes nothing when a source fetch fails mid-payload", async () => {
-    const manager = new SkillManager(
-      vscode.Uri.file(REPO_ROOT),
-      async (url) => {
-        const relative = url.slice("https://example.test/skill/".length);
-        if (relative === "references/sessions-and-canvas.md") {
-          throw new Error("fetch failed");
-        }
-        return fs.readFileSync(path.join(REPO_SKILL_DIR, relative), "utf8");
-      },
-    );
-    await assert.rejects(manager.updateFromSource(), /fetch failed/);
-    // All fetches are collected before any write, so a rejection leaves the
-    // previous install completely untouched.
-    assert.strictEqual(
-      fs.readFileSync(path.join(installDir(), "SKILL.md"), "utf8"),
-      "old installed skill",
-    );
-    assert.strictEqual(
-      JSON.parse(fs.readFileSync(path.join(installDir(), ".skill-meta.json"), "utf8")).version,
-      "1.0.0",
-    );
-    assert.strictEqual(fs.existsSync(path.join(installDir(), "references")), false);
+  test("explicit install copies the bundled bytes and records the bundle version", async () => {
+    await withNoRemoteSource(async () => {
+      await manager().install();
+    });
+    assert.strictEqual(readInstalledMeta().version, BUNDLED_VERSION);
+    for (const file of [...SKILL_PAYLOAD, NESTED_REFERENCE, DEEP_REFERENCE]) {
+      assert.ok(
+        fs.existsSync(path.join(installDir(), file)),
+        `${file} must be installed from the bundle`,
+      );
+    }
   });
 });

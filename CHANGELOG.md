@@ -8,11 +8,17 @@ All notable changes to the Agendo extension are documented here.
 
 - Add **Agendo: Forget Saved Scanner Credential...** to remove one selected Agendo-stored scanner credential without revoking it at the provider or deleting imported findings
 - Include a generated third-party notices file for bundled packages
+- Publish a [privacy notice](https://github.com/JakeRoxs/agendo/blob/main/PRIVACY.md) explaining what stays local and what optional scanner and agent integrations can access or send
 
 ### Changed
 
-- Require confirmation before installing the bundled skill or user-level Copilot canvas; keep the in-editor canvas available without installing the external canvas
-- Keep the optional MCP bridge disabled by default and require explicit application-level opt-in before it starts
+- Stop installing or updating the user-level Copilot canvas on startup. Bundled installs and repairs require confirmation; the in-editor canvas still works without the user-level copy
+- Keep the optional MCP bridge off by default. Enable live workspace discovery, diagnostics, and agent-triggered scanner imports in User Settings
+- Prepare the MCP server when you run **Agendo: Show MCP Configuration** instead of on startup. The configured agent starts the server when it connects
+
+### Removed
+
+- Deliver skill and canvas updates only through the extension bundle. The `agendo.skillUpdateSource` and `agendo.canvasUpdateSource` settings and the configured-source install commands are gone; newer component versions arrive with Agendo extension updates. After the first bundled skill install, older installed copies still upgrade automatically from the bundle
 
 ## [0.4.0] - 2026-12-29
 Includes Agendo skill **1.11.3** and work-session canvas **0.1.28**

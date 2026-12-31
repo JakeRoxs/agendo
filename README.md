@@ -185,7 +185,6 @@ questions, see the [Agendo privacy notice](https://github.com/JakeRoxs/agendo/bl
 | --- | --- |
 | Normal todo use | Agendo reads and writes Markdown todos, paths, and configuration in the selected todo root. Notes can include personal information you enter. Agendo stores captured session notes locally when you or your agent requests capture |
 | Scanner import or refresh | Your command or a configured MCP client can request existing findings from GitHub, your configured SonarQube server, or FOSSA. Requests may include repository or project identifiers, branches or revisions, file paths, and authentication. They do not upload workspace source files. Activation and ordinary todo refresh do not initiate imports |
-| Component source check or update | Agendo requests version metadata or component files from the configured HTTPS source, which defaults to GitHub raw content |
 | Agent or clipboard use | The configured MCP client receives requested todo and session data. Live workspace discovery, diagnostics, and agent-triggered scanner imports need the default-off VS Code bridge. An agent-triggered import can use saved configuration and credentials without a second Agendo prompt. The agent host may pass returned data to its model provider. Explicit Ask Agent copy commands put selected context on the operating-system clipboard |
 
 Agendo does not anonymize todo or scanner content. Processing locations and retention outside

@@ -151,6 +151,17 @@ suite("settings catalog parity", () => {
     );
   });
 
+  test("retired configured-source settings are gone from catalog and manifest", () => {
+    const retired = ["agendo.skillUpdateSource", "agendo.canvasUpdateSource"];
+    for (const key of retired) {
+      assert.ok(
+        !SETTINGS_CATALOG.some((entry) => entry.key === key),
+        `${key} must not remain in the catalog`,
+      );
+      assert.ok(!Object.keys(manifest).includes(key), `${key} must not remain in package.json`);
+    }
+  });
+
   test("every board preference is contributed in both scope namespaces", () => {
     for (const entry of BOARD_PREFERENCES) {
       for (const scope of entry.boardScopes ?? []) {
@@ -495,8 +506,6 @@ suite("settings catalog parity", () => {
           "agendo.sessions.enabled",
           "agendo.mcp.problems.enabled",
           "agendo.skillUpdateCheck",
-          "agendo.skillUpdateSource",
-          "agendo.canvasUpdateSource",
           "agendo.root",
           "agendo.gitignoreTodos",
           "agendo.backloggedFolder",

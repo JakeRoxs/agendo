@@ -40,10 +40,9 @@ confirmation prompt. Requests can include repository or project identifiers, bra
 and affected paths. These requests retrieve results without uploading workspace source files for
 scanning.
 
-Explicit component source checks or updates retrieve version metadata or component files from the
-configured HTTPS source (the defaults are GitHub raw-content URLs). Installing a user-level skill
-or canvas is a separate explicit action. The extension's bundled internal viewer does not depend on
-installing those user-level copies.
+Skill and canvas components are delivered only inside the extension bundle; newer versions arrive
+with extension updates. Installing a user-level skill or canvas is a separate explicit action. The
+extension's bundled internal viewer does not depend on installing those user-level copies.
 
 The MCP bridge is off by default and is controlled by the application-scoped
 `agendo.mcp.problems.enabled` User setting. When enabled, the extension exposes a local socket or
@@ -55,15 +54,13 @@ selected context to the operating-system clipboard.
 
 ## Recipients, storage, and choices
 
-Scanner services receive only requests made for the selected import or refresh. Component source
-hosts receive the explicit metadata or payload requests described above. The local agent host
+Scanner services receive only requests made for the selected import or refresh. The local agent host
 receives only MCP data requested through its configured connection. Destination and processing
 location depend on the user's scanner server, editor, agent host, and providers; Agendo has not
 verified their jurisdictions, retention periods, or downstream sharing practices.
 
 To avoid scanner requests, skip manual imports and refreshes and leave the MCP bridge off.
-Component source checks and downloads are optional. You can remove MCP client configuration to
-stop the client from using local todo and session tools. **Forget Saved Scanner Credential** deletes
+You can remove MCP client configuration to stop the client from using local todo and session tools. **Forget Saved Scanner Credential** deletes
 one confirmed Agendo SecretStorage entry; it
 does not revoke a provider token, remove CLI/environment credentials, or erase imported findings.
 To revoke a token, use the provider's controls. To remove local imported data, review and delete

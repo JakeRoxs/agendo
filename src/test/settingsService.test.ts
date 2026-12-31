@@ -290,20 +290,6 @@ suite("settings service", () => {
     }
   });
 
-  test("source preferences reject credential-bearing or ambiguous URLs before writing", async () => {
-    const { service, setCalls } = makeService();
-    for (const action of ["set-skill-update-source", "set-canvas-update-source"]) {
-      for (const value of [
-        "https://user:password@example.com/source",
-        "https://example.com/source?key=value",
-        "https://example.com/source#fragment",
-      ]) {
-        await assert.rejects(service.handleSettingsAction({ action, value }));
-      }
-    }
-    assert.deepStrictEqual(setCalls, []);
-  });
-
   test("rejects unknown action without writing", async () => {
     const { service, setCalls } = makeService();
     await assert.rejects(service.handleSettingsAction({ action: "bogus" }));
@@ -397,25 +383,17 @@ suite("settings service", () => {
     ]);
   });
 
-  test("check-source/install executes ManageSkill/ManageCanvas and validates component", async () => {
+  test("install executes ManageSkill/ManageCanvas and validates component", async () => {
     const { service, executeCommandCalls } = makeService();
-    assert.deepStrictEqual(
-      await service.handleSettingsAction({ action: "check-source", component: "skill" }),
-      { success: true },
-    );
-    assert.deepStrictEqual(executeCommandCalls, [{ command: Command.ManageSkill, args: [] }]);
     assert.deepStrictEqual(
       await service.handleSettingsAction({ action: "install", component: "canvas" }),
       { success: true },
     );
-    assert.deepStrictEqual(executeCommandCalls, [
-      { command: Command.ManageSkill, args: [] },
-      { command: Command.ManageCanvas, args: [] },
-    ]);
+    assert.deepStrictEqual(executeCommandCalls, [{ command: Command.ManageCanvas, args: [] }]);
     await assert.rejects(
-      service.handleSettingsAction({ action: "check-source", component: "bogus" }),
+      service.handleSettingsAction({ action: "install", component: "bogus" }),
     );
-    assert.strictEqual(executeCommandCalls.length, 2);
+    assert.strictEqual(executeCommandCalls.length, 1);
   });
 
   test("check-components checks versions and lets Settings reload the status", async () => {
@@ -441,16 +419,15 @@ suite("settings service", () => {
     assert.strictEqual(executeCommandCalls.length, 2);
   });
 
-  test("install-source routes to UpdateSkill/UpdateCanvas and validates component", async () => {
+  test("retired source actions are rejected as unknown", async () => {
     const { service, executeCommandCalls } = makeService();
-    await service.handleSettingsAction({ action: "install-source", component: "skill" });
-    await service.handleSettingsAction({ action: "install-source", component: "canvas" });
-    assert.deepStrictEqual(executeCommandCalls, [
-      { command: Command.UpdateSkill, args: [] },
-      { command: Command.UpdateCanvas, args: [] },
-    ]);
-    await assert.rejects(service.handleSettingsAction({ action: "install-source" }));
-    assert.strictEqual(executeCommandCalls.length, 2);
+    for (const action of ["install-source", "check-source", "set-skill-update-source", "set-canvas-update-source"]) {
+      await assert.rejects(
+        service.handleSettingsAction({ action, component: "skill" }),
+        /Unknown settings action/,
+      );
+    }
+    assert.deepStrictEqual(executeCommandCalls, []);
   });
 
   test("set-default-update-check requires boolean and writes the global setting", async () => {
@@ -956,7 +933,7 @@ suite("settings service", () => {
     assert.notStrictEqual(info.boards[0].scope, info.boards[1].scope);
   });
 
-  test("getSettingsInfo exposes sonar and update-source fields", async () => {
+  test("getSettingsInfo exposes sonar and bundled update-check fields", async () => {
     const { service } = makeService({
       globalValues: {},
     });
@@ -965,8 +942,9 @@ suite("settings service", () => {
     assert.strictEqual(info.workspace.sonarQubeUrl, undefined);
     assert.strictEqual(info.workspace.sonarQubeProjectKey, undefined);
     assert.strictEqual(info.viewOptions.skillUpdateCheck, undefined);
-    assert.strictEqual(info.viewOptions.skillUpdateSource, undefined);
-    assert.strictEqual(info.viewOptions.canvasUpdateSource, undefined);
+    // Configured-source delivery is retired; the snapshot must not expose it.
+    assert.strictEqual("skillUpdateSource" in info.viewOptions, false);
+    assert.strictEqual("canvasUpdateSource" in info.viewOptions, false);
   });
 
   test("defaults reflect global values with package fallbacks", async () => {
@@ -1028,14 +1006,12 @@ suite("settings service", () => {
       known: false,
       installed: false,
       bundledUpdateAvailable: false,
-      sourceUpdateAvailable: false,
     });
     assert.deepStrictEqual(info.canvas, {
       known: true,
       installed: true,
       installedVersion: "0.1.6",
       bundledUpdateAvailable: false,
-      sourceUpdateAvailable: false,
     });
   });
 
@@ -1045,6 +1021,7 @@ suite("settings service", () => {
         installed: true,
         installedVersion: "1.5.1",
         bundledVersion: "1.5.0",
+        // Legacy configured-source fields must not leak into the contract.
         sourceUrl: "https://example.com/skill",
         sourceVersion: "1.6.0",
       }),
@@ -1055,10 +1032,7 @@ suite("settings service", () => {
       installed: true,
       installedVersion: "1.5.1",
       bundledVersion: "1.5.0",
-      sourceUrl: "https://example.com/skill",
-      sourceVersion: "1.6.0",
       bundledUpdateAvailable: false,
-      sourceUpdateAvailable: true,
     });
   });
 
@@ -1075,7 +1049,6 @@ suite("settings service", () => {
       known: true,
       installed: true,
       bundledUpdateAvailable: false,
-      sourceUpdateAvailable: false,
     });
   });
 
@@ -1167,42 +1140,6 @@ suite("settings service", () => {
 
     await service.handleSettingsAction({ action: "set-skill-update-check", value: false });
     assert.deepStrictEqual(setCalls, [{ key: "skillUpdateCheck", value: false }]);
-  });
-
-  test("set-skill-update-source requires HTTPS URL or empty", async () => {
-    const { service, setCalls } = makeService();
-    await service.handleSettingsAction({ action: "set-skill-update-source", value: "" });
-    assert.deepStrictEqual(setCalls, [{ key: "skillUpdateSource", value: "" }]);
-
-    await service.handleSettingsAction({
-      action: "set-skill-update-source",
-      value: "https://raw.githubusercontent.com/x/y",
-    });
-    assert.deepStrictEqual(setCalls, [
-      { key: "skillUpdateSource", value: "" },
-      { key: "skillUpdateSource", value: "https://raw.githubusercontent.com/x/y" },
-    ]);
-
-    await assert.rejects(
-      service.handleSettingsAction({ action: "set-skill-update-source", value: "http://evil.com" }),
-    );
-    assert.strictEqual(setCalls.length, 2);
-  });
-
-  test("set-canvas-update-source requires HTTPS URL or empty", async () => {
-    const { service, setCalls } = makeService();
-    await service.handleSettingsAction({
-      action: "set-canvas-update-source",
-      value: "https://raw.githubusercontent.com/x/y",
-    });
-    assert.deepStrictEqual(setCalls, [
-      { key: "canvasUpdateSource", value: "https://raw.githubusercontent.com/x/y" },
-    ]);
-
-    await assert.rejects(
-      service.handleSettingsAction({ action: "set-canvas-update-source", value: "ftp://evil.com" }),
-    );
-    assert.strictEqual(setCalls.length, 1);
   });
 
   test("host capabilities describe the extension host and the open root", async () => {

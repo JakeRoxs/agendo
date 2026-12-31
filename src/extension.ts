@@ -643,7 +643,7 @@ async function promptForBundledUpdate(
 
     const updateButton = "Review Versions";
     const result = await vscode.window.showInformationMessage(
-      `Agendo ${name}: installed v${installedVersion}; bundled v${bundledVersion} (included in this extension) is newer. GitHub/source has not been checked.`,
+      `Agendo ${name}: installed v${installedVersion}; bundled v${bundledVersion} (included in this extension) is newer. Update the Agendo extension for a newer bundle.`,
       updateButton,
     );
     await recordNotifiedBundledVersion(context, notifiedKey, bundledVersion).catch(() => {});

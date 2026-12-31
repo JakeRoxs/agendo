@@ -2904,17 +2904,15 @@ suite("todoModel", () => {
         actions: { handleSettingsAction(payload: unknown): Promise<unknown> };
         open(workspaceRoot: string, target: string): Promise<void>;
       };
-      for (const action of ["check-source", "install"]) {
-        for (const component of ["skill", "canvas"]) {
-          const commandCount = executedCommands.length;
-          assert.deepStrictEqual(
-            await canvasViewer.actions.handleSettingsAction({ action, component }),
-            { success: true },
-          );
-          assert.deepStrictEqual(executedCommands.slice(commandCount), [
-            component === "skill" ? Command.ManageSkill : Command.ManageCanvas,
-          ]);
-        }
+      for (const component of ["skill", "canvas"]) {
+        const commandCount = executedCommands.length;
+        assert.deepStrictEqual(
+          await canvasViewer.actions.handleSettingsAction({ action: "install", component }),
+          { success: true },
+        );
+        assert.deepStrictEqual(executedCommands.slice(commandCount), [
+          component === "skill" ? Command.ManageSkill : Command.ManageCanvas,
+        ]);
       }
 
       let canvasWorkspaceRoot: string | undefined;
@@ -3088,7 +3086,7 @@ suite("todoModel", () => {
       await registrations.get(Command.SetDefaultPriority)?.();
       await registrations.get(Command.SetDefaultPreview)?.();
       await registrations.get(Command.EnableSkill)?.();
-      await registrations.get(Command.UpdateSkill)?.();
+      await registrations.get(Command.InstallCanvas)?.();
       await registrations.get(Command.CollapseNode)?.({ id: "status:ready" });
       await registrations.get(Command.ExpandNode)?.({ id: "status:ready" });
       deactivate();

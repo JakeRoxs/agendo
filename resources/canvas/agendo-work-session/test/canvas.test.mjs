@@ -469,24 +469,17 @@ describe('Settings button and page', () => {
       skill: {
         installed: true,
         installedVersion: '1.5.1',
-        bundledVersion: '1.5.1',
-        sourceUrl: 'https://github.com/example/agendo',
-        sourceVersion: '1.6.0'
+        bundledVersion: '1.5.1'
       },
       canvas: {
         installed: true,
         installedVersion: '0.1.6',
-        bundledVersion: '0.1.6',
-        sourceUrl: 'https://github.com/example/agendo',
-        sourceVersion: '0.2.0'
+        bundledVersion: '0.1.6'
       }
     });
     assert.ok(html.includes('0.3.0'), 'Should show extension version');
     assert.ok(html.includes('1.5.1'), 'Should show skill installed version');
     assert.ok(html.includes('0.1.6'), 'Should show canvas installed version');
-    assert.ok(html.includes('1.6.0'), 'Should show skill source version');
-    assert.ok(html.includes('0.2.0'), 'Should show canvas source version');
-    assert.ok(html.includes('data-action="check-source"'), 'Should have check-source action');
     assert.ok(html.includes('data-action="check-components"'), 'Should have check-components action');
     assert.ok(html.includes('data-action="open-extension-settings"'), 'Should have open-extension-settings action');
   });

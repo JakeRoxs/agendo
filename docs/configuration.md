@@ -1,7 +1,7 @@
 # Configuration reference
 
 This guide lists the Agendo settings, how todo roots work in multi-root workspaces, and how bundled
-and source component updates behave. For a quick-start overview see the
+component updates are delivered. For a quick-start overview see the
 [README](../README.md).
 
 ## Settings
@@ -25,8 +25,6 @@ use VS Code Settings for everything else. Search VS Code Settings for `agendo` t
 | `agendo.showDependencyNodes` | boolean | `false` | Nest blocked todos under their blockers |
 | `agendo.gitignoreTodos` | boolean | `true` | Write `.gitignore` into the todo root (see below) |
 | `agendo.skillUpdateCheck` | boolean | `true` | Notify once per bundled version when a newer bundled Skill or Canvas exists |
-| `agendo.skillUpdateSource` | string | `https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/skill` | HTTPS base URL used only by the explicit skill source check/install actions |
-| `agendo.canvasUpdateSource` | string | `https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/canvas/agendo-work-session` | HTTPS base URL used only by the explicit canvas source check/install actions |
 | `agendo.codeScanning.sortByDate` | boolean | `false` | Independent date sort for scanning todos |
 | `agendo.codeScanning.sonarqube.url` | string | empty | SonarQube server URL; tokens live in VS Code SecretStorage |
 | `agendo.codeScanning.sonarqube.projectKey` | string | empty | Project key used for imports |
@@ -127,21 +125,10 @@ The skill's automatic bundled updates are independent of the update-notification
 (`agendo.skillUpdateCheck`). That setting controls whether you are notified when a newer bundled
 version exists; it does not enable or disable canvas installation.
 
-Source actions never run during activation, board opening, or when the version panel first opens.
-**Agendo: Skill Versions and Update Actions...** and **Agendo: Canvas Versions and Update
-Actions...** show installed and bundled versions without contacting the configured source. Choose
-**Check configured source** to make a metadata-only HTTPS request; it writes no files. Choose
-**Install from configured source** (or run the existing explicit source-update command) to fetch
-the local bundle's known file list. Before writing, Agendo requires the source metadata bytes and
-every fetched payload file to exactly match this extension's bundled bytes. A matching version
-string by itself is not sufficient; missing, malformed, or different content is refused without
-changing the installed copy. Source requests reject URL credentials and non-HTTPS URLs, cap each
-response at 5 MB, time out after 15 seconds, and follow at most three revalidated redirects.
-
-The default source URLs point at GitHub `main` and can differ from an older installed extension.
-For a newer component, update the Agendo extension and explicitly install its bundled version.
-Source actions are a compatibility path for users who need to check a configured mirror; they
-cannot install content that differs from the current extension bundle. Clearing either source
-setting disables that source action. Bundled skill upgrades remain automatic only after the user
-has installed the skill once; the user-level canvas remains opt-in and is never installed by source
-checks or activation.
+Component updates are delivered only inside the extension bundle. Agendo does not fetch component
+metadata or files from external sources, so a configured component source is not needed. To get a
+newer component version, update the Agendo extension and explicitly install the bundled version from
+**Agendo: Skill Versions and Update Actions...** or **Agendo: Canvas Versions and Update
+Actions...**. The user-level canvas remains opt-in and is never installed or replaced by activation
+or update checks. Bundled skill upgrades remain automatic only after the user has installed the skill
+once.

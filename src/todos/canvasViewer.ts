@@ -60,9 +60,7 @@ interface CanvasServerModule {
  * checks/installs, and navigation. Everything project-scoped is filtered out. */
 const ROOTLESS_SETTINGS_ALLOWLIST = new Set([
   "check-components",
-  "check-source",
   "install-bundled",
-  "install-source",
   "install",
   "set-default-update-check",
   "set-show-ask-agent",

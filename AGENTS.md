@@ -13,7 +13,7 @@
 
 ## Marketplace review
 
-- Keep the bundled VS Code canvas independent of the user-level Copilot canvas. Require explicit confirmation before a bundled user-level canvas install or repair; activation must not install, update, or remove external canvas files. Install from a configured component source only when its metadata and every payload file match the bundled copy.
+- Keep the bundled VS Code canvas independent of the user-level Copilot canvas. Require explicit confirmation before a bundled user-level canvas install or repair; activation must not install, update, or remove external canvas files. Deliver skill and canvas updates only through the extension bundle; do not add configured-source download paths.
 - Keep the VS Code MCP bridge application-scoped and off by default. Workspace settings must not enable it. Showing MCP configuration may prepare the local bundle but must not enable the bridge or launch Node; the configured client launches the server.
 - When a change affects file writes, executable installs, network requests, credentials, or agent access, review the packaged description, README, relevant guides, and privacy notice together. Distinguish publisher collection from local processing and optional third-party transfers. Document what triggers each transfer, including scanner imports initiated by a configured MCP client without a second Agendo prompt.
 

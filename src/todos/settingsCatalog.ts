@@ -244,27 +244,6 @@ const VSCODE_RAW: readonly RawEntry[] = [
       "When enabled, write a .gitignore into the todos root folder that ignores everything except the .gitignore itself and .agendo-config.json, so the config stays discoverable by search tools and the Agendo skill.",
   },
   {
-    key: "agendo.skillUpdateSource",
-    kind: "vscode",
-    type: "string",
-    defaultValue: "https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/skill",
-    scope: "window",
-    source: "package.json",
-    description:
-      "HTTPS base URL for checking and installing the skill from source. Defaults to GitHub/main, which can differ from the version bundled in this extension.",
-  },
-  {
-    key: "agendo.canvasUpdateSource",
-    kind: "vscode",
-    type: "string",
-    defaultValue:
-      "https://raw.githubusercontent.com/JakeRoxs/agendo/main/resources/canvas/agendo-work-session",
-    scope: "window",
-    source: "package.json",
-    description:
-      "HTTPS base URL for checking and installing the canvas from source. Defaults to GitHub/main, which can differ from the version bundled in this extension.",
-  },
-  {
     key: "agendo.canvas.showAskAgent",
     kind: "vscode",
     type: "boolean",
@@ -292,7 +271,7 @@ const VSCODE_RAW: readonly RawEntry[] = [
     "boolean",
     true,
     "window",
-    "Notify once per bundled version when a newer bundled Skill or Canvas version is still available after activation. Automatic local updates and explicit source checks are independent of this setting.",
+    "Notify once per bundled version when a newer bundled Skill or Canvas version is still available after activation. Automatic local updates are independent of this setting; newer versions arrive with an Agendo extension update.",
   ),
   vscodeEntry(
     "agendo.sortByDate",

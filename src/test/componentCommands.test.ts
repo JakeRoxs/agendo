@@ -20,30 +20,23 @@ suite("Component version actions", () => {
   for (const component of ["skill", "canvas"] as const) {
     const manage = component === "skill" ? Command.ManageSkill : Command.ManageCanvas;
     const install = component === "skill" ? Command.EnableSkill : Command.InstallCanvas;
-    const update = component === "skill" ? Command.UpdateSkill : Command.UpdateCanvas;
     const installingKey = `agendo.${component}Installing`;
-    const updatingKey = `agendo.${component}Updating`;
 
-    test(`${component}: source is not checked before picker and cancel is harmless`, async () => {
+    test(`${component}: the manager opens with local status and no remote check`, async () => {
       const callbacks = new Map<string, () => Promise<void>>();
-      const checked: boolean[] = [];
+      const checked: Array<boolean | undefined> = [];
       let mutations = 0;
       const manager = {
-        getStatus: async (check = false) => {
+        getStatus: async (check?: boolean) => {
           checked.push(check);
           return {
             installed: true,
             installedVersion: "3.0.0",
             bundledVersion: "1.0.0",
             updateAvailable: false,
-            sourceUrl: "https://raw.githubusercontent.com/example/repo/main/component",
-            sourceVersion: check ? "2.0.0" : undefined,
           };
         },
         install: async () => {
-          mutations++;
-        },
-        updateFromSource: async () => {
           mutations++;
         },
       };
@@ -60,7 +53,7 @@ suite("Component version actions", () => {
         ) => {
           assert.ok(options?.title?.includes("installed v3.0.0"));
           assert.ok(options?.title?.includes("bundled v1.0.0"));
-          assert.ok(options?.title?.includes("source not checked"));
+          assert.ok(!options?.title?.includes("source"));
           return undefined;
         },
       );
@@ -69,51 +62,36 @@ suite("Component version actions", () => {
         { skill: manager, canvas: manager } as never,
       );
       await callbacks.get(manage)?.();
-      assert.deepStrictEqual(checked, [false]);
+      assert.deepStrictEqual(checked, [undefined]);
       assert.strictEqual(mutations, 0);
     });
 
-    test(`${component}: configured source check is explicit and writes no files`, async () => {
+    test(`${component}: the picker offers only the bundled version`, async () => {
       const callbacks = new Map<string, () => Promise<void>>();
-      const checked: boolean[] = [];
-      let mutations = 0;
-      const info: string[] = [];
+      const executed: string[] = [];
       const manager = {
-        getStatus: async (check = false) => {
-          checked.push(check);
-          return {
-            installed: true,
-            installedVersion: "1.0.0",
-            bundledVersion: "1.0.0",
-            updateAvailable: false,
-            sourceVersion: check ? "2.0.0" : undefined,
-          };
-        },
-        install: async () => {
-          mutations++;
-        },
-        updateFromSource: async () => {
-          mutations++;
-        },
+        getStatus: async () => ({
+          installed: true,
+          installedVersion: "1.0.0",
+          bundledVersion: "1.0.0",
+          updateAvailable: false,
+        }),
+        install: async () => {},
       };
       mock(vscode.commands, "registerCommand", (id: string, callback: () => Promise<void>) => {
         callbacks.set(id, callback);
         return new vscode.Disposable(() => {});
       });
-      mock(vscode.window, "showQuickPick", async (items: Array<{ action: string }>) =>
-        items.find((item) => item.action === "check"),
-      );
-      mock(vscode.window, "showInformationMessage", async (text: string) => {
-        info.push(text);
+      mock(vscode.commands, "executeCommand", async (id: string) => {
+        executed.push(id);
       });
+      mock(vscode.window, "showQuickPick", async (items: Array<{ action: string }>) => items[0]);
       registerCommands(
         { subscriptions: [] } as never,
         { skill: manager, canvas: manager } as never,
       );
       await callbacks.get(manage)?.();
-      assert.deepStrictEqual(checked, [false, true]);
-      assert.strictEqual(mutations, 0);
-      assert.match(info[0] ?? "", /configured source reports v2\.0\.0; no files were changed/);
+      assert.deepStrictEqual(executed, [install]);
     });
 
     test(`${component}: explicit bundled replacement proceeds without a remote check`, async () => {
@@ -123,7 +101,8 @@ suite("Component version actions", () => {
       const errors: string[] = [];
       const contextKeys: string[] = [];
       let mutations = 0;
-      const installPath = component === "canvas" ? "/temporary/copilot/extensions/agendo-work-session" : undefined;
+      const installPath =
+        component === "canvas" ? "/temporary/copilot/extensions/agendo-work-session" : undefined;
       const manager = {
         ...(installPath ? { getInstallPath: () => installPath } : {}),
         getStatus: async (check?: boolean) => {
@@ -177,10 +156,10 @@ suite("Component version actions", () => {
         assert.strictEqual(confirmationText, "");
       }
       assert.deepStrictEqual(contextKeys, [installingKey]);
-      // The bundled path must never pass checkSource=true to getStatus.
+      // The bundled path must never ask for a remote source check.
       assert.ok(
         checked.every((check) => !check),
-        "bundled path checked the remote source",
+        "bundled path requested a remote source check",
       );
       assert.deepStrictEqual(errors, []);
       assert.match(info[0] ?? "", /replaced: installed v3\.0\.0 → bundled v1\.0\.0/);
@@ -215,107 +194,33 @@ suite("Component version actions", () => {
       assert.strictEqual(mutations, 0);
     });
 
-    test(`${component}: explicit source update re-checks and reports the source version`, async () => {
-      const callbacks = new Map<string, () => Promise<void>>();
-      const info: string[] = [];
-      const errors: string[] = [];
-      const contextKeys: string[] = [];
-      const sourceUrl = "https://raw.githubusercontent.com/example/repo/main/component";
-      let mutations = 0;
-      const manager = {
-        getStatus: async (check = false) => ({
-          installed: true,
-          installedVersion: check ? "3.0.0" : "2.0.0",
-          bundledVersion: "1.0.0",
-          updateAvailable: false,
-          sourceUrl,
-          ...(check ? { sourceVersion: "2.0.0" } : {}),
-        }),
-        install: async () => {
-          mutations++;
-        },
-        updateFromSource: async () => {
-          mutations++;
-        },
-      };
-      mock(vscode.commands, "registerCommand", (id: string, callback: () => Promise<void>) => {
-        callbacks.set(id, callback);
-        return new vscode.Disposable(() => {});
-      });
-      mock(vscode.window, "showInformationMessage", async (text: string) => {
-        info.push(text);
-      });
-      mock(vscode.window, "showErrorMessage", async (text: string) => {
-        errors.push(text);
-      });
-      const busy = {
-        run: async (_label: string, fn: () => Promise<void>, key?: string) => {
-          contextKeys.push(key ?? "");
-          return fn();
-        },
-      };
-      registerCommands(
-        { subscriptions: [] } as never,
-        {
-          skill: manager,
-          canvas: manager,
-          busy,
-        } as never,
-      );
-      await callbacks.get(update)?.();
-      assert.strictEqual(mutations, 1);
-      assert.deepStrictEqual(contextKeys, [updatingKey]);
-      assert.deepStrictEqual(errors, []);
-      assert.strictEqual(
-        info[0],
-        `Agendo ${component} replaced: installed v3.0.0 → verified source v2.0.0.`,
-      );
-    });
-
-    test(`${component}: source error aborts the update without writes`, async () => {
-      const callbacks = new Map<string, () => Promise<void>>();
-      const errors: string[] = [];
-      let mutations = 0;
+    test(`${component}: retired source-update commands are not registered`, async () => {
+      const registered: string[] = [];
       const manager = {
         getStatus: async () => ({
           installed: true,
-          installedVersion: "3.0.0",
+          installedVersion: "1.0.0",
           bundledVersion: "1.0.0",
           updateAvailable: false,
-          sourceUrl: "https://raw.githubusercontent.com/example/repo/main/component",
-          sourceError: "Source version unavailable; check the URL and connection",
         }),
-        install: async () => {
-          mutations++;
-        },
-        updateFromSource: async () => {
-          mutations++;
-        },
+        install: async () => {},
       };
-      mock(vscode.commands, "registerCommand", (id: string, callback: () => Promise<void>) => {
-        callbacks.set(id, callback);
+      mock(vscode.commands, "registerCommand", (id: string) => {
+        registered.push(id);
         return new vscode.Disposable(() => {});
       });
-      mock(vscode.window, "showErrorMessage", async (text: string) => {
-        errors.push(text);
-      });
-      const busy = {
-        run: async (_label: string, fn: () => Promise<void>) => fn(),
-      };
       registerCommands(
         { subscriptions: [] } as never,
-        {
-          skill: manager,
-          canvas: manager,
-          busy,
-        } as never,
+        { skill: manager, canvas: manager } as never,
       );
-      await callbacks.get(update)?.();
-      assert.strictEqual(mutations, 0, "source error must not write");
-      assert.match(
-        errors[0] ?? "",
-        new RegExp(`Failed to update ${component}: Error: Source version unavailable`),
-      );
+      for (const retired of [
+        "agendo.updateSkill",
+        "agendo.updateCanvas",
+        "agendo.skillUpdating",
+        "agendo.canvasUpdating",
+      ]) {
+        assert.ok(!registered.includes(retired), `${retired} must not be registered`);
+      }
     });
   }
 });

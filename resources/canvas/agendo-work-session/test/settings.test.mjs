@@ -41,10 +41,14 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('Tree grouping'));
   });
 
-  it('shows not-checked placeholders for missing skill/canvas source', () => {
+  it('reports bundle-only delivery without a configured source', () => {
     const html = renderSettingsPage({ extensionVersion: '0.3.0' });
-    assert.ok(html.includes('not configured'));
-    assert.ok(html.includes('not checked'));
+    assert.ok(html.includes('Skill and Canvas updates ship with the Agendo extension'));
+    assert.ok(html.includes('Update the extension to get a newer bundled version'));
+    assert.ok(!html.includes('Configured source'));
+    assert.ok(!html.includes('Source version'));
+    assert.ok(!html.includes('data-action="install-source"'));
+    assert.ok(!html.includes('data-action="check-source"'));
   });
 
   it('renders extension version and skill/canvas info', () => {
@@ -55,27 +59,18 @@ describe('renderSettingsPage', () => {
         installed: true,
         installedVersion: '1.5.1',
         bundledVersion: '1.5.1',
-        sourceUrl: 'https://github.com/example/agendo',
-        sourceVersion: '1.6.0',
-        sourceUpdateAvailable: true,
       },
       canvas: {
         known: true,
         installed: true,
         installedVersion: '0.1.6',
         bundledVersion: '0.1.6',
-        sourceUrl: 'https://github.com/example/agendo',
-        sourceVersion: '0.2.0',
-        sourceUpdateAvailable: true,
       },
     });
     assert.ok(html.includes('0.3.0'));
     assert.ok(html.includes('1.5.1'));
     assert.ok(html.includes('0.1.6'));
-    assert.ok(html.includes('1.6.0'));
-    assert.ok(html.includes('0.2.0'));
-    assert.ok(html.includes('data-action="check-source"'));
-    assert.ok(html.includes('data-action="install-source"'));
+    assert.ok(html.includes('data-action="check-components"'));
     assert.ok(html.includes('data-action="open-extension-settings"'));
   });
 
@@ -155,8 +150,8 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('set-show-dependency-nodes'));
     assert.ok(html.includes('set-criteria-changes-enabled'));
     assert.ok(html.includes('set-skill-update-check'));
-    assert.ok(html.includes('set-skill-update-source'));
-    assert.ok(html.includes('set-canvas-update-source'));
+    assert.ok(!html.includes('set-skill-update-source'));
+    assert.ok(!html.includes('set-canvas-update-source'));
     assert.ok(html.includes('checked'));
     assert.match(html, /data-setting="set-sort-by-date" checked/);
     assert.match(html, /data-setting="set-code-scanning-sort-by-date">/);
@@ -425,10 +420,8 @@ describe('renderSettingsPage', () => {
         known: true,
         installed: true,
         installedVersion: '1.5.1',
-        bundledVersion: '1.5.1',
-        sourceUrl: 'https://github.com/example/agendo',
-        sourceVersion: '1.6.0',
-        sourceUpdateAvailable: true,
+        bundledVersion: '1.5.2',
+        bundledUpdateAvailable: true,
       },
       canvas: {
         known: true,
@@ -445,9 +438,9 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('data-component="skill"'));
     assert.ok(html.includes('data-component="canvas"'));
     assert.ok(html.includes('Check for updates'));
-    assert.ok(html.includes('data-action="install-source"'));
     assert.ok(html.includes('data-action="install-bundled"'));
-    assert.ok(html.includes('Update available from your configured source: v1.6.0'));
+    assert.ok(!html.includes('data-action="install-source"'));
+    assert.ok(html.includes('Update to bundled v1.5.2'));
     assert.ok(html.includes('Install bundled v0.1.6'));
   });
 
@@ -456,40 +449,25 @@ describe('renderSettingsPage', () => {
       extensionVersion: '0.3.0',
       skill: {
         known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1',
-        bundledUpdateAvailable: false, sourceUpdateAvailable: false,
-        sourceUrl: 'https://github.com/example/agendo', sourceVersion: '1.5.1',
+        bundledUpdateAvailable: false,
       },
     });
-    assert.ok(current.includes('Bundled version is current — installed v1.5.1.'));
-    assert.ok(current.includes('No newer checked source version is available.'));
+    assert.ok(current.includes('Bundled version is current — installed v1.5.1; newer versions arrive with an Agendo extension update.'));
     assert.ok(current.includes('Check for updates'));
     assert.ok(current.includes('Reinstall bundled v1.5.1'));
-    assert.ok(current.includes('Reinstall from source'));
     assert.ok(!current.includes('Update available'));
+    assert.ok(!current.includes('from source'));
 
     const bundledUpdate = renderSettingsPage({
       extensionVersion: '0.3.0',
       skill: {
         known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.2',
-        bundledUpdateAvailable: true, sourceUpdateAvailable: false,
+        bundledUpdateAvailable: true,
       },
     });
     assert.ok(bundledUpdate.includes('Update available: bundled v1.5.2 is newer than installed v1.5.1.'));
     assert.ok(bundledUpdate.includes('Update to bundled v1.5.2'));
     assert.ok(!bundledUpdate.includes('Reinstall bundled v1.5.2'));
-
-    const sourceUpdate = renderSettingsPage({
-      extensionVersion: '0.3.0',
-      skill: {
-        known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1',
-        bundledUpdateAvailable: false, sourceUpdateAvailable: true,
-        sourceUrl: 'https://github.com/example/agendo', sourceVersion: '1.6.0',
-      },
-    });
-    assert.ok(sourceUpdate.includes('Update available from your configured source: v1.6.0'));
-    assert.ok(sourceUpdate.includes('Update from source v1.6.0'));
-    assert.ok(!sourceUpdate.includes('Install from source'));
-    assert.ok(!sourceUpdate.includes('Reinstall from source'));
 
     const notInstalled = renderSettingsPage({
       extensionVersion: '0.3.0',
@@ -500,49 +478,30 @@ describe('renderSettingsPage', () => {
     assert.ok(!notInstalled.includes('Reinstall bundled'));
   });
 
-  it('distinguishes an unconfigured update source from a checked source', () => {
+  it('never offers a configured-source action', () => {
     const html = renderSettingsPage({
       extensionVersion: '0.3.0',
       skill: {
         known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1',
-        bundledUpdateAvailable: false, sourceUpdateAvailable: false,
+        bundledUpdateAvailable: false,
+        // Legacy payload fields must not reappear as actionable UI.
+        sourceUrl: 'https://github.com/example/agendo',
+        sourceVersion: '1.6.0',
+        sourceUpdateAvailable: true,
       },
     });
-    assert.ok(html.includes('Bundled version is current — installed v1.5.1. No update source is configured.'));
-    assert.ok(html.includes('not configured'));
-    assert.ok(html.includes('not checked'));
     assert.ok(!html.includes('data-action="install-source"'));
-
-    const unchecked = renderSettingsPage({
-      extensionVersion: '0.3.0',
-      skill: {
-        known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1',
-        bundledUpdateAvailable: false, sourceUpdateAvailable: false,
-        sourceUrl: 'https://github.com/example/agendo',
-      },
-    });
-    assert.ok(unchecked.includes('The configured source has not been checked.'));
-    assert.ok(!unchecked.includes('No newer checked source version is available.'));
-
-    const failed = renderSettingsPage({
-      extensionVersion: '0.3.0',
-      skill: {
-        known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1',
-        bundledUpdateAvailable: false, sourceUpdateAvailable: false,
-        sourceUrl: 'https://github.com/example/agendo',
-        sourceError: 'Source version unavailable; check the URL and connection',
-      },
-    });
-    assert.ok(failed.includes('Bundled version is current — installed v1.5.1.'));
-    assert.ok(failed.includes('The configured source could not be checked.'));
-    assert.ok(!failed.includes('No update source is configured.'));
-    assert.ok(failed.includes('Source version unavailable; check the URL and connection'));
+    assert.ok(!html.includes('data-action="check-source"'));
+    assert.ok(!html.includes('Update from source'));
+    assert.ok(!html.includes('Install from source'));
+    assert.ok(!html.includes('Configured source'));
+    assert.ok(!html.includes('Source version'));
   });
 
   it('renders an explicit unknown status when component state is unavailable', () => {
     const html = renderSettingsPage({
       extensionVersion: '0.3.0',
-      skill: { known: false, installed: false, bundledUpdateAvailable: false, sourceUpdateAvailable: false },
+      skill: { known: false, installed: false, bundledUpdateAvailable: false },
     });
     assert.ok(html.includes('unknown'));
     assert.ok(html.includes('Update status unknown. Check for updates to refresh.'));
@@ -562,7 +521,7 @@ describe('renderSettingsPage', () => {
       extensionVersion: '0.3.0',
       settingsOnly: true,
       workspace: { root: 'docs/todos', gitignored: true },
-      viewOptions: { viewMode: 'canvas', groupBy: 'priority', skillUpdateSource: 'https://example.com' },
+      viewOptions: { viewMode: 'canvas', groupBy: 'priority' },
       defaults: { root: 'docs/todos', priority: 'p3', viewMode: 'default', skillUpdateCheck: false },
       boards: [{ scope: 'todos', hiddenStatuses: ['cancelled'] }],
       skill: { known: true, installed: true, installedVersion: '1.5.1', bundledVersion: '1.5.1' },

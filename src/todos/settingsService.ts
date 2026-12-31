@@ -305,28 +305,15 @@ function requireTodoStatusValue(value: unknown): TodoStatus {
   return value as TodoStatus;
 }
 
-/** A configured update source is an HTTPS base URL without embedded credentials. */
-function isValidSourceUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash;
-  } catch {
-    return false;
-  }
-}
-
 /** Normalized component status for the settings canvas; versions are
- * validity-gated so malformed metadata reads as unknown, never as an update. */
+ * validity-gated so malformed metadata reads as unknown, never as an update.
+ * Delivery is bundle-only, so no remote-source state is reported. */
 export interface ComponentSettingsStatus {
   known: boolean;
   installed: boolean;
   installedVersion?: string;
   bundledVersion?: string;
-  sourceUrl?: string;
-  sourceVersion?: string;
-  sourceError?: string;
   bundledUpdateAvailable: boolean;
-  sourceUpdateAvailable: boolean;
 }
 
 /** Derive the canvas-facing component status from a manager snapshot. */
@@ -336,16 +323,12 @@ function normalizeComponentStatus(status: unknown): ComponentSettingsStatus {
       known: false,
       installed: false,
       bundledUpdateAvailable: false,
-      sourceUpdateAvailable: false,
     };
   }
   const raw = status as {
     installed?: unknown;
     installedVersion?: unknown;
     bundledVersion?: unknown;
-    sourceUrl?: unknown;
-    sourceVersion?: unknown;
-    sourceError?: unknown;
   };
   const installed = raw.installed === true;
   const installedVersion = isValidComponentVersion(raw.installedVersion)
@@ -354,28 +337,18 @@ function normalizeComponentStatus(status: unknown): ComponentSettingsStatus {
   const bundledVersion = isValidComponentVersion(raw.bundledVersion)
     ? raw.bundledVersion
     : undefined;
-  const sourceVersion = isValidComponentVersion(raw.sourceVersion) ? raw.sourceVersion : undefined;
   const bundledUpdateAvailable =
     installed &&
     installedVersion !== undefined &&
     bundledVersion !== undefined &&
     compareVersions(bundledVersion, installedVersion) > 0;
-  const sourceUpdateAvailable =
-    installed &&
-    installedVersion !== undefined &&
-    sourceVersion !== undefined &&
-    compareVersions(sourceVersion, installedVersion) > 0;
   const result: ComponentSettingsStatus = {
     known: true,
     installed,
     bundledUpdateAvailable,
-    sourceUpdateAvailable,
   };
   if (installedVersion !== undefined) result.installedVersion = installedVersion;
   if (bundledVersion !== undefined) result.bundledVersion = bundledVersion;
-  if (typeof raw.sourceUrl === "string") result.sourceUrl = raw.sourceUrl;
-  if (sourceVersion !== undefined) result.sourceVersion = sourceVersion;
-  if (typeof raw.sourceError === "string") result.sourceError = raw.sourceError;
   return result;
 }
 
@@ -511,8 +484,6 @@ export class SettingsService {
         sessionsEnabled: this.get<boolean>(Settings.SessionsEnabled) !== false,
         mcpProblemsEnabled: this.get<boolean>(Settings.McpProblemsEnabled) !== false,
         skillUpdateCheck: this.get<boolean>(Settings.SkillUpdateCheck),
-        skillUpdateSource: this.get<string>(Settings.SkillUpdateSource),
-        canvasUpdateSource: this.get<string>(Settings.CanvasUpdateSource),
       },
       defaults: {
         root: this.globalValue(Settings.Root) ?? DEFAULT_TODOS_CONFIG.root,
@@ -539,12 +510,10 @@ export class SettingsService {
       case "open-extension-settings":
       case "open-board":
       case "open-tree":
-      case "check-source":
       case "install":
       case "check-components":
         return this.handleCommandAction(action, component, scope);
       case "install-bundled":
-      case "install-source":
         return this.handleExplicitComponentAction(action, component);
       case "set-group-by":
         return this.handleGroupByAction(payload);
@@ -577,9 +546,6 @@ export class SettingsService {
         return this.handleDefaultSetting(action, payload);
       case "set-skill-update-check":
         return this.handleSkillUpdateCheckAction(payload);
-      case "set-skill-update-source":
-      case "set-canvas-update-source":
-        return this.handleUpdateSource(action, payload);
       case "set-board-status-visibility":
         return this.handleBoardStatusVisibility(payload);
       case "set-section-order":
@@ -644,7 +610,6 @@ export class SettingsService {
       case "open-tree":
         await this.executeCommand("workbench.view.extension.agendo");
         return { success: true, reload: false };
-      case "check-source":
       case "install": {
         if (component !== "skill" && component !== "canvas") {
           throw new Error(`Invalid component: ${component}`);
@@ -663,7 +628,7 @@ export class SettingsService {
     }
   }
 
-  /** Explicit bundled/source install for one component; no quick pick. */
+  /** Explicit bundled install for one component; no quick pick. */
   private async handleExplicitComponentAction(
     action: string,
     component: string | undefined,
@@ -671,13 +636,10 @@ export class SettingsService {
     if (component !== "skill" && component !== "canvas") {
       throw new Error(`Invalid component: ${component}`);
     }
-    const skill = component === "skill";
-    let command: Command;
-    if (action === "install-bundled") {
-      command = skill ? Command.EnableSkill : Command.InstallCanvas;
-    } else {
-      command = skill ? Command.UpdateSkill : Command.UpdateCanvas;
+    if (action !== "install-bundled") {
+      throw new Error(`Unknown component action: ${action}`);
     }
+    const command = component === "skill" ? Command.EnableSkill : Command.InstallCanvas;
     await this.executeCommand(command);
     return { success: true };
   }
@@ -861,33 +823,6 @@ export class SettingsService {
     const mode = this.requireString(payload, "value");
     this.requireCatalogEnum(Settings.ViewMode, mode, `Invalid default preview mode: ${mode}`);
     await this.setDefault(Settings.ViewMode, mode);
-    return { success: true };
-  }
-
-  private async handleUpdateSource(
-    action: string,
-    payload: unknown,
-  ): Promise<SettingsActionResult> {
-    const value = this.requireString(payload, "value");
-    const trimmed = value.trim();
-    const isSkillSource = action === "set-skill-update-source";
-    if (trimmed && !isValidSourceUrl(trimmed)) {
-      if (isSkillSource) {
-        throw new Error(
-          "Use an HTTPS skill update source URL without credentials, query, or fragment.",
-        );
-      }
-      throw new Error(
-        "Use an HTTPS canvas update source URL without credentials, query, or fragment.",
-      );
-    }
-    let setting: Settings;
-    if (isSkillSource) {
-      setting = Settings.SkillUpdateSource;
-    } else {
-      setting = Settings.CanvasUpdateSource;
-    }
-    await this.set(setting, trimmed);
     return { success: true };
   }
 
@@ -1082,8 +1017,6 @@ export interface SettingsInfo {
     sessionsEnabled: boolean;
     mcpProblemsEnabled: boolean;
     skillUpdateCheck: boolean;
-    skillUpdateSource: string;
-    canvasUpdateSource: string;
   };
   defaults: {
     root: string;

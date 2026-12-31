@@ -82,13 +82,7 @@ export function shouldInstallBundled(options: BundledInstallDecision): boolean {
   return comparison === 0 && repairEqual === true;
 }
 
-export interface SourceVersion {
-  sourceUrl?: string;
-  sourceVersion?: string;
-  sourceError?: string;
-}
-
-/** Compare versions only when both are known; a mismatch does not establish origin. */
+/** Compare a locally installed version with the version this extension bundles. */
 export function versionRelationship(installed?: string, available?: string): string {
   if (!isValidComponentVersion(installed) || !isValidComponentVersion(available)) {
     return "comparison unknown";
@@ -97,31 +91,4 @@ export function versionRelationship(installed?: string, available?: string): str
   if (comparison > 0) return "installed is newer; differs";
   if (comparison < 0) return "newer version available";
   return installed === available ? "version matches" : "version differs";
-}
-
-export async function checkSourceVersion(
-  sourceUrl: string,
-  metadata: string,
-  fetch: (url: string) => Promise<string>,
-): Promise<SourceVersion> {
-  try {
-    let end = sourceUrl.length;
-    while (end > 0 && sourceUrl[end - 1] === "/") end--;
-    const base = sourceUrl.slice(0, end);
-    if (!base) throw new Error("No source URL configured");
-    const url = new URL(`${base}/${metadata}`);
-    if (url.protocol !== "https:") throw new Error("Source URL must use HTTPS");
-    if (url.username || url.password) throw new Error("Source URL must not contain credentials");
-    const meta = JSON.parse(await fetch(url.toString()));
-    if (
-      typeof meta.version !== "string" ||
-      !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(meta.version)
-    ) {
-      throw new Error("Source metadata has no valid version");
-    }
-    return { sourceUrl, sourceVersion: meta.version };
-  } catch {
-    // Never claim the bundled version is the source version on a failed check.
-    return { sourceUrl, sourceError: "Source version unavailable; check the URL and connection" };
-  }
 }
