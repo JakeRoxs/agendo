@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in-progress
 priority: p1
 issue_id: "125"
 group: "Marketplace remediation"
@@ -24,18 +24,29 @@ Microsoft has not identified a rejection cause. Engineering can document facts a
 
 ## Acceptance Criteria
 
-- [ ] Draft uses only confirmed identity and neutral questions; actual upload identity is confirmed or explicitly unknown
+- [x] Draft uses only confirmed identity and neutral questions; actual upload identity is confirmed or explicitly unknown
 - [ ] Owner reviewed the nine items; unresolved mandatory facts remain blockers rather than assumed approvals
 - [ ] Privacy, disclosures, executable installation and notices have separate owner dispositions and actionable handoffs
 - [ ] Support status, remaining uncertainty and candidate-build authorization are recorded accurately; no external action taken by this task
 
 ## Resume Context
 
-**Current state:** Pending. Agent may prepare materials; publisher input is required to finish. Do not manufacture decisions to unblock the queue.
+**Current state:** Publisher confirms uploading the GitHub v0.4.0 release VSIX directly. Exact uploaded bytes have not been independently verified. Support draft unsent.
 
-**Next step:** Draft the short question set using 116 §7 as background, removing claims about fixes still in progress.
+**Next step:** Check whether Microsoft has responded, then review outstanding publisher decisions before authorizing a candidate.
 
 ## Work Log
+
+### 2026-12-30 - Publisher answers and unsent support draft
+
+| Question | Source / status | Follow-up |
+| --- | --- | --- |
+| Uploaded file | Publisher reports downloading the VSIX directly from GitHub Releases for 0.4.0, not building locally | Use the release baseline above for comparison; its digest is not a Microsoft-side measurement |
+| Data handling | Publisher reports no direct collection or retention through the extension | Distinguish local files and optional third-party integrations in the notice and listing |
+| Hosting and contact | Publisher accepts repository `PRIVACY.md`, prefers GitHub Issues for general questions and tested both aliases | Both receive mail and send replies from the address originally contacted |
+| Remaining decisions | Publisher review, agreement applicability, support response and candidate authorization unconfirmed | No submission or release authorized |
+
+**Draft only:** Could you identify the policy clause and, if available, the file, behavior or listing field involved in the decision on `jakeroxs.agendo` 0.4.0? What review or resubmission process is available, and what evidence would help? For §8(b)(iii), which field counts as the package description, and may that field summarize the disclosures and link to the full text in the README?
 
 ### 2026-12-30 - Created
 

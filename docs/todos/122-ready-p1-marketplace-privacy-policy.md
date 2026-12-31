@@ -34,11 +34,19 @@ Have a second reader map every public claim to a matrix cell and source citation
 
 ## Resume Context
 
-**Current state:** Ready for independent and owner/legal review. The source-backed matrix, private draft, and unapproved short/long disclosures are complete, but publication prerequisites are intentionally open.
+**Current state:** Owner chose repository `PRIVACY.md` and GitHub Issues for general questions. The draft now includes separate privacy and developer aliases.
 
-**Next step:** Refresh this matrix after any listing changes, then have an independent reader validate every policy claim. Owner/legal approval and item 6 request status remain unresolved.
+**Next step:** Confirm the effective date, agreement and item 6 status; review final text and verify the public link before listing it.
 
 ## Work Log
+
+### 2026-12-30 - Contact routes selected
+
+Added owner-provided privacy and developer aliases to the draft. Distinguished voluntary correspondence from extension data flows. The owner tested both addresses and confirmed that each receives mail and sends replies from the address originally contacted.
+
+### 2026-12-30 - Publisher clarification
+
+Owner confirmed no direct publisher collection or retention through Agendo. Updated the draft to distinguish optional service requests and public support from that statement. The technical second read identified citation and credential wording corrections, now applied; it was not legal review. Hosting preference is confirmed, not publication.
 
 ### 2026-12-30 - Created
 

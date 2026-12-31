@@ -41,6 +41,10 @@ Run `npm run validate:assets`, `npm run package:vsix` and `npm run validate:asse
 
 ## Work Log
 
+### 2026-12-30 - Contact update
+
+The owner selected GitHub Issues for public support and confirmed that both private contact addresses receive mail and send replies from the address originally contacted. Final wording and the live policy URL remain unverified.
+
 ### 2026-12-30 - Created
 
 Reserved the final cross-feature listing pass for after the implementation tasks.

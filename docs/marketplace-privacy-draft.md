@@ -1,15 +1,21 @@
 # Agendo privacy notice — draft for owner review
 
 > **Not approved for publication.** The publisher must verify the facts below, choose an effective
-> date, and supply an appropriate private contact route before this can be linked from a release or
+> date before this can be linked from a release or
 > Marketplace listing. This draft is not legal advice and does not determine whether a particular
 > law applies.
 
 ## Scope and operator
 
-This draft describes the Agendo VS Code extension and its bundled local todo, canvas, skill, and MCP
-features. The extension manifest identifies the Marketplace publisher as `jakeroxs`. The publisher
-must confirm the legal/operator identity and private contact method before publication.
+Agendo does not send your todos, scanner findings, or diagnostics to its publisher (`jakeroxs`)
+for collection or storage. The extension works with files in your workspace. Optional integrations
+can send requests to other services or return data to an agent you configure.
+
+For privacy questions, email [privacy@jakesws.xyz](mailto:privacy@jakesws.xyz).
+For general support, use [GitHub Issues](https://github.com/JakeRoxs/agendo/issues).
+Issues are public. If you need to contact the developer privately, email
+[dev@jakesws.xyz](mailto:dev@jakesws.xyz). The publisher receives the information you choose
+to send. Do not include credentials, private project files, or unredacted logs.
 
 ## What the extension processes
 
@@ -72,9 +78,9 @@ third-party services.
 
 ## Owner review required
 
-- Confirm publisher/operator identity and supply a private contact route
+- Confirm publisher/operator identity
 - Approve the effective date and this policy's scope and factual wording
 - Obtain legal review of Marketplace Agreement §8(b)(ii) separately from §8(b)(iii)
 - Confirm any Microsoft request for additional §8(b)(iii) item 6 details
-- Confirm publication location and packaged link before adding it to listing metadata
+- Use the approved repository location (`PRIVACY.md`) and verify its public link before listing it
 - Recheck the policy after material changes to network requests, storage, defaults, or MCP behavior
