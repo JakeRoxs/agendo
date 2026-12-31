@@ -3072,6 +3072,71 @@ function showComponentInstallResult(
   vscode.window.showInformationMessage(message);
 }
 
+type ManagedComponent = "skill" | "canvas";
+type ComponentMenuAction = "bundle" | "check" | "source";
+
+async function checkComponentSource(
+  component: ManagedComponent,
+  manager: Pick<SkillManager, "getStatus">,
+): Promise<void> {
+  const status = await manager.getStatus(true);
+  if (status.sourceError || !status.sourceVersion) {
+    await vscode.window.showWarningMessage(
+      `${component} source version unavailable; no files were changed.`,
+    );
+    return;
+  }
+  await vscode.window.showInformationMessage(
+    `${component} configured source reports v${status.sourceVersion}; no files were changed.`,
+  );
+}
+
+async function showComponentManager(
+  component: ManagedComponent,
+  manager: Pick<SkillManager, "getStatus">,
+): Promise<void> {
+  const status: SkillStatus = await manager.getStatus();
+  const installed = status.installed
+    ? `v${status.installedVersion ?? "unknown"}`
+    : "not installed";
+  const sourceLabel = status.sourceVersion ? `v${status.sourceVersion}` : "not checked";
+  const sourceDetail =
+    status.sourceError ||
+    (status.sourceVersion
+      ? versionRelationship(status.installedVersion, status.sourceVersion)
+      : "Choose this item to check the configured source; no files are written");
+  const picked: (vscode.QuickPickItem & { action: ComponentMenuAction }) | undefined =
+    await vscode.window.showQuickPick(
+      [
+        {
+          label: `Install bundled version v${status.bundledVersion ?? "unknown"}`,
+          detail: `${versionRelationship(status.installedVersion, status.bundledVersion)}; includes extension defaults`,
+          action: "bundle",
+        },
+        { label: "Check configured source", detail: sourceDetail, action: "check" },
+        {
+          label: `Install from configured source (${sourceLabel})`,
+          detail: "Every fetched file must exactly match the extension bundle before writing",
+          action: "source",
+        },
+      ],
+      {
+        title: `Agendo ${component}: installed ${installed} | bundled v${status.bundledVersion ?? "?"} | source ${sourceLabel}`,
+        placeHolder: "Choose an action",
+      },
+    );
+  if (!picked) return;
+  if (picked.action === "check") {
+    await checkComponentSource(component, manager);
+    return;
+  }
+  const commands = {
+    skill: { bundle: Command.EnableSkill, source: Command.UpdateSkill },
+    canvas: { bundle: Command.InstallCanvas, source: Command.UpdateCanvas },
+  } as const;
+  await vscode.commands.executeCommand(commands[component][picked.action]);
+}
+
 function registerSkillCommands(
   register: Register,
   services: CommandServices,
@@ -3132,66 +3197,9 @@ function registerSkillCommands(
   });
 
   for (const component of ["skill", "canvas"] as const) {
-    register(component === "skill" ? Command.ManageSkill : Command.ManageCanvas, async () => {
-      const manager = component === "skill" ? skill : canvas;
-      const status: SkillStatus = await manager.getStatus();
-      const installed: string = status.installed
-        ? `v${status.installedVersion ?? "unknown"}`
-        : "not installed";
-      const sourceLabel = status.sourceVersion ? `v${status.sourceVersion}` : "not checked";
-      const sourceDetail =
-        status.sourceError ||
-        (status.sourceVersion
-          ? versionRelationship(status.installedVersion, status.sourceVersion)
-          : "Choose this item to check the configured source; no files are written");
-      const picked: (vscode.QuickPickItem & { action: string }) | undefined =
-        await vscode.window.showQuickPick(
-          [
-            {
-              label: `Install bundled version v${status.bundledVersion ?? "unknown"}`,
-              detail: `${versionRelationship(status.installedVersion, status.bundledVersion)}; includes extension defaults`,
-              action: "bundle",
-            },
-            {
-              label: "Check configured source",
-              detail: sourceDetail,
-              action: "check",
-            },
-            {
-              label: `Install from configured source (${sourceLabel})`,
-              detail: "Every fetched file must exactly match the extension bundle before writing",
-              action: "source",
-            },
-          ],
-          {
-            title: `Agendo ${component}: installed ${installed} | bundled v${status.bundledVersion ?? "?"} | source ${sourceLabel}`,
-            placeHolder: "Choose an action",
-          },
-      );
-      if (!picked) return;
-      if (picked.action === "check") {
-        const sourceStatus = await manager.getStatus(true);
-        if (sourceStatus.sourceError || !sourceStatus.sourceVersion) {
-          await vscode.window.showWarningMessage(
-            `${component} source version unavailable; no files were changed.`,
-          );
-        } else {
-          await vscode.window.showInformationMessage(
-            `${component} configured source reports v${sourceStatus.sourceVersion}; no files were changed.`,
-          );
-        }
-        return;
-      }
-      let command: string;
-      if (component === "skill") {
-        if (picked.action === "bundle") command = Command.EnableSkill;
-        else if (picked.action === "source") command = Command.UpdateSkill;
-        else return;
-      } else if (picked.action === "bundle") command = Command.InstallCanvas;
-      else if (picked.action === "source") command = Command.UpdateCanvas;
-      else return;
-      await vscode.commands.executeCommand(command);
-    });
+    const manager = component === "skill" ? skill : canvas;
+    const command = component === "skill" ? Command.ManageSkill : Command.ManageCanvas;
+    register(command, () => showComponentManager(component, manager));
   }
 
   const specs: ExplicitComponentSpec[] = [

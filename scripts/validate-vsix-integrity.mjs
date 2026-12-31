@@ -133,9 +133,36 @@ function rewriteMarketplaceMarkdown(markdown, kind) {
       (prefix.trimStart().startsWith('!') || /\bsrc=["']$/i.test(prefix));
     return `${prefix}${repository}${image ? 'raw' : 'blob'}/HEAD/${clean}${suffix}`;
   };
-  return markdown
-    .replace(/(!?\[[^\]\n]*\]\()([^\n)]*)(\))/g, rewrite)
+  return rewriteMarkdownLinks(markdown, rewrite)
     .replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>)/gi, rewrite);
+}
+
+function rewriteMarkdownLinks(markdown, rewrite) {
+  let output = '';
+  let cursor = 0;
+  while (cursor < markdown.length) {
+    const opening = markdown.indexOf('[', cursor);
+    if (opening < 0) break;
+    const marker = markdown.indexOf('](', opening + 1);
+    if (marker < 0) break;
+    const targetStart = marker + 2;
+    const closing = markdown.indexOf(')', targetStart);
+    const lineEnd = markdown.indexOf('\n', targetStart);
+    if (
+      closing < 0 ||
+      (lineEnd >= 0 && lineEnd < closing) ||
+      closing === targetStart
+    ) {
+      cursor = targetStart;
+      continue;
+    }
+    const start = opening > cursor && markdown[opening - 1] === '!' ? opening - 1 : opening;
+    const prefix = markdown.slice(start, targetStart);
+    const target = markdown.slice(targetStart, closing);
+    output += markdown.slice(cursor, start) + rewrite('', prefix, target, ')');
+    cursor = closing + 1;
+  }
+  return output + markdown.slice(cursor);
 }
 
 function validateGeneratedEntry(path, content, manifest) {
