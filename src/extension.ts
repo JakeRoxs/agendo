@@ -10,7 +10,7 @@ import {
 import { Command } from "./commands";
 import { get, Settings, set, setDefault } from "./configuration";
 import { DiagnosticsService } from "./mcp/diagnosticsService";
-import { installMcpServer, syncMcpResultFormat } from "./mcp/installServer";
+import { syncMcpResultFormat } from "./mcp/installServer";
 import { IpcBridge } from "./mcp/ipcBridge";
 import { workspaceDiscoveryDirectory } from "./mcp/workspaceDiscovery";
 import { out, outputChannel } from "./output";

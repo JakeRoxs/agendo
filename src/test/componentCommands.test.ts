@@ -186,8 +186,8 @@ suite("Component version actions", () => {
       assert.match(info[0] ?? "", /replaced: installed v3\.0\.0 → bundled v1\.0\.0/);
     });
 
-    test(`${component}: cancelled bundled installation does not write`, async () => {
-      if (component !== "canvas") return;
+    test(`${component}: cancelled bundled installation does not write`, async function () {
+      if (component !== "canvas") this.skip();
       const callbacks = new Map<string, () => Promise<void>>();
       let mutations = 0;
       const manager = {

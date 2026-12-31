@@ -125,6 +125,26 @@ function derive(entry: RawEntry, requirements: readonly SettingRequirement[]): C
   return { ...entry, requirements, ...ENTRY_OVERRIDES[entry.key] };
 }
 
+function vscodeEntry(
+  key: string,
+  type: CatalogType,
+  defaultValue: unknown,
+  scope: CatalogScope,
+  description: string,
+  enumValues?: readonly string[],
+): RawEntry {
+  return {
+    key,
+    kind: "vscode",
+    type,
+    defaultValue,
+    scope,
+    source: "package.json",
+    ...(enumValues ? { enumValues } : {}),
+    description,
+  };
+}
+
 /** VS Code contributed settings, mirroring package.json contributes.configuration. */
 const VSCODE_RAW: readonly RawEntry[] = [
   {
@@ -253,98 +273,71 @@ const VSCODE_RAW: readonly RawEntry[] = [
     source: "package.json",
     description: "Show the Ask Agent panel in Agendo's VS Code work-session canvas.",
   },
-  {
-    key: "agendo.canvas.sectionOrder",
-    kind: "vscode",
-    type: "object",
-    defaultValue: {},
-    scope: "window",
-    source: "package.json",
-    description:
-      "Per-status section order for the work-session canvas todo page, keyed by todo status. Managed by dragging or moving section handles in the canvas; each status keeps an independent order and the defaults apply until customized. The todo page's section reorder controls are the only edit surface for this setting; the settings page shows it read-only.",
-  },
-  {
-    key: "agendo.showDependencyNodes",
-    kind: "vscode",
-    type: "boolean",
-    defaultValue: false,
-    scope: "window",
-    source: "package.json",
-    description:
-      "When enabled, blocked todos appear as collapsible dependency nodes under their blockers in the tree view instead of in their priority group.",
-  },
-  {
-    key: "agendo.skillUpdateCheck",
-    kind: "vscode",
-    type: "boolean",
-    defaultValue: true,
-    scope: "window",
-    source: "package.json",
-    description:
-      "Notify once per bundled version when a newer bundled Skill or Canvas version is still available after activation. Automatic local updates and explicit source checks are independent of this setting.",
-  },
-  {
-    key: "agendo.sortByDate",
-    kind: "vscode",
-    type: "boolean",
-    defaultValue: false,
-    scope: "window",
-    source: "package.json",
-    description:
-      "When enabled, sort todos within each priority group by last modified date (most recent first) instead of by issue ID.",
-  },
-  {
-    key: "agendo.groupBy",
-    kind: "vscode",
-    type: "string",
-    defaultValue: "status",
-    scope: "window",
-    source: "package.json",
-    enumValues: ["status", "priority", "group", "none"],
-    description:
-      "How todos are grouped in the tree view: by status (default), priority, group, or flat (none).",
-  },
-  {
-    key: "agendo.criteriaChanges.enabled",
-    kind: "vscode",
-    type: "boolean",
-    defaultValue: false,
-    scope: "window",
-    source: "package.json",
-    description:
-      "When enabled, criteria change settings are exposed in a dedicated settings panel instead of the per-todo page view.",
-  },
-  {
-    key: "agendo.sessions.enabled",
-    kind: "vscode",
-    type: "boolean",
-    defaultValue: true,
-    scope: "window",
-    source: "package.json",
-    description:
-      "Enable Agendo session capture, recap, and archiving. Disabling sessions keeps existing notes on disk.",
-  },
-  {
-    key: "agendo.mcp.problems.enabled",
-    kind: "vscode",
-    type: "boolean",
-    defaultValue: false,
-    scope: "application",
-    source: "package.json",
-    description:
-      "Enable the Agendo local MCP bridge, including live workspace discovery, diagnostics, and scanner refresh. Off by default; enable deliberately in User Settings. Workspace settings cannot enable the bridge.",
-  },
-  {
-    key: "agendo.mcp.resultFormat",
-    kind: "vscode",
-    type: "string",
-    defaultValue: "toon",
-    scope: "application",
-    source: "package.json",
-    enumValues: ["toon", "json"],
-    description:
-      "Text format for Agendo MCP tool results. Restart the Agendo MCP server after changing this setting. Structured results are unchanged.",
-  },
+  vscodeEntry(
+    "agendo.canvas.sectionOrder",
+    "object",
+    {},
+    "window",
+    "Per-status section order for the work-session canvas todo page, keyed by todo status. Managed by dragging or moving section handles in the canvas; each status keeps an independent order and the defaults apply until customized. The todo page's section reorder controls are the only edit surface for this setting; the settings page shows it read-only.",
+  ),
+  vscodeEntry(
+    "agendo.showDependencyNodes",
+    "boolean",
+    false,
+    "window",
+    "When enabled, blocked todos appear as collapsible dependency nodes under their blockers in the tree view instead of in their priority group.",
+  ),
+  vscodeEntry(
+    "agendo.skillUpdateCheck",
+    "boolean",
+    true,
+    "window",
+    "Notify once per bundled version when a newer bundled Skill or Canvas version is still available after activation. Automatic local updates and explicit source checks are independent of this setting.",
+  ),
+  vscodeEntry(
+    "agendo.sortByDate",
+    "boolean",
+    false,
+    "window",
+    "When enabled, sort todos within each priority group by last modified date (most recent first) instead of by issue ID.",
+  ),
+  vscodeEntry(
+    "agendo.groupBy",
+    "string",
+    "status",
+    "window",
+    "How todos are grouped in the tree view: by status (default), priority, group, or flat (none).",
+    ["status", "priority", "group", "none"],
+  ),
+  vscodeEntry(
+    "agendo.criteriaChanges.enabled",
+    "boolean",
+    false,
+    "window",
+    "When enabled, criteria change settings are exposed in a dedicated settings panel instead of the per-todo page view.",
+  ),
+  vscodeEntry(
+    "agendo.sessions.enabled",
+    "boolean",
+    true,
+    "window",
+    "Enable Agendo session capture, recap, and archiving. Disabling sessions keeps existing notes on disk.",
+  ),
+  vscodeEntry(
+    "agendo.mcp.problems.enabled",
+    "boolean",
+    false,
+    "application",
+    "Enable the Agendo local MCP bridge, including live workspace discovery, diagnostics, and scanner refresh. Off by default; enable deliberately in User Settings. Workspace settings cannot enable the bridge.",
+  ),
+  vscodeEntry(
+    "agendo.mcp.resultFormat",
+    "string",
+    "toon",
+    "application",
+    "Text format for Agendo MCP tool results. Restart the Agendo MCP server after changing this setting. Structured results are unchanged.",
+    ["toon", "json"],
+  ),
 ];
 
 /**

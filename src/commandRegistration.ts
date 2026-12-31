@@ -3010,46 +3010,66 @@ async function runExplicitComponent(
 ): Promise<void> {
   const fromSource = action === "source";
   try {
-    if (!fromSource && spec.installPath) {
-      const destination = spec.installPath();
-      const confirmed = await vscode.window.showWarningMessage(
-        `Install the bundled Agendo ${spec.name} canvas to:\n${destination}\n\nCopilot may execute files in this folder. This install replaces matching files already there. It does not install the canvas inside VS Code; the internal viewer works without it.`,
-        { modal: true },
-        "Install canvas",
-      );
-      if (confirmed !== "Install canvas") return;
-    }
+    if (!await confirmBundledComponentInstall(spec, fromSource)) return;
     const previous = await spec.manager.getStatus(fromSource);
     if (fromSource && previous.sourceError) throw new Error(previous.sourceError);
-    await busy.run(
-      `${fromSource ? "Updating" : "Installing"} ${spec.name}…`,
-      async () => {
-        if (fromSource) await spec.manager.updateFromSource();
-        else await spec.manager.install();
-      },
-      fromSource ? spec.updatingKey : spec.installingKey,
-    );
+    await installOrUpdateComponent(spec, fromSource, busy);
     const next = await spec.manager.getStatus();
-    const replaced = fromSource
-      ? Boolean(previous.installedVersion && next.installedVersion)
-      : Boolean(previous.installedVersion);
-    const available = fromSource
-      ? next.installedVersion
-      : (next.bundledVersion ?? previous.bundledVersion);
-    const version = available ?? "?";
-    const detail = fromSource
-      ? `verified source v${version}`
-      : `bundled v${version} (included in this extension)`;
-    vscode.window.showInformationMessage(
-      replaced
-        ? `Agendo ${spec.name} replaced: installed v${previous.installedVersion} → ${detail}.`
-        : `Agendo ${spec.name} installed: ${detail}.`,
-    );
+    showComponentInstallResult(spec, fromSource, previous, next);
   } catch (error) {
     vscode.window.showErrorMessage(
       `Failed to ${fromSource ? "update" : "install"} ${spec.name}: ${error}`,
     );
   }
+}
+
+async function confirmBundledComponentInstall(
+  spec: ExplicitComponentSpec,
+  fromSource: boolean,
+): Promise<boolean> {
+  if (fromSource || !spec.installPath) return true;
+  const destination = spec.installPath();
+  const confirmed = await vscode.window.showWarningMessage(
+    `Install the bundled Agendo ${spec.name} canvas to:\n${destination}\n\nCopilot may execute files in this folder. This install replaces matching files already there. It does not install the canvas inside VS Code; the internal viewer works without it.`,
+    { modal: true },
+    "Install canvas",
+  );
+  return confirmed === "Install canvas";
+}
+
+async function installOrUpdateComponent(
+  spec: ExplicitComponentSpec,
+  fromSource: boolean,
+  busy: BusyIndicator,
+): Promise<void> {
+  await busy.run(
+    `${fromSource ? "Updating" : "Installing"} ${spec.name}…`,
+    async () => {
+      if (fromSource) await spec.manager.updateFromSource();
+      else await spec.manager.install();
+    },
+    fromSource ? spec.updatingKey : spec.installingKey,
+  );
+}
+
+function showComponentInstallResult(
+  spec: ExplicitComponentSpec,
+  fromSource: boolean,
+  previous: SkillStatus,
+  next: SkillStatus,
+): void {
+  const replaced = previous.installedVersion &&
+    (fromSource ? next.installedVersion : true);
+  const available = fromSource
+    ? next.installedVersion
+    : (next.bundledVersion ?? previous.bundledVersion);
+  const detail = fromSource
+    ? `verified source v${available ?? "?"}`
+    : `bundled v${available ?? "?"} (included in this extension)`;
+  const message = replaced
+    ? `Agendo ${spec.name} replaced: installed v${previous.installedVersion} → ${detail}.`
+    : `Agendo ${spec.name} installed: ${detail}.`;
+  vscode.window.showInformationMessage(message);
 }
 
 function registerSkillCommands(
@@ -3167,11 +3187,9 @@ function registerSkillCommands(
         if (picked.action === "bundle") command = Command.EnableSkill;
         else if (picked.action === "source") command = Command.UpdateSkill;
         else return;
-      } else {
-        if (picked.action === "bundle") command = Command.InstallCanvas;
-        else if (picked.action === "source") command = Command.UpdateCanvas;
-        else return;
-      }
+      } else if (picked.action === "bundle") command = Command.InstallCanvas;
+      else if (picked.action === "source") command = Command.UpdateCanvas;
+      else return;
       await vscode.commands.executeCommand(command);
     });
   }

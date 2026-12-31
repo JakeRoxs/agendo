@@ -9,9 +9,9 @@ scan_source: sonarqube
 scan_scope: "sonarqube:a024a31a3c5ec4656c6314563ba7cb7c72d678035369907a8ce6c4d55efe9d74:JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351"
 scan_grouping: file
 scan_target: "src/todos/todoModel.ts"
-scan_refreshed_at: "2026-12-14T04:30:37.408Z"
+scan_refreshed_at: "2026-12-31T00:30:12.219Z"
 scan_analysis_branch: "main"
-scan_analyzed_at: "2026-12-14T03:12:06.000Z"
+scan_analyzed_at: "2026-12-31T00:19:56.000Z"
 scan_review_required: false
 ---
 
@@ -22,13 +22,13 @@ Review these scanner findings and verify any fix before completing this todo.
 <!-- agendo:scan-evidence:start -->
 ## Scanner Evidence
 
-**Retrieved:** 2026-12-14T04:30:37.408Z
+**Retrieved:** 2026-12-31T00:30:12.219Z
 
 **Branch:** main
 
-**Latest analysis reported by SonarQube:** 2026-12-14T03:12:06.000Z
+**Latest analysis reported by SonarQube:** 2026-12-31T00:19:56.000Z
 
-1 reported; 0 not returned. This retrieves existing scanner results, not a new analysis.
+0 reported; 1 not returned. This retrieves existing scanner results, not a new analysis.
 
 ### Affected Locations
 
@@ -39,6 +39,8 @@ Review these scanner findings and verify any fix before completing this todo.
 **Problem:** Use \`export…from\` to re-export \`buildFileName\`.
 
 **Severity:** MINOR
+
+**Observation:** Cleared because it was absent from the latest successful result.
 
 [View finding ac02220e-ca98-4167-a972-6a550162d51f](sonarqube-issue://open?key=ac02220e-ca98-4167-a972-6a550162d51f&project=JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351)
 
@@ -119,15 +121,17 @@ export { foo };
 This rule raises an issue when code imports named or namespace bindings from a module and then immediately re-exports them, possibly under a different name, without using them elsewhere.
 
 <!-- agendo:scan-snapshot
-{"source":"sonarqube","scope":"sonarqube:a024a31a3c5ec4656c6314563ba7cb7c72d678035369907a8ce6c4d55efe9d74:JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/todoModel.ts","version":1,"retrievedAt":"2026-12-14T04:30:37.408Z","analysisBranch":"main","analyzedAt":"2026-12-14T03:12:06.000Z","findings":[{"id":"ac02220e-ca98-4167-a972-6a550162d51f","rule":"typescript:S7763","severity":"MINOR","message":"Use `export…from` to re-export `buildFileName`.","path":"src/todos/todoModel.ts","resolved":true,"returned":true}],"rules":[{"id":"typescript:S7763","title":"Re-exports should use \"export...from\" syntax","description":"#### Why is this an issue?\n\nWhen re-exporting named or namespace bindings from a module, using separate import and export statements creates unnecessary verbosity and intermediate variables.\n\nThe pattern of importing something just to export it again is common when creating barrel exports or module facades. However, JavaScript provides the `export…​from` syntax specifically for this use case.\n\nUsing `import` followed by `export` for re-exports has several drawbacks:\n\n*   It creates unnecessary intermediate variables that serve no purpose\n*   It makes the code more verbose and harder to read\n*   It requires two statements where one would suffice\n*   It can confuse readers about whether the imported values are used locally\n\nThe `export…​from` syntax is more explicit about the intent to re-export and eliminates the intermediate step entirely.\n\n##### What is the potential impact?\n\nThis issue affects code readability and maintainability. While it doesn’t cause runtime problems, it makes the codebase more verbose and potentially confusing for developers who need to understand the module’s exports.\n\n##### How to fix?\n\nReplace the import and export statements with a single `export…​from` statement. Use `export { …​ } from` for named re-exports and `export * as …​ from` for namespace re-exports. Preserve any aliases in the export clause.\n\n##### Non-compliant code examples\n\n```\nimport { named } from './foo.js';\nexport { named }; // Noncompliant\n```\n\n```\nimport * as ns from './foo.js';\nexport { ns }; // Noncompliant\n```\n\n##### Compliant code examples\n\n```\nexport { named } from './foo.js';\n```\n\n```\nexport * as ns from './foo.js';\n```\n\n##### Exceptions\n\nNo issue will be raised when re-exporting a default import. This includes cases where the imported default is re-exported under a named alias.\n\n```\nimport logger from './logger.js';\nexport { logger as appLogger };\n```\n\nNo issue will be raised when named or namespace imports are also used locally in the same module. Replacing the import with an `export…​from` statement would remove the local binding needed by that local usage.\n\n```\nimport { foo } from './foo.js';\nexport const values = [foo];\nexport { foo };\n```\n\n##### Documentation\n\n*   [eslint-plugin-unicorn](https://github.com/sindresorhus/eslint-plugin-unicorn#readme) - Rule [prefer-export-from](https://github.com/sindresorhus/eslint-plugin-unicorn/blob/HEAD/docs/rules/prefer-export-from.md)\n*   MDN - export statement - [Comprehensive documentation on JavaScript export statements including export…​from syntax](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export)\n*   MDN - import statement - [Documentation on JavaScript import statements and module imports](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import)\n\n#### Overview\n\nThis rule raises an issue when code imports named or namespace bindings from a module and then immediately re-exports them, possibly under a different name, without using them elsewhere."}]}
+{"source":"sonarqube","scope":"sonarqube:a024a31a3c5ec4656c6314563ba7cb7c72d678035369907a8ce6c4d55efe9d74:JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/todoModel.ts","version":1,"retrievedAt":"2026-12-31T00:30:12.219Z","analysisBranch":"main","analyzedAt":"2026-12-31T00:19:56.000Z","findings":[{"id":"ac02220e-ca98-4167-a972-6a550162d51f","rule":"typescript:S7763","severity":"MINOR","message":"Use `export…from` to re-export `buildFileName`.","path":"src/todos/todoModel.ts","returned":false}],"rules":[{"id":"typescript:S7763","title":"Re-exports should use \"export...from\" syntax","description":"#### Why is this an issue?\n\nWhen re-exporting named or namespace bindings from a module, using separate import and export statements creates unnecessary verbosity and intermediate variables.\n\nThe pattern of importing something just to export it again is common when creating barrel exports or module facades. However, JavaScript provides the `export…​from` syntax specifically for this use case.\n\nUsing `import` followed by `export` for re-exports has several drawbacks:\n\n*   It creates unnecessary intermediate variables that serve no purpose\n*   It makes the code more verbose and harder to read\n*   It requires two statements where one would suffice\n*   It can confuse readers about whether the imported values are used locally\n\nThe `export…​from` syntax is more explicit about the intent to re-export and eliminates the intermediate step entirely.\n\n##### What is the potential impact?\n\nThis issue affects code readability and maintainability. While it doesn’t cause runtime problems, it makes the codebase more verbose and potentially confusing for developers who need to understand the module’s exports.\n\n##### How to fix?\n\nReplace the import and export statements with a single `export…​from` statement. Use `export { …​ } from` for named re-exports and `export * as …​ from` for namespace re-exports. Preserve any aliases in the export clause.\n\n##### Non-compliant code examples\n\n```\nimport { named } from './foo.js';\nexport { named }; // Noncompliant\n```\n\n```\nimport * as ns from './foo.js';\nexport { ns }; // Noncompliant\n```\n\n##### Compliant code examples\n\n```\nexport { named } from './foo.js';\n```\n\n```\nexport * as ns from './foo.js';\n```\n\n##### Exceptions\n\nNo issue will be raised when re-exporting a default import. This includes cases where the imported default is re-exported under a named alias.\n\n```\nimport logger from './logger.js';\nexport { logger as appLogger };\n```\n\nNo issue will be raised when named or namespace imports are also used locally in the same module. Replacing the import with an `export…​from` statement would remove the local binding needed by that local usage.\n\n```\nimport { foo } from './foo.js';\nexport const values = [foo];\nexport { foo };\n```\n\n##### Documentation\n\n*   [eslint-plugin-unicorn](https://github.com/sindresorhus/eslint-plugin-unicorn#readme) - Rule [prefer-export-from](https://github.com/sindresorhus/eslint-plugin-unicorn/blob/HEAD/docs/rules/prefer-export-from.md)\n*   MDN - export statement - [Comprehensive documentation on JavaScript export statements including export…​from syntax](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export)\n*   MDN - import statement - [Documentation on JavaScript import statements and module imports](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import)\n\n#### Overview\n\nThis rule raises an issue when code imports named or namespace bindings from a module and then immediately re-exports them, possibly under a different name, without using them elsewhere."}],"clearedIds":["ac02220e-ca98-4167-a972-6a550162d51f"]}
 -->
-<!-- agendo:scan-evidence:end -->
+<!-- agendo:scan-branches
+{"version":1,"lanes":[{"key":"default","branch":null,"snapshot":{"source":"sonarqube","scope":"sonarqube:a024a31a3c5ec4656c6314563ba7cb7c72d678035369907a8ce6c4d55efe9d74:JakeRoxs_agendo_0e06f1d4-7d6a-4e3c-98e8-6e6e2bbcf351","grouping":"file","target":"src/todos/todoModel.ts","version":1,"retrievedAt":"2026-12-31T00:30:12.219Z","analysisBranch":"main","analyzedAt":"2026-12-31T00:19:56.000Z","findings":[{"id":"ac02220e-ca98-4167-a972-6a550162d51f","rule":"typescript:S7763","severity":"MINOR","message":"Use `export…from` to re-export `buildFileName`.","path":"src/todos/todoModel.ts","returned":false}],"rules":[{"id":"typescript:S7763","title":"Re-exports should use \"export...from\" syntax","description":"#### Why is this an issue?\n\nWhen re-exporting named or namespace bindings from a module, using separate import and export statements creates unnecessary verbosity and intermediate variables.\n\nThe pattern of importing something just to export it again is common when creating barrel exports or module facades. However, JavaScript provides the `export…​from` syntax specifically for this use case.\n\nUsing `import` followed by `export` for re-exports has several drawbacks:\n\n*   It creates unnecessary intermediate variables that serve no purpose\n*   It makes the code more verbose and harder to read\n*   It requires two statements where one would suffice\n*   It can confuse readers about whether the imported values are used locally\n\nThe `export…​from` syntax is more explicit about the intent to re-export and eliminates the intermediate step entirely.\n\n##### What is the potential impact?\n\nThis issue affects code readability and maintainability. While it doesn’t cause runtime problems, it makes the codebase more verbose and potentially confusing for developers who need to understand the module’s exports.\n\n##### How to fix?\n\nReplace the import and export statements with a single `export…​from` statement. Use `export { …​ } from` for named re-exports and `export * as …​ from` for namespace re-exports. Preserve any aliases in the export clause.\n\n##### Non-compliant code examples\n\n```\nimport { named } from './foo.js';\nexport { named }; // Noncompliant\n```\n\n```\nimport * as ns from './foo.js';\nexport { ns }; // Noncompliant\n```\n\n##### Compliant code examples\n\n```\nexport { named } from './foo.js';\n```\n\n```\nexport * as ns from './foo.js';\n```\n\n##### Exceptions\n\nNo issue will be raised when re-exporting a default import. This includes cases where the imported default is re-exported under a named alias.\n\n```\nimport logger from './logger.js';\nexport { logger as appLogger };\n```\n\nNo issue will be raised when named or namespace imports are also used locally in the same module. Replacing the import with an `export…​from` statement would remove the local binding needed by that local usage.\n\n```\nimport { foo } from './foo.js';\nexport const values = [foo];\nexport { foo };\n```\n\n##### Documentation\n\n*   [eslint-plugin-unicorn](https://github.com/sindresorhus/eslint-plugin-unicorn#readme) - Rule [prefer-export-from](https://github.com/sindresorhus/eslint-plugin-unicorn/blob/HEAD/docs/rules/prefer-export-from.md)\n*   MDN - export statement - [Comprehensive documentation on JavaScript export statements including export…​from syntax](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export)\n*   MDN - import statement - [Documentation on JavaScript import statements and module imports](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import)\n\n#### Overview\n\nThis rule raises an issue when code imports named or namespace bindings from a module and then immediately re-exports them, possibly under a different name, without using them elsewhere."}],"clearedIds":["ac02220e-ca98-4167-a972-6a550162d51f"]}}]}
+--><!-- agendo:scan-evidence:end -->
 
 ## Acceptance Criteria
 
 ### Findings
 
-- [x] [ac02220e-ca98-4167-a972-6a550162d51f] `typescript:S7763` — Use \`export…from\` to re-export \`buildFileName\`. (src/todos/todoModel.ts)
+- [x] [ac02220e-ca98-4167-a972-6a550162d51f] `typescript:S7763` — Use \`export…from\` to re-export \`buildFileName\`. (src/todos/todoModel.ts) (not returned)
 
 ### End Findings
 
@@ -142,6 +146,10 @@ This rule raises an issue when code imports named or namespace bindings from a m
 
 
 ## Work Log
+
+### 2026-12-31T00:30:12.219Z - Scanner import
+
+Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 
 ### 2026-12-14T04:30:37.408Z - Scanner import
 
@@ -175,7 +183,7 @@ Scanner findings: 1 resolved, 0 open, 0 unknown.
 **Next step:** Run a fresh full SonarQube scan and verify S7763 clearance; do not complete before scan confirmation.
 
 <!-- agendo:scan-resume:start -->
-**Current state:** Scanner results retrieved at 2026-12-14T04:30:37.408Z. Scanner findings: 1 resolved, 0 open, 0 unknown.
+**Current state:** Scanner results retrieved at 2026-12-31T00:30:12.219Z. Scanner findings: 0 resolved, 0 open, 0 unknown, 1 cleared (not returned).
 **Next step:** All findings and recorded acceptance criteria are satisfied.
 <!-- agendo:scan-resume:end -->
 

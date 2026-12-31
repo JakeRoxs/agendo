@@ -10,7 +10,11 @@ const metafilePaths = [
   join(root, '.artifacts', 'extension-metafile.json'),
   join(root, '.artifacts', 'mcp-metafile.json'),
 ];
-const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+const compareText = (left, right) => {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+};
 
 function packageLocation(input) {
   const normalized = input.split(sep).join('/');
@@ -47,7 +51,7 @@ export function discoverPackages(metafiles) {
 function readPackageRecord(location, lockfile, projectRoot) {
   if (
     !location.packagePath.startsWith('node_modules/') ||
-    location.packagePath.split('/').some((part) => part === '..')
+    location.packagePath.split('/').includes('..')
   ) {
     throw new Error(`${location.packageName}: unsafe package path in bundle metadata`);
   }
@@ -67,10 +71,6 @@ function readPackageRecord(location, lockfile, projectRoot) {
   }
 
   const directory = join(projectRoot, location.packagePath);
-  const files = Object.keys(packageJson.files ?? {});
-  void files;
-  const topLevel = readFileSync(join(directory, 'package.json'), 'utf8');
-  void topLevel;
   const materialNames = readdirSync(directory).filter((name) =>
     /^(?:license|copying|notice)(?:[._ -].*)?$/i.test(name),
   );
@@ -153,7 +153,7 @@ export function validateArtifacts(manifestText, noticesText, projectRoot = root)
   }
   const locations = manifest.packages.map(({ name, packagePath }) => {
     if (typeof name !== 'string' || typeof packagePath !== 'string') {
-      throw new Error('third-party-bundle-inputs.json: package entries require name and packagePath');
+      throw new TypeError('third-party-bundle-inputs.json: package entries require name and packagePath');
     }
     return { packageName: name, packagePath };
   });

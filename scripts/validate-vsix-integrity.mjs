@@ -24,7 +24,7 @@ function walkFiles(root, directory, shouldSkip) {
     }
   };
   visit(join(root, directory));
-  return result.sort();
+  return result.sort((left, right) => left.localeCompare(right));
 }
 
 function archiveEntryNames(buffer, archive) {
@@ -69,18 +69,27 @@ function normalizeArchivePath(name) {
     name.startsWith('\\') ||
     /^[a-z]:/i.test(name) ||
     name.includes('\\') ||
-    name.split('/').some(part => part === '..' || part === '.')
+    hasUnsafePathSegment(name)
   ) {
     throw new Error(`${name || '<empty>'}: unsafe VSIX entry path`);
   }
-  return name.replace(/\/+$/, '');
+  while (name.endsWith('/')) name = name.slice(0, -1);
+  return name;
+}
+
+function hasUnsafePathSegment(name) {
+  for (const part of name.split('/')) {
+    if (part === '..' || part === '.') return true;
+  }
+  return false;
 }
 
 function canonicalJson(value) {
   if (Array.isArray(value)) return value.map(canonicalJson);
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.keys(value).sort().map(key => [key, canonicalJson(value[key])]),
+      Object.keys(value).sort((left, right) => left.localeCompare(right))
+        .map(key => [key, canonicalJson(value[key])]),
     );
   }
   return value;
@@ -125,8 +134,8 @@ function rewriteMarketplaceMarkdown(markdown, kind) {
     return `${prefix}${repository}${image ? 'raw' : 'blob'}/HEAD/${clean}${suffix}`;
   };
   return markdown
-    .replace(/(!?\[[^\]]*\]\()([^)]+)(\))/g, rewrite)
-    .replace(/(<img\b[^>]*?\bsrc=["'])([^"']+)(["'][^>]*>)/gi, rewrite);
+    .replace(/(!?\[[^\]\n]*\]\()([^\n)]*)(\))/g, rewrite)
+    .replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>)/gi, rewrite);
 }
 
 function validateGeneratedEntry(path, content, manifest) {
@@ -148,14 +157,16 @@ function validateGeneratedEntry(path, content, manifest) {
   }
 }
 
-export async function validateVsixIntegrity(archive, zip, buffer, root) {
+function validateBuildOutputs(archive, root) {
   if (!statSync(join(root, 'out'), { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`${archive}: matching extension build output is unavailable; run npm run compile && npm run bundle first`);
   }
   if (!statSync(join(root, 'resources/mcp/server.bundle.mjs'), { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`${archive}: matching MCP build output is unavailable; run npm run mcp:compile first`);
   }
-  const names = archiveEntryNames(buffer, archive);
+}
+
+function normalizeArchiveEntries(archive, names) {
   const normalizedNames = [];
   const seen = new Map();
   for (const rawName of names) {
@@ -168,8 +179,10 @@ export async function validateVsixIntegrity(archive, zip, buffer, root) {
     seen.set(collisionKey, name);
     if (!rawName.endsWith('/')) normalizedNames.push(name);
   }
+  return normalizedNames;
+}
 
-  const expected = expectedInventory(root);
+function validateInventory(archive, normalizedNames, expected) {
   const actual = new Set(normalizedNames);
   for (const expectedPath of expected.keys()) {
     if (!actual.has(expectedPath)) throw new Error(`${archive}: missing expected entry "${expectedPath}"`);
@@ -177,43 +190,62 @@ export async function validateVsixIntegrity(archive, zip, buffer, root) {
   for (const actualPath of actual) {
     if (!expected.has(actualPath)) throw new Error(`${archive}: unexplained extra entry "${actualPath}"`);
   }
+}
 
+function readManifest(root) {
   let manifest;
   try {
     manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   } catch (error) {
     throw new Error(`package.json: cannot read expected manifest (${error.message})`);
   }
-  let packagedManifest;
-  for (const [archivePath, input] of expected) {
-    if (input.transform === 'generated') {
-      const content = await zip.file(archivePath).async('string');
-      validateGeneratedEntry(archivePath, content, manifest);
-      continue;
-    }
-    const source = readFileSync(join(root, input.sourcePath));
-    const entry = zip.file(archivePath);
-    if (!entry) throw new Error(`${archive}: missing expected entry "${archivePath}"`);
-    const actualBytes = await entry.async('nodebuffer');
-    if (input.transform === 'bytes') {
-      if (!source.equals(actualBytes)) throw new Error(`${archive}: packaged bytes differ from build input "${archivePath}"`);
-    } else {
-      const expectedText = rewriteMarketplaceMarkdown(source.toString('utf8'), input.transform);
-      if (expectedText !== actualBytes.toString('utf8')) {
-        throw new Error(`${archive}: packaged Markdown differs beyond supported link rewriting "${archivePath}"`);
-      }
-    }
-    if (archivePath === MANIFEST_PATH) {
-      try {
-        packagedManifest = JSON.parse(actualBytes.toString('utf8'));
-      } catch (error) {
-        throw new Error(`${archive}: invalid packaged extension/package.json (${error.message})`);
-      }
-      if (JSON.stringify(canonicalJson(packagedManifest)) !== JSON.stringify(canonicalJson(manifest))) {
-        throw new Error(`${archive}: packaged extension/package.json differs from checked-out package.json`);
-      }
+  return manifest;
+}
+
+async function validateExpectedEntry(archive, zip, root, manifest, archivePath, input) {
+  if (input.transform === 'generated') {
+    const content = await zip.file(archivePath).async('string');
+    validateGeneratedEntry(archivePath, content, manifest);
+    return undefined;
+  }
+  const source = readFileSync(join(root, input.sourcePath));
+  const entry = zip.file(archivePath);
+  if (!entry) throw new Error(`${archive}: missing expected entry "${archivePath}"`);
+  const actualBytes = await entry.async('nodebuffer');
+  if (input.transform === 'bytes') {
+    if (!source.equals(actualBytes)) throw new Error(`${archive}: packaged bytes differ from build input "${archivePath}"`);
+  } else {
+    const expectedText = rewriteMarketplaceMarkdown(source.toString('utf8'), input.transform);
+    if (expectedText !== actualBytes.toString('utf8')) {
+      throw new Error(`${archive}: packaged Markdown differs beyond supported link rewriting "${archivePath}"`);
     }
   }
+  if (archivePath !== MANIFEST_PATH) return undefined;
+  let packagedManifest;
+  try {
+    packagedManifest = JSON.parse(actualBytes.toString('utf8'));
+  } catch (error) {
+    throw new Error(`${archive}: invalid packaged extension/package.json (${error.message})`);
+  }
+  if (JSON.stringify(canonicalJson(packagedManifest)) !== JSON.stringify(canonicalJson(manifest))) {
+    throw new Error(`${archive}: packaged extension/package.json differs from checked-out package.json`);
+  }
+  return packagedManifest;
+}
+
+export async function validateVsixIntegrity(archive, zip, buffer, root) {
+  validateBuildOutputs(archive, root);
+  const names = archiveEntryNames(buffer, archive);
+  const normalizedNames = normalizeArchiveEntries(archive, names);
+  const expected = expectedInventory(root);
+  validateInventory(archive, normalizedNames, expected);
+  const manifest = readManifest(root);
+  const packagedManifests = await Promise.all(
+    [...expected].map(([archivePath, input]) =>
+      validateExpectedEntry(archive, zip, root, manifest, archivePath, input),
+    ),
+  );
+  const packagedManifest = packagedManifests.find(Boolean);
   if (packagedManifest?.version !== manifest.version) {
     throw new Error(`${archive}: package version mismatch`);
   }
