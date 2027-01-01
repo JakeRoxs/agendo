@@ -480,7 +480,7 @@ describe('Settings button and page', () => {
     assert.ok(html.includes('0.3.0'), 'Should show extension version');
     assert.ok(html.includes('1.5.1'), 'Should show skill installed version');
     assert.ok(html.includes('0.1.6'), 'Should show canvas installed version');
-    assert.ok(html.includes('data-action="check-components"'), 'Should have check-components action');
+    assert.ok(!html.includes('data-action="check-components"'), 'Should not have redundant check action');
     assert.ok(html.includes('data-action="open-extension-settings"'), 'Should have open-extension-settings action');
   });
 

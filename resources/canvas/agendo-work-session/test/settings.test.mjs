@@ -70,7 +70,8 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('0.3.0'));
     assert.ok(html.includes('1.5.1'));
     assert.ok(html.includes('0.1.6'));
-    assert.ok(html.includes('data-action="check-components"'));
+    assert.ok(!html.includes('data-action="check-components"'));
+    assert.ok(!html.includes('Check Skill and Canvas for updates'));
     assert.ok(html.includes('data-action="open-extension-settings"'));
   });
 
@@ -437,7 +438,7 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('Canvas'));
     assert.ok(html.includes('data-component="skill"'));
     assert.ok(html.includes('data-component="canvas"'));
-    assert.ok(html.includes('Check for updates'));
+    assert.ok(!html.includes('Check for updates'));
     assert.ok(html.includes('data-action="install-bundled"'));
     assert.ok(!html.includes('data-action="install-source"'));
     assert.ok(html.includes('Update to bundled v1.5.2'));
@@ -453,7 +454,7 @@ describe('renderSettingsPage', () => {
       },
     });
     assert.ok(current.includes('Bundled version is current — installed v1.5.1; newer versions arrive with an Agendo extension update.'));
-    assert.ok(current.includes('Check for updates'));
+    assert.ok(!current.includes('Check for updates'));
     assert.ok(current.includes('Reinstall bundled v1.5.1'));
     assert.ok(!current.includes('Update available'));
     assert.ok(!current.includes('from source'));
@@ -504,16 +505,16 @@ describe('renderSettingsPage', () => {
       skill: { known: false, installed: false, bundledUpdateAvailable: false },
     });
     assert.ok(html.includes('unknown'));
-    assert.ok(html.includes('Update status unknown. Check for updates to refresh.'));
-    assert.ok(html.includes('Check for updates'));
+    assert.ok(html.includes('Update status unknown.'));
+    assert.ok(!html.includes('Check for updates'));
     assert.ok(!html.includes('data-action="install-source"'));
     assert.ok(!html.includes('data-action="install-bundled"'));
   });
 
-  it('adds a check-components action for the check-only refresh', () => {
+  it('does not render a redundant component refresh action', () => {
     const html = renderSettingsPage({ extensionVersion: '0.3.0' });
-    assert.ok(html.includes('data-action="check-components"'));
-    assert.ok(html.includes('Check Skill and Canvas for updates'));
+    assert.ok(!html.includes('data-action="check-components"'));
+    assert.ok(!html.includes('Check Skill and Canvas for updates'));
   });
 
   it('hides project-only sections in settingsOnly mode while keeping global controls', () => {
@@ -547,7 +548,7 @@ describe('renderSettingsPage', () => {
     assert.ok(html.includes('data-setting="set-default-update-check"'));
     assert.match(html, /data-setting="set-default-update-check">/);
     assert.ok(html.includes('data-action="open-extension-settings"'));
-    assert.ok(html.includes('data-action="check-components"'));
+    assert.ok(!html.includes('data-action="check-components"'));
     assert.ok(html.includes('data-action="open-tree"'));
     assert.ok(html.includes('v1.5.1'));
   });

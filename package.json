@@ -112,12 +112,6 @@
     ],
     "commands": [
       {
-        "command": "agendo.refreshComponents",
-        "title": "Check Skill and Canvas Updates",
-        "category": "Agendo",
-        "icon": "$(refresh)"
-      },
-      {
         "command": "agendo.manageSkill",
         "title": "Skill Versions and Update Actions...",
         "category": "Agendo"

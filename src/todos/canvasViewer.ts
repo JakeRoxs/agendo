@@ -56,10 +56,9 @@ interface CanvasServerModule {
   navigate(entry: InstanceServer, target: string | WorkspaceView): void;
 }
 
-/** Settings actions reachable without a todo root: global defaults, update
- * checks/installs, and navigation. Everything project-scoped is filtered out. */
+/** Settings actions reachable without a todo root: global defaults, bundled
+ * component installs, and navigation. Everything project-scoped is filtered out. */
 const ROOTLESS_SETTINGS_ALLOWLIST = new Set([
-  "check-components",
   "install-bundled",
   "install",
   "set-default-update-check",

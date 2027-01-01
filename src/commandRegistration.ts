@@ -47,8 +47,6 @@ import {
 } from "./todos/fossaApi";
 import { detectCurrentGitBranch } from "./todos/gitBranch";
 import {
-  compareVersions,
-  isValidComponentVersion,
   versionRelationship,
 } from "./todos/componentVersions";
 import {
@@ -3092,52 +3090,6 @@ function registerSkillCommands(
   busy: BusyIndicator,
 ): void {
   const { skill, canvas } = services;
-  let checking = false;
-  register(Command.RefreshComponents, async () => {
-    if (checking) return;
-    checking = true;
-    try {
-      await busy.run(
-        "Checking skill and canvas versions",
-        async () => {
-          const results = await Promise.allSettled([skill.getStatus(), canvas.getStatus()]);
-          let updates = 0;
-          let uncertain = false;
-          const details = results.map((result, index) => {
-            const name = index === 0 ? "Skill" : "Canvas";
-            if (result.status === "rejected") {
-              uncertain = true;
-              return `${name}: version check unavailable`;
-            }
-            const status = result.value;
-            if (!status.installed) return `${name}: not installed`;
-            // Malformed metadata is never proof of an available update.
-            const available =
-              isValidComponentVersion(status.bundledVersion) &&
-              isValidComponentVersion(status.installedVersion) &&
-              compareVersions(status.bundledVersion, status.installedVersion) > 0;
-            if (available) updates++;
-            if (
-              !isValidComponentVersion(status.installedVersion) ||
-              !isValidComponentVersion(status.bundledVersion)
-            )
-              uncertain = true;
-            return `${name}: installed v${status.installedVersion ?? "unknown"}; bundled v${status.bundledVersion ?? "unknown"} (${versionRelationship(status.installedVersion, status.bundledVersion)})`;
-          });
-          const updateMessage = updates
-            ? `${updates} component(s) have a newer bundled version available.`
-            : "No newer bundled versions found.";
-          const uncertainMessage = uncertain ? "Some versions could not be checked. " : "";
-          const summary = `${updateMessage} ${uncertainMessage}${details.join(". ")}. No files were installed.`;
-          if (uncertain) await vscode.window.showWarningMessage(summary);
-          else await vscode.window.showInformationMessage(summary);
-        },
-        "agendo.componentsChecking",
-      );
-    } finally {
-      checking = false;
-    }
-  });
 
   for (const component of ["skill", "canvas"] as const) {
     const manager = component === "skill" ? skill : canvas;

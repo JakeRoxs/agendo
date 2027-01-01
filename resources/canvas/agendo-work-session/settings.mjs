@@ -381,7 +381,7 @@ function componentSection(name, title, status) {
  */
 function componentStatusText(status) {
   if (!status || status.known === false) {
-    return 'Update status unknown. Check for updates to refresh.';
+    return 'Update status unknown.';
   }
   if (status.bundledUpdateAvailable) {
     return `Update available: bundled v${status.bundledVersion} is newer than installed v${status.installedVersion}.`;
@@ -393,7 +393,7 @@ function componentStatusText(status) {
 }
 
 function componentActions(name, status) {
-  const actions = [`<a href="#" data-action="check-components" data-component="${name}">Check for updates</a>`];
+  const actions = [];
   const installed = status?.installed === true;
   if (status?.bundledVersion) {
     const version = ` v${status.bundledVersion}`;
@@ -535,7 +535,6 @@ export function renderSettingsPage(info) {
 
       <section class="settings-section" id="components">
         <h2>Components</h2>
-        <a href="#" data-action="check-components" class="settings-link">Check Skill and Canvas for updates</a>
         ${componentSection('skill', 'Skill', info.skill)}
         ${componentSection('canvas', 'Canvas', info.canvas)}
       </section>

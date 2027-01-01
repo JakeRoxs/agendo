@@ -511,7 +511,6 @@ export class SettingsService {
       case "open-board":
       case "open-tree":
       case "install":
-      case "check-components":
         return this.handleCommandAction(action, component, scope);
       case "install-bundled":
         return this.handleExplicitComponentAction(action, component);
@@ -619,10 +618,6 @@ export class SettingsService {
         );
         return { success: true };
       }
-      case "check-components":
-        // Check-only refresh: reports available versions and installs nothing.
-        await this.executeCommand(Command.RefreshComponents);
-        return { success: true };
       default:
         throw new Error(`Unknown settings action: ${action}`);
     }

@@ -396,12 +396,10 @@ suite("settings service", () => {
     assert.strictEqual(executeCommandCalls.length, 1);
   });
 
-  test("check-components checks versions and lets Settings reload the status", async () => {
+  test("retired check-components action is rejected as unknown", async () => {
     const { service, executeCommandCalls } = makeService();
-    assert.deepStrictEqual(await service.handleSettingsAction({ action: "check-components" }), {
-      success: true,
-    });
-    assert.deepStrictEqual(executeCommandCalls, [{ command: Command.RefreshComponents, args: [] }]);
+    await assert.rejects(service.handleSettingsAction({ action: "check-components" }), /Unknown settings action/);
+    assert.deepStrictEqual(executeCommandCalls, []);
   });
 
   test("install-bundled routes to EnableSkill/InstallCanvas and validates component", async () => {

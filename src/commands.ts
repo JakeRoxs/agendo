@@ -4,7 +4,6 @@
  * Commands follow the format: "agendo.commandName".
  */
 export enum Command {
-  RefreshComponents = "agendo.refreshComponents",
   ManageSkill = "agendo.manageSkill",
   ManageCanvas = "agendo.manageCanvas",
   CopyAccomplishmentsContext = "agendo.copyAccomplishmentsContext",
