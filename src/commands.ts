@@ -4,6 +4,7 @@
  * Commands follow the format: "agendo.commandName".
  */
 export enum Command {
+  FocusTodosView = "agendo.todos.focus",
   ManageSkill = "agendo.manageSkill",
   ManageCanvas = "agendo.manageCanvas",
   CopyAccomplishmentsContext = "agendo.copyAccomplishmentsContext",

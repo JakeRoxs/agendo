@@ -540,7 +540,7 @@ describe('renderSettingsPage', () => {
     assert.ok(!html.includes('set-skill-update-check'));
     assert.ok(!html.includes('set-skill-update-source'));
     assert.ok(!html.includes('set-sessions-enabled'));
-    assert.ok(!html.includes('set-mcp-problems-enabled'));
+    assert.ok(html.includes('set-mcp-problems-enabled'));
     assert.ok(!html.includes('Open Todos board'));
     // Global controls and component status remain reachable.
     assert.ok(html.includes('User Defaults'));
@@ -611,13 +611,14 @@ describe('renderSettingsPage', () => {
       settingsOnly: false,
       viewOptions: {
         sessionsEnabled: false,
-        mcpProblemsEnabled: false,
       },
+      defaults: { mcpProblemsEnabled: false },
     });
     assert.match(html, /data-setting="set-sessions-enabled">/);
     assert.match(html, /data-setting="set-mcp-problems-enabled">/);
     assert.ok(!html.match(/data-setting="set-sessions-enabled" checked/));
     assert.ok(!html.match(/data-setting="set-mcp-problems-enabled" checked/));
+    assert.ok(html.includes('User default'));
   });
 
   it('renders existing navigation links', () => {

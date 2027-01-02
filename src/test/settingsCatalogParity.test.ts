@@ -524,9 +524,8 @@ suite("settings catalog parity", () => {
       if (!renderedKeys.has(key)) continue;
       const entry = SETTINGS_CATALOG.find((candidate) => candidate.key === key);
       assert.ok(entry, `${key} is cataloged`);
-      // The mirror labels the scope the canvas *writes* to, which can differ
-      // from the catalog's effective scope when an action edits the user
-      // default rather than the workspace setting.
+      // Explicit default-setting actions target User settings even when they
+      // edit a setting whose effective catalog scope is workspace.
       assert.ok(
         scope === "window" || scope === "application",
         `${action} mirrors ${key} at a scope the catalog can express`,
@@ -536,6 +535,12 @@ suite("settings catalog parity", () => {
           scope,
           "application",
           `${action} edits the user default, not the workspace setting`,
+        );
+      } else {
+        assert.strictEqual(
+          scope,
+          entry.scope,
+          `${action} writes ${key} at its declared configuration scope`,
         );
       }
     }

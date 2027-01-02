@@ -13,9 +13,10 @@ const STATUSES = [
  * Hand-mirrored scope metadata for the settings this page renders. The canvas
  * cannot import TypeScript, so `src/todos/settingsCatalog.ts` is the source of
  * truth; `src/test/settingsCatalogParity.test.ts` extracts this table and
- * asserts every key/scope pair still matches the catalog. `requirementsFor`
- * mirrors the catalog's scope-to-requirement derivation so availability
- * decisions agree on both surfaces.
+ * checks normal setting scopes against the catalog and validates explicit
+ * user-default overrides. `requirementsFor` mirrors the catalog's
+ * scope-to-requirement derivation so availability decisions agree on both
+ * surfaces.
  */
 const SETTING_SCOPE_MIRROR = [
   { action: 'set-view-mode', key: 'agendo.viewMode', scope: 'window', label: 'Open todos using' },
@@ -25,7 +26,7 @@ const SETTING_SCOPE_MIRROR = [
   { action: 'set-show-dependency-nodes', key: 'agendo.showDependencyNodes', scope: 'window', label: 'Show dependency nodes in the tree' },
   { action: 'set-criteria-changes-enabled', key: 'agendo.criteriaChanges.enabled', scope: 'window', label: 'Enable criteria-change settings' },
   { action: 'set-sessions-enabled', key: 'agendo.sessions.enabled', scope: 'window', label: 'Enable session capture, recap, and archiving' },
-  { action: 'set-mcp-problems-enabled', key: 'agendo.mcp.problems.enabled', scope: 'window', label: 'Enable MCP VS Code diagnostics tool' },
+  { action: 'set-mcp-problems-enabled', key: 'agendo.mcp.problems.enabled', scope: 'application', label: 'Enable MCP VS Code diagnostics tool' },
   { action: 'set-skill-update-check', key: 'agendo.skillUpdateCheck', scope: 'window', label: 'Notify about bundled Skill and Canvas updates' },
   { action: 'set-section-order', key: 'agendo.canvas.sectionOrder', scope: 'window', label: 'Canvas section order' },
   { action: 'set-root', key: 'agendo.root', scope: 'window', label: 'Root folder' },
@@ -457,7 +458,6 @@ export function renderSettingsPage(info) {
     ${checkbox('Show dependency nodes in the tree', 'set-show-dependency-nodes', preferences.showDependencyNodes, 'window')}
     ${checkbox('Enable criteria-change settings', 'set-criteria-changes-enabled', preferences.criteriaChangesEnabled, 'window')}
     ${checkbox('Enable session capture, recap, and archiving', 'set-sessions-enabled', preferences.sessionsEnabled ?? true, 'window')}
-    ${checkbox('Enable MCP VS Code diagnostics tool', 'set-mcp-problems-enabled', preferences.mcpProblemsEnabled ?? true, 'window')}
     ${checkbox('Notify about bundled Skill and Canvas updates in this workspace', 'set-skill-update-check', preferences.skillUpdateCheck ?? true, 'window')}
     <p class="settings-hint">Skill and Canvas updates ship with the Agendo extension. Update the extension to get a newer bundled version.</p>
     <p class="settings-hint">Canvas section order is edited from the todo page's section reorder controls, not here.</p>`;
@@ -520,6 +520,7 @@ export function renderSettingsPage(info) {
         ${select('Default priority', 'set-default-priority', defaults.priority ?? 'p3', [['p1', 'P1 — Critical'], ['p2', 'P2 — Important'], ['p3', 'P3 — Nice-to-have']], 'application')}
         ${select('Default todo view', 'set-default-preview', defaults.viewMode ?? 'default', VIEW_MODES, 'application')}
         ${checkbox('Default: notify about bundled Skill and Canvas updates', 'set-default-update-check', defaults.skillUpdateCheck ?? true, 'application')}
+        ${checkbox('Enable MCP VS Code diagnostics tool', 'set-mcp-problems-enabled', defaults.mcpProblemsEnabled ?? false, 'application')}
         ${checkbox('Show Ask Agent panel', 'set-show-ask-agent', defaults.showAskAgent ?? true, 'application')}
         ${mcpResultFormatControl}
       </section>

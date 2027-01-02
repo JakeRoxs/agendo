@@ -375,11 +375,11 @@ suite("settings service", () => {
     ]);
   });
 
-  test("open-tree executes extension view command", async () => {
+  test("open-tree focuses the registered Todos view", async () => {
     const { service, executeCommandCalls } = makeService();
     await service.handleSettingsAction({ action: "open-tree" });
     assert.deepStrictEqual(executeCommandCalls, [
-      { command: "workbench.view.extension.agendo", args: [] },
+      { command: Command.FocusTodosView, args: [] },
     ]);
   });
 
@@ -488,14 +488,12 @@ suite("settings service", () => {
     assert.deepStrictEqual(setCalls, [{ key: "viewMode", value: "canvas" }]);
   });
 
-  test("canvas exposes and updates session and MCP diagnostic workspace settings", async () => {
-    const { service, setCalls } = makeService();
+  test("canvas writes session controls to workspace and MCP diagnostics to user settings", async () => {
+    const { service, setCalls, setDefaultCalls } = makeService();
     await service.handleSettingsAction({ action: "set-sessions-enabled", value: false });
     await service.handleSettingsAction({ action: "set-mcp-problems-enabled", value: false });
-    assert.deepStrictEqual(setCalls, [
-      { key: Settings.SessionsEnabled, value: false },
-      { key: Settings.McpProblemsEnabled, value: false },
-    ]);
+    assert.deepStrictEqual(setCalls, [{ key: Settings.SessionsEnabled, value: false }]);
+    assert.deepStrictEqual(setDefaultCalls, [{ key: Settings.McpProblemsEnabled, value: false }]);
     await assert.rejects(
       service.handleSettingsAction({ action: "set-mcp-problems-enabled", value: "no" }),
     );

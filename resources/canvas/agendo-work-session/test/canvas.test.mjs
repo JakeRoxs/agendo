@@ -326,8 +326,16 @@ describe('Status lifecycle help', () => {
 
 describe('Empty todo renders correctly', () => {
   it('renders empty page with no todo', () => {
-    const html = renderCanvas(null, null, null, {}, { groups: [] });
-    assert.ok(html.includes('No todo selected'));
+    const html = renderCanvas(null, null, {
+      canBack: true,
+      canForward: false,
+      back: [],
+      forward: [],
+      recent: [],
+    }, {}, { groups: [] });
+    assert.ok(html.includes('No todo selected. Choose a todo from the tree, board or history.'));
+    assert.match(html, /<div class="canvas-toolbar"><nav class="history"/);
+    assert.match(html, /class="toolbar-actions"><button[^>]+data-settings/);
   });
 });
 

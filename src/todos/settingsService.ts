@@ -482,7 +482,6 @@ export class SettingsService {
         codeScanningSortByDate: this.get<boolean>(Settings.CodeScanningSortByDate),
         criteriaChangesEnabled: this.get<boolean>(Settings.CriteriaChangesEnabled),
         sessionsEnabled: this.get<boolean>(Settings.SessionsEnabled) !== false,
-        mcpProblemsEnabled: this.get<boolean>(Settings.McpProblemsEnabled) !== false,
         skillUpdateCheck: this.get<boolean>(Settings.SkillUpdateCheck),
       },
       defaults: {
@@ -493,6 +492,7 @@ export class SettingsService {
         showAskAgent: this.globalValue<boolean>(Settings.ShowAskAgent) ?? true,
         mcpResultFormat:
           this.globalValue<string>(Settings.McpResultFormat) === "json" ? "json" : "toon",
+        mcpProblemsEnabled: this.globalValue<boolean>(Settings.McpProblemsEnabled) ?? false,
       },
       boards: [
         projectBoardPreferences("todos", this.boardViewProvider),
@@ -525,7 +525,6 @@ export class SettingsService {
       case "set-code-scanning-sort-by-date":
       case "set-show-dependency-nodes":
       case "set-sessions-enabled":
-      case "set-mcp-problems-enabled":
         return this.handleTreeBooleanAction(payload);
       case "set-root":
       case "set-gitignored":
@@ -542,6 +541,7 @@ export class SettingsService {
       case "set-default-update-check":
       case "set-show-ask-agent":
       case "set-mcp-result-format":
+      case "set-mcp-problems-enabled":
         return this.handleDefaultSetting(action, payload);
       case "set-skill-update-check":
         return this.handleSkillUpdateCheckAction(payload);
@@ -607,7 +607,7 @@ export class SettingsService {
         }
         return { success: true, reload: false };
       case "open-tree":
-        await this.executeCommand("workbench.view.extension.agendo");
+        await this.executeCommand(Command.FocusTodosView);
         return { success: true, reload: false };
       case "install": {
         if (component !== "skill" && component !== "canvas") {
@@ -696,10 +696,6 @@ export class SettingsService {
       await this.set(Settings.SessionsEnabled, enabled);
       return { success: true };
     }
-    if (obj.action === "set-mcp-problems-enabled") {
-      await this.set(Settings.McpProblemsEnabled, enabled);
-      return { success: true };
-    }
     await this.set(Settings.CodeScanningSortByDate, enabled);
     this.scanningTreeProvider.refresh();
     return { success: true };
@@ -714,8 +710,6 @@ export class SettingsService {
         return Settings.ShowDependencyNodes;
       case "set-sessions-enabled":
         return Settings.SessionsEnabled;
-      case "set-mcp-problems-enabled":
-        return Settings.McpProblemsEnabled;
       default:
         return Settings.CodeScanningSortByDate;
     }
@@ -803,6 +797,11 @@ export class SettingsService {
     if (action === "set-show-ask-agent") {
       const enabled = this.requireBoolean(payload, "value", Settings.ShowAskAgent);
       await this.setDefault(Settings.ShowAskAgent, enabled);
+      return { success: true };
+    }
+    if (action === "set-mcp-problems-enabled") {
+      const enabled = this.requireBoolean(payload, "value", Settings.McpProblemsEnabled);
+      await this.setDefault(Settings.McpProblemsEnabled, enabled);
       return { success: true };
     }
     if (action === "set-mcp-result-format") {
@@ -1010,7 +1009,6 @@ export interface SettingsInfo {
     codeScanningSortByDate: boolean;
     criteriaChangesEnabled: boolean;
     sessionsEnabled: boolean;
-    mcpProblemsEnabled: boolean;
     skillUpdateCheck: boolean;
   };
   defaults: {
@@ -1020,6 +1018,7 @@ export interface SettingsInfo {
     skillUpdateCheck: boolean;
     showAskAgent: boolean;
     mcpResultFormat: "toon" | "json";
+    mcpProblemsEnabled: boolean;
   };
   boards: BoardPreferenceSnapshot[];
 }
